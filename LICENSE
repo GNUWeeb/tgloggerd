@@ -111,6 +111,10 @@ terms, and a binary distribution must carry them.
     edwards25519 (webapi/vendor)         BSD-3-Clause
     golang.org/x/crypto (webapi/vendor)  BSD-3-Clause
     golang.org/x/sys (webapi/vendor)     BSD-3-Clause
+    golang-migrate (webapi/vendor)       MIT
+    hashicorp/go-multierror, errwrap     MPL-2.0 (webapi/vendor, via
+                                         golang-migrate)
+    go.uber.org/atomic (webapi/vendor)   MIT (via golang-migrate)
     React, react-dom, scheduler          MIT (bundled by web/app)
     openapi-fetch and its helpers        MIT (bundled by web/app)
     lucide-react                         ISC (bundled by web/app)
