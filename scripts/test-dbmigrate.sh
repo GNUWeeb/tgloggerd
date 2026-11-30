@@ -15,8 +15,9 @@
 #   d. it refuses a dirty database with the CLI's message and status;
 #   e. a wrong password fails naming the server and database, never the
 #      password;
-#   f. while it runs, no /proc/<pid>/cmdline holds the password, sampled
-#      every 20 ms; the CLI, run the same way as a control, is caught.
+#   f. while run.sh's run_migrate runs it, no /proc/<pid>/cmdline holds
+#      the password, sampled every 20 ms; the CLI, run as run.sh used to
+#      run it, is caught as a control.
 #
 # The server and every tool run on an internal Docker network of their
 # own (nothing published, nothing reaches the outside) under names of
@@ -282,7 +283,7 @@ echo "== f. /proc sampling"
 cat >"$WORK/sample.sh" <<'EOF'
 set -euo pipefail
 # The password percent-encoded, as URLs hold it: every byte (the
-# control's URL), or only what is not unreserved (as run.sh encodes it).
+# control's URL), or only what is not unreserved (run.sh's old URL).
 # Both are matched ignoring case.
 enc=$(printf '%s' "$PW" | od -An -tx1 | tr -d ' \n' | sed 's/../%&/g')
 min=""
@@ -330,13 +331,18 @@ control() {
 	/work/migrate -path /src/migrations \
 		-database "mysql://mig:${enc}@tcp(${HOST}:3306)/control_tg" up
 }
+# The runner as run.sh runs it: through run.sh's own run_migrate, with
+# the functions it uses, all taken out of the script, and the runner
+# built above. A run.sh that still ran the CLI would find it on PATH and
+# fail the test.
+eval "$(sed -n '/^[a-z_]*() {/,/^}/p' /src/run.sh)"
+DBMIGRATE_BIN=/work/dbmigrate
+PATH="/work:$PATH"
 runner() {
-	DBMIGRATE_USER=mig DBMIGRATE_PASSWORD="$PW" DBMIGRATE_HOST="$HOST" \
-		DBMIGRATE_PORT=3306 DBMIGRATE_DB=sample_tg DBMIGRATE_QUERY= \
-		/work/dbmigrate -path /src/migrations up
+	run_migrate mig "$PW" "$HOST" 3306 sample_tg "" -path /src/migrations up
 }
 echo "control $(measure /work/migrate /work/control.res control)"
-echo "runner $(measure /work/dbmigrate /work/runner.res runner)"
+echo "runner $(measure migrate /work/runner.res runner)"
 EOF
 printf '%s\n' "PW=$MIG_PW" "HOST=$DB" >"$WORK/sample.env"
 res=$(docker run --rm --network "$NET" --user "$U" --env-file "$WORK/sample.env" \
