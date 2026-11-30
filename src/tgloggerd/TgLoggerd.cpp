@@ -165,7 +165,6 @@ int TgLoggerd::start(void)
 
 	pr_info(l_, "Starting tgloggerd...");
 	pr_debug(l_, "api_id: %u", this->api_id_);
-	pr_debug(l_, "api_hash: %s", this->api_hash_);
 	pr_debug(l_, "data_dir: %s", this->data_dir_);
 
 	auto env = [](const char *key, const char *def) -> std::string {
