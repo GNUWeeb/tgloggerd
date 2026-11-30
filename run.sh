@@ -131,20 +131,6 @@ wait_for_mysql() {
 	return 1
 }
 
-# Percent-encode $1 for the userinfo part of a URL, so a password holding
-# '@', '/', ':' or the like cannot break the migrate URL it goes into.
-url_encode() {
-	local LC_ALL=C s="$1" out="" c i
-	for ((i = 0; i < ${#s}; i++)); do
-		c="${s:i:1}"
-		case "$c" in
-		[A-Za-z0-9._~-]) out+="$c" ;;
-		*) out+="$(printf '%%%02X' "'$c")" ;;
-		esac
-	done
-	printf '%s' "$out"
-}
-
 # Copy stdin to stdout with every occurrence of each non-empty argument
 # replaced by "***".
 mask() {
@@ -157,18 +143,45 @@ mask() {
 	done
 }
 
-# Run migrate against MySQL: run_migrate <user> <password> <host> <port>
-# <database> <query> <migrate args...>. <query> is the URL's query string
-# without the '?', or empty. The password is percent-encoded into the URL,
-# so '@', '/', ':' and the like cannot break it, and masked, raw and
-# encoded, in migrate's output, which prints the whole URL when it cannot
-# connect. Returns migrate's exit status.
+# The migration runner (webapi/cmd/dbmigrate), built by build_dbmigrate.
+DBMIGRATE_BIN="${DBMIGRATE_BIN:-webapi/build/dbmigrate}"
+
+# Build the migration runner like the webapi mode builds the service:
+# from vendor/ only, with the build cache in the bind-mounted
+# webapi/build/. The daemon and web containers may build it at the same
+# time, and run it while the other rebuilds, so each links into a
+# directory of its own and renames the result into place: a copy already
+# running keeps its file.
+build_dbmigrate() {
+	log "Building the migration runner"
+	mkdir -p webapi/build
+	local tmp
+	tmp="$(mktemp -d webapi/build/dbmigrate.XXXXXX)"
+	if ! GOFLAGS=-mod=vendor GOPROXY=off GOCACHE="${PWD}/webapi/build/cache" \
+		build_cmd "cd webapi && go build -o '${PWD}/${tmp}/dbmigrate' ./cmd/dbmigrate"; then
+		rmdir "${tmp:?}"
+		return 1
+	fi
+	mv -f "${tmp}/dbmigrate" webapi/build/dbmigrate
+	rmdir "${tmp:?}"
+}
+
+# Run the migrations against MySQL: run_migrate <user> <password> <host>
+# <port> <database> <query> <dbmigrate args...>. <query> is what the
+# migrate CLI took as its database URL's query string, without the '?',
+# or empty. The connection reaches the runner in its environment, set
+# for its process alone, and never on its command line: a process's
+# arguments are readable by every local account (ps, /proc/<pid>/cmdline),
+# its environment only by its own user and root. The runner never prints
+# the password; it is masked in its output anyway, as a second line of
+# defence. Returns the runner's exit status.
 run_migrate() {
-	local user="$1" pw="$2" host="$3" port="$4" db="$5" query="$6" enc url
+	local user="$1" pw="$2" host="$3" port="$4" db="$5" query="$6"
 	shift 6
-	enc="$(url_encode "$pw")"
-	url="mysql://${user}:${enc}@tcp(${host}:${port})/${db}${query:+?${query}}"
-	migrate -database "$url" "$@" 2>&1 | mask "$enc" "$pw"
+	DBMIGRATE_USER="$user" DBMIGRATE_PASSWORD="$pw" \
+		DBMIGRATE_HOST="$host" DBMIGRATE_PORT="$port" \
+		DBMIGRATE_DB="$db" DBMIGRATE_QUERY="$query" \
+		"$DBMIGRATE_BIN" "$@" 2>&1 | mask "$pw"
 }
 
 # Give the web's read-only user its table-level write grants on logger tables
@@ -180,9 +193,9 @@ run_migrate() {
 # It needs MySQL root (the logger's user has no GRANT OPTION), with the
 # MYSQL_ROOT_PASSWORD the mysql service was initialized with, over TCP: the
 # image creates root@'%' unless MYSQL_ROOT_HOST says otherwise. The image has
-# no mysql client, so migrate runs the rendered file, recording its version in
-# a table of the web database; resetting that version first makes every run
-# apply the file in full. A failure only warns: the daemon does not need these
+# no mysql client, so the migration runner applies the rendered file,
+# recording its version in a table of the web database; resetting that
+# version first makes every run apply the file in full. A failure only warns: the daemon does not need these
 # grants, only the web's admin pages do.
 apply_web_grants() {
 	if [ -z "${MYSQL_ROOT_PASSWORD:-}" ] || [ -z "${WEB_DB_RO_USER:-}" ] ||
@@ -235,6 +248,7 @@ daemon)
 	# make the daemon depend on discordd's own dependencies.
 	build_locked build "cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --target tgloggerd -j${NPROC}"
 
+	build_dbmigrate
 	wait_for_mysql "$TG_DB_HOST" "$TG_DB_PORT"
 	log "Applying daemon migrations"
 	run_migrate "$TG_DB_USER" "$TG_DB_PASSWORD" "$TG_DB_HOST" "$TG_DB_PORT" \
@@ -257,6 +271,7 @@ web)
 	prepare_build_dir web/build
 	build_cmd "cmake -S web -B web/build -DCMAKE_BUILD_TYPE=Release && cmake --build web/build -j${NPROC}"
 
+	build_dbmigrate
 	wait_for_mysql "$WEB_DB_HOST" "$WEB_DB_PORT"
 	# web_app owns tgloggerd_web, so it can run the web migrations; at run time
 	# it performs only DML.
