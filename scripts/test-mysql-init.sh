@@ -4,7 +4,9 @@
 # Test the MySQL first-initialization hook (docker/mysql/init) against a
 # throwaway server: credentials holding quotes, backslashes, backquotes,
 # `$` and SQL must create exactly the users and databases they name, and
-# sign in with exactly the passwords given.
+# sign in with exactly the passwords given. Database names hold an
+# underscore, which a grant reads as a LIKE wildcard unless escaped: the
+# grants must reach exactly the databases named, not lookalikes.
 #
 # The server runs with no network and no volume, under a name of its own,
 # and is removed when the test ends, so a deployment is never touched.
@@ -32,14 +34,14 @@ fail() {
 # Written byte for byte: docker's --env-file takes the rest of the line.
 cat >"$WORK/env" <<'EOF'
 MYSQL_ROOT_PASSWORD=test-root
-MYSQL_DATABASE=tgloggerd
+MYSQL_DATABASE=tg_logger
 MYSQL_USER=tgloggerd
 MYSQL_PASSWORD=test-logger
 WEB_DB_RO_USER=web'ro
 WEB_DB_RO_PASSWORD=ro'p\a"ss$HOME`id`;--
 WEB_DB_APP_USER=web_app
 WEB_DB_APP_PASSWORD=ap\'p'; DROP USER root; --
-WEB_DB_APP_NAME=tg`web
+WEB_DB_APP_NAME=tg`web_db
 EOF
 val() { sed -n "s/^$1=//p" "$WORK/env"; }
 
@@ -51,26 +53,40 @@ if ! timeout 300 bash -c "until docker logs '$NAME' 2>&1 | grep -q 'ready for co
 	fail "the server did not come up (the init hook failed?)"
 fi
 
-# q USER PASSWORD SQL: the answer, signed in over TCP as USER.
+# q USER PASSWORD SQL: the answer, signed in over TCP as USER. --raw
+# prints a backslash as itself, not doubled, as in an escaped grant.
 q() {
 	docker exec -e MYSQL_PWD="$2" "$NAME" \
-		mysql --protocol=tcp -h127.0.0.1 -u"$1" -N -e "$3"
+		mysql --protocol=tcp -h127.0.0.1 -u"$1" -N --raw -e "$3"
 }
 
 ro_user=$(val WEB_DB_RO_USER)
 [ "$(q "$ro_user" "$(val WEB_DB_RO_PASSWORD)" 'SELECT CURRENT_USER()')" = "$ro_user@%" ] ||
 	fail "the read-only user does not sign in with its password"
-q "$ro_user" "$(val WEB_DB_RO_PASSWORD)" 'SHOW GRANTS' | grep -qF 'GRANT SELECT ON `tgloggerd`.*' ||
+q "$ro_user" "$(val WEB_DB_RO_PASSWORD)" 'SHOW GRANTS' | grep -qF 'GRANT SELECT ON `tg\_logger`.*' ||
 	fail "the read-only user lacks SELECT on the logger's database"
 [ "$(q web_app "$(val WEB_DB_APP_PASSWORD)" 'SELECT CURRENT_USER()')" = "web_app@%" ] ||
 	fail "the app user does not sign in with its password"
-q web_app "$(val WEB_DB_APP_PASSWORD)" 'SHOW GRANTS' | grep -qF 'GRANT ALL PRIVILEGES ON `tg``web`.*' ||
+q web_app "$(val WEB_DB_APP_PASSWORD)" 'SHOW GRANTS' | grep -qF 'GRANT ALL PRIVILEGES ON `tg``web\_db`.*' ||
 	fail "the app user lacks its own database"
 if q web_app wrong 'SELECT 1' >/dev/null 2>&1; then
 	fail "a wrong password signs in"
 fi
 q root test-root "SELECT COUNT(*) FROM mysql.user WHERE user = 'root'" | grep -qx '[12]' ||
 	fail "root is gone: a password ran as SQL"
-q root test-root 'SHOW DATABASES' | grep -qxF 'tg`web' ||
+q root test-root 'SHOW DATABASES' | grep -qxF 'tg`web_db' ||
 	fail "the web's database was not created under its name"
-echo "OK: the init hook quotes every value"
+
+# Lookalikes: names that differ from the granted ones only where the
+# underscore stands. An unescaped grant would let the app user create
+# (and drop) such a database, and the read-only user read one.
+out=$(q web_app "$(val WEB_DB_APP_PASSWORD)" 'CREATE DATABASE `tg``webxdb`' 2>&1) &&
+	fail "the app user created a lookalike database (its grant is a wildcard)"
+grep -q 'ERROR 1044' <<<"$out" ||
+	fail "the app user's lookalike CREATE DATABASE failed for another reason: $out"
+q root test-root 'CREATE DATABASE `tgxlogger`; CREATE TABLE `tgxlogger`.t (i INT)'
+out=$(q "$ro_user" "$(val WEB_DB_RO_PASSWORD)" 'SELECT * FROM `tgxlogger`.t' 2>&1) &&
+	fail "the read-only user reads a lookalike database (its grant is a wildcard)"
+grep -qE 'ERROR (1044|1142)' <<<"$out" ||
+	fail "the read-only user's lookalike SELECT failed for another reason: $out"
+echo "OK: the init hook quotes every value and escapes grant wildcards"
