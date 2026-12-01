@@ -825,8 +825,9 @@ idempotent:
     bulk request. A row left without text loses its document.
   - The backfill: the rows above the state's next_id, in primary key
     order, WEBAPI_SEARCH_ENGINE_BATCH at a time with
-    WEBAPI_SEARCH_ENGINE_PAUSE between, through a pool of one
-    connection, so the pages' pool is never taken. Its place is saved
+    WEBAPI_SEARCH_ENGINE_PAUSE between, through the indexers' own pool
+    of three connections (one per index), so the pages' pool is never
+    taken and one indexer's statement never waits on another's. Its place is saved
     in the engine after every batch, so a restart resumes it. It never
     filters on created_at, which has no index.
   - The reconcile, every WEBAPI_SEARCH_ENGINE_RECONCILE seconds, every
