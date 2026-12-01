@@ -427,6 +427,9 @@ type TableState struct {
 	// Done: the catch-up pass reached the table's end at least once,
 	// so every row up to NextID is in the index.
 	Done bool `json:"done"`
+	// EditID is the last row of the table's versions (its _edits
+	// table) whose message the reconcile has read again.
+	EditID int64 `json:"edit_id"`
 }
 
 // State is the indexer's progress, the state index's one document.

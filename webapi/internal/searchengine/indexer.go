@@ -37,8 +37,22 @@ import (
 //     delivers): the catch-up pass, then the rows deleted
 //     (deleted_at's index) and edited (the (chat_id, edit_date)
 //     indexes, a batch of chats at a time) since the last reconcile
-//     began, less a margin. It repairs what the stream missed: a
+//     began, less a margin, and the rows with a version recorded since
+//     the last reconcile (below). It repairs what the stream missed: a
 //     disconnect, a resync, a downtime of the service.
+//
+// An edit carries Telegram's edit date, not when the daemon logged it,
+// so an edit logged late (after an outage of the daemon) has an edit
+// date older than any window, and the edit date probes miss it when
+// its event was lost. Every edit that changes a message's content also
+// adds a row to the version table (telegram_*_message_edits) in the
+// same transaction, and those rows' ids follow the order they were
+// logged in: the daemon writes them from one thread only. So the
+// reconcile also follows the version tables by id, from a cursor in
+// the state (TableState.EditID), and reads again the messages of the
+// versions past it. Should versions ever be written from several
+// threads at once, an id could become visible after a higher one, and
+// the cursor would have to re-read an overlap.
 //
 // Every write is idempotent (document id from scope and row id), so a
 // row written twice, by an event and by the reconcile, is harmless.
@@ -130,15 +144,20 @@ type msgKey struct{ chat, msg int64 }
 type table struct {
 	scope, name string
 	sel         string // the columns scanDocs reads, in its order
+	// versions is the table of the messages' earlier versions, and
+	// versionOf its column naming the message row.
+	versions, versionOf string
 }
 
 var tables = []table{
 	{ScopeGroup, "telegram_group_messages", "m.id, m.chat_id, m.message_id, " +
 		"m.sender_user_id, m.date, m.edit_date, m.deleted_at IS NOT NULL, " +
-		"m.content_type, COALESCE(m.text, ''), 0"},
+		"m.content_type, COALESCE(m.text, ''), 0",
+		"telegram_group_message_edits", "group_message_id"},
 	{ScopePrivate, "telegram_private_messages", "m.id, m.chat_id, m.message_id, " +
 		"m.sender_id, m.date, m.edit_date, m.deleted_at IS NOT NULL, " +
-		"m.content_type, COALESCE(m.text, ''), m.is_outgoing"},
+		"m.content_type, COALESCE(m.text, ''), m.is_outgoing",
+		"telegram_private_message_edits", "private_message_id"},
 }
 
 // tableOf is the table of a chat: groups have negative chat ids.
@@ -327,8 +346,18 @@ func (ix *Indexer) open(ctx context.Context) error {
 	}
 	if st.fresh() {
 		// A new index: the first reconcile looks for edits and
-		// deletions from the backfill's start on.
+		// deletions from the backfill's start on. The backfill reads
+		// every row as it is then, so the versions recorded so far
+		// are in it.
 		st = State{ReconciledAt: ix.now().Unix()}
+		for i := range tables {
+			t := &tables[i]
+			n, err := ix.maxID(ctx, t.versions)
+			if err != nil {
+				return err
+			}
+			st.table(t.scope).EditID = n
+		}
 		ix.o.Log.Info("search index: starting the backfill", "index", ix.x.Name())
 	}
 	st.IndexUUID = uuid
@@ -623,6 +652,9 @@ func (ix *Indexer) Reconcile(ctx context.Context) error {
 		if err := ix.repairEdits(ctx, t, since); err != nil {
 			return fmt.Errorf("%s, edited rows: %w", t.name, err)
 		}
+		if err := ix.repairVersioned(ctx, t, ix.st.table(t.scope)); err != nil {
+			return fmt.Errorf("%s, versions: %w", t.versions, err)
+		}
 	}
 	// What the stream sent meanwhile is written by the next flush; a
 	// dropped event asks for another reconcile (flush).
@@ -712,4 +744,64 @@ func (ix *Indexer) repairEdits(ctx context.Context, t *table, since int64) error
 		chats = chats[n:]
 	}
 	return nil
+}
+
+// maxID is the highest id of a table (0 when empty).
+func (ix *Indexer) maxID(ctx context.Context, name string) (int64, error) {
+	var n int64
+	err := ix.db.QueryRowContext(ctx, hint+"COALESCE(MAX(id), 0) FROM "+name).Scan(&n)
+	return n, err
+}
+
+// repairVersioned rewrites the rows of t with a version recorded past
+// ts.EditID, a batch of versions at a time in id order, and moves the
+// cursor on.
+func (ix *Indexer) repairVersioned(ctx context.Context, t *table, ts *TableState) error {
+	for {
+		rs, err := ix.db.QueryContext(ctx, hint+"id, "+t.versionOf+" FROM "+t.versions+
+			" WHERE id > ? ORDER BY id LIMIT ?", ts.EditID, ix.o.Batch)
+		if err != nil {
+			return err
+		}
+		var last int64
+		n := 0
+		seen := map[int64]bool{}
+		var in []string
+		for rs.Next() {
+			var id, row int64
+			if err := rs.Scan(&id, &row); err != nil {
+				rs.Close()
+				return err
+			}
+			n++
+			last = id
+			if !seen[row] {
+				seen[row] = true
+				// Ids read from the database itself, as numbers.
+				in = append(in, strconv.FormatInt(row, 10))
+			}
+		}
+		rs.Close()
+		if err := rs.Err(); err != nil {
+			return err
+		}
+		if len(in) > 0 {
+			docs, err := ix.query(ctx, t, "m.id IN ("+strings.Join(in, ", ")+")")
+			if err != nil {
+				return err
+			}
+			if err := ix.x.Bulk(ctx, ops(docs)); err != nil {
+				return err
+			}
+		}
+		if n > 0 {
+			ts.EditID = last
+		}
+		if n < ix.o.Batch {
+			return nil
+		}
+		if err := ix.pause(ctx); err != nil {
+			return err
+		}
+	}
 }
