@@ -3,6 +3,7 @@
 /.env
 /.env.before-split
 /env/*.env
+/env/*.cnf
 /task.md
 /Td/
 *.so
