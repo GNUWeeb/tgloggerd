@@ -438,6 +438,62 @@ func TestMediaFetchStored(t *testing.T) {
 	}
 }
 
+// A blob cut short or empty is not served: the file is fetched, as if
+// its blob were missing. A genuinely empty file, and a blob larger than
+// its row's file_size (never updated), are served.
+func TestMediaShortBlob(t *testing.T) {
+	t.Parallel()
+	e := newMediaEnv(t, mediaOpts{cap: 1 << 20})
+	data := []byte("the whole file, fetched again")
+	e.addFile(fileRow{id: 120, data: data, ext: "jpg", typ: "photo", onDisk: true})
+
+	// 0 bytes on disk for a row whose bytes are not empty.
+	other := sha256.Sum256([]byte("not empty"))
+	tok := e.addFile(fileRow{id: 121, data: []byte{}, ext: "jpg", typ: "photo", onDisk: true,
+		shaOfHex: hex.EncodeToString(other[:])})
+	e.fake.answer(121, 200, "", `{"state":"stored","id":120}`)
+	expect(t, e.get("/files/"+tok, ""), 200, string(data))
+	if f := e.fake.lastFetch(); f != `121 {"length":0,"offset":0}` {
+		t.Errorf("empty blob: fetch %q", f)
+	}
+
+	// Fewer bytes on disk than the row's file_size.
+	tok = e.addFile(fileRow{id: 122, data: []byte("the who"), ext: "jpg", typ: "photo",
+		onDisk: true, size: uint64(len(data))})
+	e.fake.answer(122, 200, "", `{"state":"stored","id":120}`)
+	expect(t, e.get("/files/"+tok, ""), 200, string(data))
+	if f := e.fake.lastFetch(); f != `122 {"length":0,"offset":0}` {
+		t.Errorf("short blob: fetch %q", f)
+	}
+
+	// The same through alias_of: the target row's size counts.
+	tok = e.addFile(fileRow{id: 123, typ: "photo", size: uint64(len(data)), aliasOf: 122})
+	e.fake.answer(123, 200, "", `{"state":"stored","id":120}`)
+	expect(t, e.get("/files/"+tok, ""), 200, string(data))
+	if f := e.fake.lastFetch(); f != `123 {"length":0,"offset":0}` {
+		t.Errorf("alias of a short blob: fetch %q", f)
+	}
+
+	// A "stored" answer naming a short blob: ask again soon.
+	tok = e.addFile(fileRow{id: 124, typ: "photo", size: uint64(len(data))})
+	e.fake.answer(124, 200, "", `{"state":"stored","id":122}`)
+	g := e.get("/files/"+tok, "")
+	expect(t, g, 503, "")
+	expectHeader(t, g, "Retry-After", "1")
+
+	n := e.fetchCount()
+	// An empty file is served as one.
+	tok = e.addFile(fileRow{id: 125, data: []byte{}, ext: "txt", typ: "document", onDisk: true})
+	expect(t, e.get("/files/"+tok, ""), 200, "")
+	// More bytes than file_size, which is never updated: served.
+	tok = e.addFile(fileRow{id: 126, data: []byte("longer than it was"), ext: "jpg",
+		typ: "photo", onDisk: true, size: 5})
+	expect(t, e.get("/files/"+tok, ""), 200, "longer than it was")
+	if m := e.fetchCount(); m != n {
+		t.Errorf("a usable blob was fetched (%d fetches)", m-n)
+	}
+}
+
 func TestMediaPartial(t *testing.T) {
 	t.Parallel()
 	e := newMediaEnv(t, mediaOpts{cap: 100})

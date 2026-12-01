@@ -409,6 +409,19 @@ TDLib's copy takes no extra space and pruning it frees none.
 size rule: the name the row already has is kept only when its size is
 the new copy's, and the directory is fsynced after the rename.
 
+Blobs written before this publish existed can still be short or empty.
+So where the daemon asks whether a stored file's blob is there (the
+fetcher's "stored" answer, and the stills worker's input),
+`blob::blobUsable` stands in for a plain existence check: a blob of 0
+bytes whose digest is not that of empty content, or one smaller than
+its row's `file_size` (when that is known), counts as missing. The
+fetcher then downloads the file again and `publish` replaces the bad
+blob. The check is "smaller", not "different", because `file_size` is
+the size Telegram gave when the row was first written and is never
+updated. For an alias, the size compared is the target row's, whose
+bytes are the ones served. The web applies the same rule before it
+serves a blob from the store.
+
 A temporary file outlives its write only when the daemon dies in the
 middle of one. There is no startup sweep for them: finding them means
 walking every fan-out directory of the store, millions of them, which

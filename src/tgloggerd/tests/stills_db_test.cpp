@@ -198,6 +198,8 @@ int main()
 	const uint64_t vL = file(raw, "vL", "animation", "mp4", 13, true);
 	const uint64_t vM = file(raw, "vM", "video", "mp4", 14, true);
 	const uint64_t tgThumb = file(raw, "tgthumb", "thumbnail", "jpg", 20, true);
+	raw.execute("UPDATE telegram_files SET file_size = 123456 WHERE id = ?",
+		    { (int64_t)vA });
 	const uint64_t tgThumbOff = file(raw, "tgthumboff", "thumbnail", "jpg",
 					 21, false);
 	const uint64_t cover = file(raw, "cover", "photo", "jpg", 22, true);
@@ -263,8 +265,10 @@ int main()
 	      !c.count(doc),
 	      "not unstored videos, deleted messages, other stickers or kinds");
 	CHECK(c[vA].kind == "video" && c[vA].duration == 3 &&
-	      c[vA].sha256_hex == hex(1) && c[vA].ext == "mp4",
-	      "one entry for vA, with its kind, duration, digest and ext");
+	      c[vA].sha256_hex == hex(1) && c[vA].ext == "mp4" &&
+	      c[vA].file_size == 123456 && c[vE].file_size == 0,
+	      "one entry for vA, with its kind, duration, digest, ext and"
+	      " size (0 when unknown)");
 	CHECK(c[vL].kind == "animation" && c[vL].duration == 7 &&
 	      c[webm].kind == "sticker" && c[webm].ext == "webm" &&
 	      c[vE].duration == 0,

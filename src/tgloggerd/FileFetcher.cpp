@@ -258,7 +258,7 @@ std::optional<FileFetcher::Result> FileFetcher::storedCopy(const FetchRow &row)
 {
 	auto present = [this](const FetchRow &r) {
 		return r.on_disk && !r.sha256_hex.empty() &&
-		       blob_present_(r.sha256_hex, r.ext);
+		       blob_present_(r.sha256_hex, r.ext, r.file_size);
 	};
 	Result res;
 	res.stored = true;

@@ -153,6 +153,7 @@ struct StillCandidate {
 	double		duration = 0;	/* seconds, 0 if unknown */
 	std::string	sha256_hex;	/* the video's blob */
 	std::string	ext;		/* may be empty */
+	uint64_t	file_size = 0;	/* the video row's, 0 if unknown */
 };
 
 /* The dry run of the stills pass, per table and content_type. */

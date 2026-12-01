@@ -310,6 +310,37 @@ int main(void)
 		      "no copy under either name is an error");
 	}
 
+	{
+		printf("blobUsable treats a short or empty blob as missing:\n");
+		const std::string empty_sha =
+			"e3b0c44298fc1c149afbf4c8996fb924"
+			"27ae41e4649b934ca495991b7852b855";
+		const std::string h(64, 'a');
+		const fs::path u = base / "usable";
+		std::error_code ec;
+		writeFile(u / "full.bin", bytes(1000, 11));
+		writeFile(u / "empty.bin", "");
+		fs::create_directories(u / "dir.bin");
+		CHECK(blob::blobUsable(u / "full.bin", h, 1000, ec) && !ec,
+		      "a blob of the row's size");
+		CHECK(blob::blobUsable(u / "full.bin", h, 0, ec),
+		      "a blob of a row whose size is unknown");
+		CHECK(blob::blobUsable(u / "full.bin", h, 900, ec),
+		      "a blob larger than the row's size");
+		CHECK(!blob::blobUsable(u / "full.bin", h, 1001, ec) && !ec,
+		      "a blob smaller than the row's size");
+		CHECK(!blob::blobUsable(u / "empty.bin", h, 0, ec),
+		      "an empty blob of non-empty content, size unknown");
+		CHECK(!blob::blobUsable(u / "empty.bin", h, 5, ec),
+		      "an empty blob of a row with a size");
+		CHECK(blob::blobUsable(u / "empty.bin", empty_sha, 0, ec),
+		      "an empty blob of empty content");
+		CHECK(!blob::blobUsable(u / "none.bin", h, 0, ec) && !ec,
+		      "a missing blob, with no error");
+		CHECK(!blob::blobUsable(u / "dir.bin", h, 0, ec),
+		      "a directory");
+	}
+
 	if (store_env && *store_env) {
 		printf("a clone shares the source's extents:\n");
 		const fs::path src = base / "src7.mp4";

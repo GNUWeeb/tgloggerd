@@ -66,9 +66,12 @@ public:
 	using StoreFn = std::function<std::optional<uint64_t>(
 		const std::string &, const std::string &, const std::string &,
 		int64_t, const std::string &, const std::string &)>;
-	/* Whether the store holds the blob (sha256 hex, extension). */
+	/*
+	 * Whether the store holds a usable blob (sha256 hex, extension, the
+	 * row's file_size, 0 if unknown): see blob::blobUsable.
+	 */
 	using BlobFn = std::function<bool(const std::string &,
-					  const std::string &)>;
+					  const std::string &, uint64_t)>;
 	/*
 	 * Whether an ingest store job still has to read TDLib's copy of
 	 * local file @fid (TgLoggerd's StoreHolds); ingest prunes it then.
