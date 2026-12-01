@@ -517,13 +517,6 @@ int TgLoggerd::start(void)
 			}
 		});
 	});
-	tdlib_->setMessageHandler([this](const TextMessage &msg) {
-		pr_info(l_, "New message | sender_id=%lld name=\"%s\" "
-			    "username=\"%s\" msg_id=%lld text=\"%s\"",
-			(long long)msg.sender_id, msg.sender_name.c_str(),
-			msg.sender_username.c_str(), (long long)msg.message_id,
-			msg.text.c_str());
-	});
 	/* Mirror every live new message to any Discord webhook for its chat. */
 	tdlib_->setForwardHandler([this](const ForwardMessage &fm) {
 		discord_->forward(fm);
