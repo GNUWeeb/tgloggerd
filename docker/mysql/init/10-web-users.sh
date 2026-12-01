@@ -28,8 +28,21 @@ lit() {
 }
 ident() { printf '`%s`' "${1//\`/\`\`}"; }
 
+# A database name in GRANT ... ON <db>.* is a LIKE pattern: '_' matches
+# any one character and '%' any run, so granting on `tgloggerd_web`.*
+# would also let the user create and drop a database such as
+# `tgloggerd-web`. Escape the backslash, then the two wildcards, to grant
+# on exactly the name given; CREATE DATABASE takes the literal name
+# (ident).
+grant_db() {
+	local s=${1//\\/\\\\}
+	s=${s//_/\\_}
+	ident "${s//%/\\%}"
+}
+
 app_db=$(ident "$WEB_DB_APP_NAME")
-logger_db=$(ident "$MYSQL_DATABASE")
+app_grant_db=$(grant_db "$WEB_DB_APP_NAME")
+logger_grant_db=$(grant_db "$MYSQL_DATABASE")
 ro_user=$(lit "$WEB_DB_RO_USER")
 ro_pass=$(lit "$WEB_DB_RO_PASSWORD")
 app_user=$(lit "$WEB_DB_APP_USER")
@@ -43,7 +56,7 @@ CREATE DATABASE IF NOT EXISTS ${app_db}
 
 -- Read-only browsing over the logger's schema.
 CREATE USER IF NOT EXISTS ${ro_user}@'%' IDENTIFIED BY ${ro_pass};
-GRANT SELECT ON ${logger_db}.* TO ${ro_user}@'%';
+GRANT SELECT ON ${logger_grant_db}.* TO ${ro_user}@'%';
 
 -- The table-level write grants on logger tables cannot be given here: those
 -- tables do not exist until the daemon's migrations run, and MySQL refuses a
@@ -53,7 +66,7 @@ GRANT SELECT ON ${logger_db}.* TO ${ro_user}@'%';
 -- Read-write over the web app's own schema (accounts, audit). ALL is needed to
 -- run the web migrations; at run time the app performs only DML.
 CREATE USER IF NOT EXISTS ${app_user}@'%' IDENTIFIED BY ${app_pass};
-GRANT ALL PRIVILEGES ON ${app_db}.* TO ${app_user}@'%';
+GRANT ALL PRIVILEGES ON ${app_grant_db}.* TO ${app_user}@'%';
 
 FLUSH PRIVILEGES;
 SQL
