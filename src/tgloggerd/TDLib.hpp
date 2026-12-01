@@ -788,6 +788,16 @@ public:
 	 */
 	void setPruneOnStart(bool on);
 
+	/*
+	 * TDLib's files_directory: where it downloads files to. Empty (the
+	 * default) keeps them in the database directory. When set, TDLib is
+	 * also told to keep every file there (the option
+	 * store_all_files_in_files_directory), so profile photos, stickers,
+	 * thumbnails and partial downloads move too. Must be called before
+	 * loop().
+	 */
+	void setFilesDirectory(const std::string &dir);
+
 private:
 	struct Impl;
 	std::unique_ptr<Impl> impl_;
