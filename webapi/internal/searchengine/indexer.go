@@ -8,6 +8,7 @@ package searchengine
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -101,11 +102,13 @@ type Indexer struct {
 	overflow atomic.Bool // events were dropped: reconcile
 
 	// Owned by Run's goroutine.
-	opened    bool // st is the state of the index as open found it
-	st        State
-	saved     time.Time // when st was last written
-	pending   map[msgKey]struct{}
-	reconcile time.Time // when the next reconcile is due
+	opened     bool // st is the state of the index as open found it
+	checked    time.Time
+	checkEvery time.Duration
+	st         State
+	saved      time.Time // when st was last written
+	pending    map[msgKey]struct{}
+	reconcile  time.Time // when the next reconcile is due
 }
 
 // NewIndexer is an indexer reading db (the logger's schema) into x, fed
@@ -114,8 +117,9 @@ func NewIndexer(db *sql.DB, x *Index, src live.Source, o IndexerOptions) *Indexe
 	o.defaults()
 	return &Indexer{
 		db: db, x: x, src: src, o: o, now: time.Now,
-		events:  make(chan live.Event, 4096),
-		pending: map[msgKey]struct{}{},
+		events:     make(chan live.Event, 4096),
+		pending:    map[msgKey]struct{}{},
+		checkEvery: checkEvery,
 	}
 }
 
@@ -193,23 +197,37 @@ func ops(docs []Doc) []Op {
 }
 
 // Run keeps the index in step until ctx ends. It returns only then:
-// an engine or database that fails is retried.
+// an engine or database that fails is retried, and an index found
+// gone or made again is made and backfilled anew.
 func (ix *Indexer) Run(ctx context.Context) {
 	log := ix.o.Log
-	if !retry(ctx, log, "preparing the index", func() error { return ix.open(ctx) }) {
-		return
+	following := false
+	for {
+		if !retry(ctx, log, "preparing the index", func() error { return ix.open(ctx) }) {
+			return
+		}
+		if ix.src != nil && !following {
+			following = true
+			go follow(ctx, ix.src, log, isMessageEvent, &ix.up, func(e live.Event) {
+				select {
+				case ix.events <- e:
+				default:
+					// The indexer is behind (a reconcile or a slow
+					// engine): the reconcile repairs what is dropped.
+					ix.overflow.Store(true)
+				}
+			})
+		}
+		if !ix.run(ctx) {
+			return
+		}
 	}
-	if ix.src != nil {
-		go follow(ctx, ix.src, log, isMessageEvent, &ix.up, func(e live.Event) {
-			select {
-			case ix.events <- e:
-			default:
-				// The indexer is behind (a reconcile or a slow
-				// engine): the reconcile repairs what is dropped.
-				ix.overflow.Store(true)
-			}
-		})
-	}
+}
+
+// run keeps the open index in step until ctx ends (false) or the index
+// is found lost (true: open it again).
+func (ix *Indexer) run(ctx context.Context) bool {
+	log := ix.o.Log
 	// Once the catch-up is done, reconcile at once: what happened while
 	// the service was down.
 	ix.reconcile = ix.now()
@@ -218,11 +236,11 @@ func (ix *Indexer) Run(ctx context.Context) {
 	defer flush.Stop()
 	step := time.NewTimer(0)
 	defer step.Stop()
-	for {
+	for ix.opened {
 		select {
 		case <-ctx.Done():
 			ix.save(context.Background(), true)
-			return
+			return false
 		case e := <-ix.events:
 			ix.event(e)
 			if len(ix.pending) >= 500 {
@@ -231,7 +249,7 @@ func (ix *Indexer) Run(ctx context.Context) {
 		case <-flush.C:
 			ix.flush(ctx)
 			ix.heartbeat(ctx)
-			if ix.done() && !ix.now().Before(ix.reconcile) {
+			if ix.opened && ix.done() && !ix.now().Before(ix.reconcile) {
 				ix.runReconcile(ctx)
 			}
 		case <-step.C:
@@ -251,6 +269,42 @@ func (ix *Indexer) Run(ctx context.Context) {
 			}
 		}
 	}
+	return true
+}
+
+// errIndexLost: the index is gone, or is not the one the state
+// describes any more.
+var errIndexLost = errors.New("the index is gone or was made again")
+
+// checkEvery is how often a running indexer checks that its index is
+// still the one it opened.
+const checkEvery = 30 * time.Second
+
+// checkIndex checks, when checkEvery has passed or when forced, that
+// the index is still the one the state describes (Index.describes).
+// One deleted, or made again (by the engine itself, when a write named
+// it while it was missing), is lost: the indexer closes it (opened
+// false) for Run to open it again, which makes it with the right
+// mapping and backfills it. An engine that does not answer decides
+// nothing.
+func (ix *Indexer) checkIndex(ctx context.Context, force bool) error {
+	if !force && ix.now().Sub(ix.checked) < ix.checkEvery {
+		return nil
+	}
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	ok, err := ix.x.describes(cctx, ix.st.IndexUUID)
+	if err != nil {
+		return err
+	}
+	ix.checked = ix.now()
+	if !ok {
+		ix.o.Log.Warn("search index: the index is gone or was made again; making it "+
+			"anew and backfilling it", "index", ix.x.Name())
+		ix.opened = false
+		return errIndexLost
+	}
+	return nil
 }
 
 // open makes the index when it is missing (Index.open) and reads its
@@ -285,6 +339,7 @@ func (ix *Indexer) open(ctx context.Context) error {
 		return err
 	}
 	ix.saved = ix.now()
+	ix.checked = ix.now()
 	ix.opened = true
 	return nil
 }
@@ -419,6 +474,10 @@ func (ix *Indexer) flushFailed(err error) {
 // heartbeat records that the index is in step while the stream
 // delivers and nothing waits: searches check SyncedAt.
 func (ix *Indexer) heartbeat(ctx context.Context) {
+	if err := ix.checkIndex(ctx, false); errors.Is(err, errIndexLost) {
+		// Its state would describe the index that was lost.
+		return
+	}
 	if ix.up.Load() && len(ix.pending) == 0 && ix.done() {
 		ix.st.SyncedAt = ix.now().Unix()
 	}
@@ -491,6 +550,9 @@ func (ix *Indexer) catchUp(ctx context.Context, t *table, ts *TableState) (int, 
 // runReconcile reconciles and schedules the next one.
 func (ix *Indexer) runReconcile(ctx context.Context) {
 	if err := ix.Reconcile(ctx); err != nil && ctx.Err() == nil {
+		if errors.Is(err, errIndexLost) {
+			return
+		}
 		ix.o.Log.Warn("search index: reconcile", "err", err)
 		ix.reconcile = ix.now().Add(time.Minute)
 		return
@@ -507,10 +569,12 @@ func (ix *Indexer) runReconcile(ctx context.Context) {
 // margin). Run's goroutine calls it; tests call it directly instead
 // of Run.
 func (ix *Indexer) Reconcile(ctx context.Context) error {
-	if !ix.opened {
-		if err := ix.open(ctx); err != nil {
+	if ix.opened {
+		if err := ix.checkIndex(ctx, true); err != nil {
 			return err
 		}
+	} else if err := ix.open(ctx); err != nil {
+		return err
 	}
 	start := ix.now()
 	for i := range tables {

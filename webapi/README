@@ -868,6 +868,15 @@ OpenSearch made by itself when something wrote to the name while it
 was missing (automatic index creation, with a mapping of its own); the
 indexer deletes it and makes it again with the right mapping.
 
+A running indexer checks its index this way every 30 seconds and
+before every reconcile (for bios and descriptions, every pass). Once
+the index is gone or is another one, it stops writing its state,
+makes the index again and backfills it, while searches use MySQL
+("behind"). So deleting an index and its -state index while the
+service runs is safe, and so is an engine that comes back with an
+empty data directory: within about half a minute the index is made
+again and the backfill starts.
+
 Only one instance indexes an index; set WEBAPI_SEARCH_ENGINE_INDEXER=0
 on any other. Renames of users and groups need nothing: a document
 holds ids, never names.

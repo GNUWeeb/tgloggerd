@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"tgloggerd/webapi/internal/live"
 	"tgloggerd/webapi/internal/logdb"
+	"tgloggerd/webapi/internal/testdb"
 )
 
 // An index lost or made again is never answered from as complete: its
@@ -179,4 +181,107 @@ func TestProfileIndexRemadeKeepsNoState(t *testing.T) {
 	if ok, why := ready(t, ux, users, EngineOptions{}); !ok {
 		t.Errorf("filled again: not ready (%s)", why)
 	}
+}
+
+// The index deleted under a running indexer (or lost with the engine's
+// data while the service runs): the next write makes the engine create
+// an index by itself, and the indexer's state is written into a new
+// -state index. The engine never answers from that index; the indexer
+// notices, makes the index again with its mapping and backfills it, and
+// only then are searches answered from it, complete.
+func TestIndexerRebuildsLostIndex(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t, testdb.Logger, "sample")
+	x := testIndex(t)
+	ctx := context.Background()
+	gm := logdb.GroupMessages.Name
+	src := chanSource{ch: make(chan live.Event, 16)}
+	ix := NewIndexer(db.DB, x, src, IndexerOptions{Log: quiet, Flush: 50 * time.Millisecond,
+		Pause: time.Millisecond})
+	ix.checkEvery = 200 * time.Millisecond
+	runIndexer(t, ix)
+	waitFor(t, "ready", 10*time.Second, func() bool {
+		ok, _ := ready(t, x, gm, EngineOptions{})
+		return ok
+	})
+	want := allDocs(t, x, ScopeGroup)
+
+	if err := x.Drop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	const chat, msg = int64(-1001000000001), int64(490001 << 20)
+	exec(t, db, "INSERT INTO telegram_group_messages (id, chat_id, message_id, sender_user_id, "+
+		"date, content_type, text) VALUES (100, ?, ?, 9299000001, 1794931200, 'text', "+
+		"'written after the index was lost')", chat, msg)
+	src.ch <- live.Event{Kind: live.KindMessageNew, ChatID: chat, MessageID: msg}
+
+	waitFor(t, "the index made again and backfilled", 20*time.Second, func() bool {
+		ok, _ := ready(t, x, gm, EngineOptions{})
+		if !ok {
+			return false
+		}
+		if v := layoutVersion(t, x); v != mappingVersion {
+			t.Fatalf("answering from an index of layout version %d", v)
+		}
+		if n := allDocs(t, x, ScopeGroup); n != want+1 {
+			t.Fatalf("answering from an index of %d group documents, want %d", n, want+1)
+		}
+		return true
+	})
+}
+
+// The same for a profile index.
+func TestProfileIndexerRebuildsLostIndex(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t, testdb.Logger, "sample")
+	ux := testProfileIndex(t, ProfileUsers)
+	ctx := context.Background()
+	users := logdb.Users.Name
+	px, err := NewProfileIndexer(db.DB, ux, nil, IndexerOptions{Log: quiet,
+		Flush: 50 * time.Millisecond, Pause: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	px.checkEvery = 200 * time.Millisecond
+	rctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		px.Run(rctx)
+		close(done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(30 * time.Second):
+			t.Error("the indexer did not stop")
+		}
+	})
+	waitFor(t, "ready", 10*time.Second, func() bool {
+		ok, _ := ready(t, ux, users, EngineOptions{})
+		return ok
+	})
+	want := profileCount(t, ux)
+
+	if err := ux.Drop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// A write as the indexer's own may send next. The indexer may be
+	// making the index again at the same moment, so this write may
+	// fail; either way the index must end up made right.
+	d := ProfileDoc{RowID: 1, Text: "written after the index was lost"}
+	_ = ux.Bulk(ctx, []Op{{ID: profileDocID(1), Profile: &d}})
+	waitFor(t, "the index made again and filled", 20*time.Second, func() bool {
+		ok, _ := ready(t, ux, users, EngineOptions{})
+		if !ok {
+			return false
+		}
+		if v := layoutVersion(t, ux); v != profileVersion {
+			t.Fatalf("answering from an index of layout version %d", v)
+		}
+		if n := profileCount(t, ux); n != want {
+			t.Fatalf("answering from an index of %d documents, want %d", n, want)
+		}
+		return true
+	})
 }

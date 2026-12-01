@@ -397,12 +397,23 @@ func (x *Index) Bulk(ctx context.Context, ops []Op) error {
 	}
 	for _, it := range ans.Items {
 		for action, r := range it {
-			if action == "delete" && r.Status == http.StatusNotFound {
+			if r.Status/100 == 2 {
 				continue
 			}
-			if r.Status/100 != 2 {
-				return fmt.Errorf("search engine: bulk %s: HTTP %d: %s", action, r.Status, r.Error)
+			e := &Error{Status: r.Status}
+			var detail struct {
+				Type   string `json:"type"`
+				Reason string `json:"reason"`
 			}
+			if len(r.Error) > 0 && json.Unmarshal(r.Error, &detail) == nil {
+				e.Type, e.Reason = detail.Type, detail.Reason
+			}
+			if action == "delete" && r.Status == http.StatusNotFound && e.Type == "" {
+				// A document that is not there: deleted all the same.
+				// A missing index is an error (index_not_found_exception).
+				continue
+			}
+			return fmt.Errorf("search engine: bulk %s: %w", action, e)
 		}
 	}
 	return nil
