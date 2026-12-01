@@ -217,6 +217,10 @@ services:
       search.insights.top_queries.latency.enabled: "false"
       search.insights.top_queries.cpu.enabled: "false"
       search.insights.top_queries.memory.enabled: "false"
+      # The service creates its indices itself, with their mapping. An
+      # index created by a write into a missing one would have none of
+      # it, so refuse that for ours; other names keep the default.
+      action.auto_create_index: "-tgloggerd-*,+*"
       OPENSEARCH_JAVA_OPTS: -Xms2g -Xmx2g
     mem_limit: 4g
     volumes:
