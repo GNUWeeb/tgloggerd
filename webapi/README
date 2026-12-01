@@ -856,6 +856,18 @@ The indexer then creates the new index on its next try and backfills
 it from the beginning; searches go to MySQL ("behind") until the
 backfill has finished.
 
+The -state index's document names the index it describes by the uuid
+OpenSearch gives every index it makes. Searches use an index only
+while it exists, has the service's layout version and carries the
+uuid its state names. So an index made again beside a surviving
+-state index (deleted alone, or lost while its -state index was not)
+is not taken for complete: making an index removes its state first,
+and a state naming another uuid is dropped, so the indexer backfills
+the new index. An index of the name without any layout version is one
+OpenSearch made by itself when something wrote to the name while it
+was missing (automatic index creation, with a mapping of its own); the
+indexer deletes it and makes it again with the right mapping.
+
 Only one instance indexes an index; set WEBAPI_SEARCH_ENGINE_INDEXER=0
 on any other. Renames of users and groups need nothing: a document
 holds ids, never names.

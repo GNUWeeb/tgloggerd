@@ -101,6 +101,7 @@ type Indexer struct {
 	overflow atomic.Bool // events were dropped: reconcile
 
 	// Owned by Run's goroutine.
+	opened    bool // st is the state of the index as open found it
 	st        State
 	saved     time.Time // when st was last written
 	pending   map[msgKey]struct{}
@@ -195,21 +196,8 @@ func ops(docs []Doc) []Op {
 // an engine or database that fails is retried.
 func (ix *Indexer) Run(ctx context.Context) {
 	log := ix.o.Log
-	if !retry(ctx, log, "preparing the index", func() error {
-		if err := ix.x.Ensure(ctx); err != nil {
-			return err
-		}
-		st, err := ix.x.LoadState(ctx)
-		ix.st = st
-		return err
-	}) {
+	if !retry(ctx, log, "preparing the index", func() error { return ix.open(ctx) }) {
 		return
-	}
-	if ix.st == (State{}) {
-		// A new index: the first reconcile looks for edits and
-		// deletions from the backfill's start on.
-		ix.st.ReconciledAt = ix.now().Unix()
-		log.Info("search index: starting the backfill", "index", ix.x.Name())
 	}
 	if ix.src != nil {
 		go follow(ctx, ix.src, log, isMessageEvent, &ix.up, func(e live.Event) {
@@ -263,6 +251,42 @@ func (ix *Indexer) Run(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// open makes the index when it is missing (Index.open) and reads its
+// state, which it binds to the index: a state of another index of the
+// name, or none, starts the backfill. A state without an index uuid,
+// written before states named their index, is taken as this index's.
+func (ix *Indexer) open(ctx context.Context) error {
+	uuid, err := ix.x.open(ctx)
+	if err != nil {
+		return err
+	}
+	st, err := ix.x.LoadState(ctx)
+	if err != nil {
+		return err
+	}
+	if st.IndexUUID != "" && st.IndexUUID != uuid {
+		ix.o.Log.Warn("search index: the state is of another index of the name; "+
+			"indexing again", "index", ix.x.Name())
+		st = State{}
+	}
+	if st.fresh() {
+		// A new index: the first reconcile looks for edits and
+		// deletions from the backfill's start on.
+		st = State{ReconciledAt: ix.now().Unix()}
+		ix.o.Log.Info("search index: starting the backfill", "index", ix.x.Name())
+	}
+	st.IndexUUID = uuid
+	ix.st = st
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := ix.x.SaveState(cctx, ix.st); err != nil {
+		return err
+	}
+	ix.saved = ix.now()
+	ix.opened = true
+	return nil
 }
 
 // retry runs f until it succeeds or ctx ends (false).
@@ -483,6 +507,11 @@ func (ix *Indexer) runReconcile(ctx context.Context) {
 // margin). Run's goroutine calls it; tests call it directly instead
 // of Run.
 func (ix *Indexer) Reconcile(ctx context.Context) error {
+	if !ix.opened {
+		if err := ix.open(ctx); err != nil {
+			return err
+		}
+	}
 	start := ix.now()
 	for i := range tables {
 		t := &tables[i]

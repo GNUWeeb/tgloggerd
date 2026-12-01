@@ -99,6 +99,9 @@ type ProfileState struct {
 	// (Unix seconds): the event stream delivering, or a pass ending
 	// (as of its start). Searches fall back to MySQL when it is too old.
 	SyncedAt int64 `json:"synced_at"`
+	// IndexUUID is the uuid of the index this state describes, as
+	// State's.
+	IndexUUID string `json:"index_uuid,omitempty"`
 }
 
 // LoadProfileState reads a profile index's state; a missing one is the
@@ -174,6 +177,7 @@ type ProfileIndexer struct {
 	overflow atomic.Bool
 
 	// Owned by Run's goroutine.
+	opened  bool // st is the state of the index as open found it
 	st      ProfileState
 	saved   time.Time
 	pending map[int64]struct{}
@@ -200,18 +204,8 @@ func NewProfileIndexer(db *sql.DB, x *Index, src live.Source, o IndexerOptions) 
 // Run keeps the index in step until ctx ends; failures are retried.
 func (px *ProfileIndexer) Run(ctx context.Context) {
 	log := px.o.Log
-	if !retry(ctx, log, "preparing the index", func() error {
-		if err := px.x.Ensure(ctx); err != nil {
-			return err
-		}
-		st, err := px.x.LoadProfileState(ctx)
-		px.st = st
-		return err
-	}) {
+	if !retry(ctx, log, "preparing the index", func() error { return px.open(ctx) }) {
 		return
-	}
-	if !px.st.Done && !px.st.InPass {
-		log.Info("search index: starting the backfill", "index", px.x.Name())
 	}
 	if px.src != nil {
 		go follow(ctx, px.src, log, ProfileEvent, &px.up, func(e live.Event) {
@@ -257,6 +251,37 @@ func (px *ProfileIndexer) Run(ctx context.Context) {
 			step.Reset(wait)
 		}
 	}
+}
+
+// open makes the index when it is missing and reads its state, bound
+// to the index as Indexer.open binds the messages'.
+func (px *ProfileIndexer) open(ctx context.Context) error {
+	uuid, err := px.x.open(ctx)
+	if err != nil {
+		return err
+	}
+	st, err := px.x.LoadProfileState(ctx)
+	if err != nil {
+		return err
+	}
+	if st.IndexUUID != "" && st.IndexUUID != uuid {
+		px.o.Log.Warn("search index: the state is of another index of the name; "+
+			"indexing again", "index", px.x.Name())
+		st = ProfileState{}
+	}
+	if !st.Done && !st.InPass {
+		px.o.Log.Info("search index: starting the backfill", "index", px.x.Name())
+	}
+	st.IndexUUID = uuid
+	px.st = st
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := px.x.SaveProfileState(cctx, px.st); err != nil {
+		return err
+	}
+	px.saved = px.now()
+	px.opened = true
+	return nil
 }
 
 // event takes one event of the stream.
@@ -389,9 +414,14 @@ func (px *ProfileIndexer) Pass(ctx context.Context) error {
 // batch's last row, or to the end at the table's end, so a document
 // whose row lost its text or went away is in some batch's range.
 func (px *ProfileIndexer) passStep(ctx context.Context) error {
+	if !px.opened {
+		if err := px.open(ctx); err != nil {
+			return err
+		}
+	}
 	if !px.st.InPass {
 		px.st = ProfileState{InPass: true, Next: math.MinInt64, PassStart: px.now().Unix(),
-			Done: px.st.Done, SyncedAt: px.st.SyncedAt}
+			Done: px.st.Done, SyncedAt: px.st.SyncedAt, IndexUUID: px.st.IndexUUID}
 	}
 	t := px.t
 	rs, err := px.db.QueryContext(ctx, hint+t.id+", "+t.text+" FROM "+t.name+" WHERE "+t.id+
