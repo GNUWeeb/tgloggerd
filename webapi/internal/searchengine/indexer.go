@@ -344,6 +344,24 @@ func (ix *Indexer) open(ctx context.Context) error {
 			"indexing again", "index", ix.x.Name())
 		st = State{}
 	}
+	if !st.fresh() {
+		ahead, err := ix.ahead(ctx, &st)
+		if err != nil {
+			return err
+		}
+		if ahead != "" {
+			// The database was restored from an older dump while the
+			// engine kept its data: the index holds rows the database
+			// does not, and rows logged from now on take ids the state
+			// counts as indexed. Only a rebuild is right.
+			ix.o.Log.Warn("search index: the index is ahead of the database (restored "+
+				"from an older dump?); rebuilding it", "index", ix.x.Name(), "table", ahead)
+			if err := ix.x.Drop(ctx); err != nil {
+				return err
+			}
+			return ix.open(ctx)
+		}
+	}
 	if st.fresh() {
 		// A new index: the first reconcile looks for edits and
 		// deletions from the backfill's start on. The backfill reads
@@ -744,6 +762,33 @@ func (ix *Indexer) repairEdits(ctx context.Context, t *table, since int64) error
 		chats = chats[n:]
 	}
 	return nil
+}
+
+// ahead names a table whose state is past the table's last row (by
+// the catch-up's NextID, or the versions' cursor), "" when none is.
+// Rows are never removed from these tables, so only a database put
+// back to an earlier state does that.
+func (ix *Indexer) ahead(ctx context.Context, st *State) (string, error) {
+	for i := range tables {
+		t := &tables[i]
+		ts := st.table(t.scope)
+		for _, c := range []struct {
+			name string
+			at   int64
+		}{{t.name, ts.NextID}, {t.versions, ts.EditID}} {
+			if c.at == 0 {
+				continue
+			}
+			n, err := ix.maxID(ctx, c.name)
+			if err != nil {
+				return "", err
+			}
+			if c.at > n {
+				return c.name, nil
+			}
+		}
+	}
+	return "", nil
 }
 
 // maxID is the highest id of a table (0 when empty).

@@ -893,6 +893,14 @@ service runs is safe, and so is an engine that comes back with an
 empty data directory: within about half a minute the index is made
 again and the backfill starts.
 
+When the indexer starts, it also checks the state against the tables:
+rows are never removed from the message tables or their version
+tables, so a state past a table's last row means the database was put
+back to an earlier dump while the engine kept its data. The index
+then holds rows the database lacks, and rows logged from then on would
+take ids the state counts as indexed, so the indexer deletes the index
+and its -state index and backfills it from the beginning.
+
 Only one instance indexes an index; set WEBAPI_SEARCH_ENGINE_INDEXER=0
 on any other. Renames of users and groups need nothing: a document
 holds ids, never names.

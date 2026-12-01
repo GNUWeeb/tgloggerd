@@ -285,3 +285,46 @@ func TestProfileIndexerRebuildsLostIndex(t *testing.T) {
 		return true
 	})
 }
+
+// A database restored from an older dump while the engine kept its
+// data: the state is past the tables' last rows, and the index holds
+// documents of rows the database no longer has. The index is rebuilt.
+func TestIndexAheadOfDatabaseRebuilt(t *testing.T) {
+	t.Parallel()
+	e := newSearchEnv(t)
+	ctx := context.Background()
+	gm := logdb.GroupMessages.Name
+	want := allDocs(t, e.x, ScopeGroup)
+	st, err := e.x.LoadState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	real := st.Group.NextID
+	// As the index was before the restore: rows past the dump's end.
+	gone := Doc{Scope: ScopeGroup, RowID: real + 50, ChatID: -1001000000001, MessageID: 1,
+		ContentType: "text", Text: "a row the restored database lacks"}
+	if err := e.x.Bulk(ctx, []Op{{ID: DocID(ScopeGroup, gone.RowID), Doc: &gone}}); err != nil {
+		t.Fatal(err)
+	}
+	st.Group.NextID = real + 50
+	if err := e.x.SaveState(ctx, st); err != nil {
+		t.Fatal(err)
+	}
+
+	ix := NewIndexer(e.db.DB, e.x, nil, IndexerOptions{Log: quiet, Pause: time.Millisecond})
+	if err := ix.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := e.x.LoadState(ctx); st.Group.NextID != real {
+		t.Errorf("next id %d after the restore, want the table's last row %d", st.Group.NextID, real)
+	}
+	if _, ok := getDoc(t, e.x, DocID(ScopeGroup, gone.RowID)); ok {
+		t.Error("the document of a row the database lacks is kept")
+	}
+	if n := allDocs(t, e.x, ScopeGroup); n != want {
+		t.Errorf("%d group documents, want %d", n, want)
+	}
+	if ok, why := ready(t, e.x, gm, EngineOptions{}); !ok {
+		t.Errorf("rebuilt: not ready (%s)", why)
+	}
+}
