@@ -921,7 +921,8 @@ func loadUsers(ctx context.Context, pr *pageRequest) (any, error) {
 		profileEngine: s.profileEngineOf(ctx, pr.scope, usersList, run)}
 	for _, r := range run.res.Rows {
 		u := listUser{ID: r.Int("id"),
-			Name:     logdb.DisplayName(r.Str("first_name"), r.Str("last_name")),
+			Name: logdb.UserNameFor(full, r.Int("id"), r.Str("first_name"), r.Str("last_name"),
+				r.Str("username"), r.Str("type"), r.Bool("own_name")),
 			Username: r.Str("username"), Type: r.Str("type"),
 			Photo: s.photoPtr(r.Uint("profile_photo_file_id"))}
 		if full {
@@ -1355,7 +1356,7 @@ func loadMessages(ctx context.Context, pr *pageRequest, l *listSpec, msgScope st
 			switch {
 			case !r.Null("sender_user_id"):
 				m.Sender = &listUser{ID: r.Int("sender_user_id"),
-					Name:     logdb.DisplayName(r.Str("su_first"), r.Str("su_last")),
+					Name:     logdb.GroupSenderName(sc, r),
 					Username: r.Str("su_username"), Type: r.Str("su_type"),
 					Photo: s.photoPtr(r.Uint("su_photo"))}
 				if m.Sender.Type == "" {

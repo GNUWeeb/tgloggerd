@@ -101,7 +101,7 @@ func FileOrigins(ctx context.Context, db *sql.DB, sc scope.Scope, ids []uint64) 
 	}
 	gf, ga := sc.GroupFilter("fm.chat_id")
 	q := "SELECT gm.file_id, gm.id, gm.chat_id, g.title, gm.sender_user_id, " +
-		"su.first_name, su.last_name, gm.content_extra " +
+		userNameCols(sc, "su", "gm.sender_user_id", "su_") + ", gm.content_extra " +
 		"FROM telegram_group_messages gm " +
 		"JOIN (SELECT fm.file_id, MIN(fm.id) AS id FROM telegram_group_messages fm " +
 		"WHERE fm.file_id IN (" + placeholders(len(ids)) + ") AND " + gf +
@@ -122,7 +122,7 @@ func FileOrigins(ctx context.Context, db *sql.DB, sc scope.Scope, ids []uint64) 
 			Extra: []byte(r.Str("content_extra"))}
 		if !r.Null("sender_user_id") {
 			o.SenderID = r.Int("sender_user_id")
-			o.Sender = DisplayName(r.Str("first_name"), r.Str("last_name"))
+			o.Sender = userNameOf(sc, r, o.SenderID, "su_")
 		}
 		out[r.Uint("file_id")] = o
 	}
@@ -192,7 +192,7 @@ func fileRoleOrigins(ctx context.Context, db *sql.DB, sc scope.Scope, ids []uint
 			if !private {
 				q = "SELECT x." + src.fileCol + " AS file_id, " + src.role + " AS role, " +
 					"gm.id, gm.chat_id, gm.content_type, g.title, gm.sender_user_id, " +
-					"su.first_name, su.last_name " +
+					userNameCols(sc, "su", "gm.sender_user_id", "su_") + " " +
 					"FROM (SELECT y." + src.fileCol + " AS fid, MIN(y.id) AS rid FROM " +
 					src.table + " y JOIN telegram_group_messages fm ON fm.id = y.group_message_id " +
 					"WHERE y." + src.fileCol + " IN (" + placeholders(len(left)) + ") AND " + gf +
@@ -228,7 +228,7 @@ func fileRoleOrigins(ctx context.Context, db *sql.DB, sc scope.Scope, ids []uint
 					o.Scope, o.ChatTitle, o.ChatKind = "group", GroupTitle(r.Str("title")), "group"
 					if !r.Null("sender_user_id") {
 						o.SenderID = r.Int("sender_user_id")
-						o.Sender = DisplayName(r.Str("first_name"), r.Str("last_name"))
+						o.Sender = userNameOf(sc, r, o.SenderID, "su_")
 					}
 				} else {
 					peer := DisplayName(r.Str("peer_first"), r.Str("peer_last"))
@@ -439,7 +439,8 @@ func ForwardOrigins(ctx context.Context, db *sql.DB, sc scope.Scope, msgScope st
 		args[i] = id
 	}
 	rs, err := db.QueryContext(ctx, "SELECT fi."+fk+" AS mid, fi.origin_sender_name, "+
-		"fi.origin_chat_id, ou.first_name, ou.last_name, oc.title "+
+		"fi.origin_chat_id, fi.origin_sender_user_id, "+
+		userNameCols(sc, "ou", "fi.origin_sender_user_id", "ou_")+", oc.title "+
 		"FROM "+table+" fi LEFT JOIN telegram_users ou ON ou.id = fi.origin_sender_user_id "+
 		"LEFT JOIN `telegram_groups` oc ON oc.id = fi.origin_chat_id "+
 		"WHERE fi."+fk+" IN ("+placeholders(len(ids))+")", args...)
@@ -454,8 +455,11 @@ func ForwardOrigins(ctx context.Context, db *sql.DB, sc scope.Scope, msgScope st
 		name := r.Str("origin_sender_name")
 		switch {
 		case name != "":
-		case r.Str("first_name") != "" || r.Str("last_name") != "":
-			name = DisplayName(r.Str("first_name"), r.Str("last_name"))
+		case !r.Null("ou_first") && (!sc.SeesAllUsers() || r.Str("ou_first") != "" ||
+			r.Str("ou_last") != ""):
+			// The origin user's row: its name for the viewer, who
+			// unless it sees users in full always gets one.
+			name = userNameOf(sc, r, r.Int("origin_sender_user_id"), "ou_")
 		case !r.Null("origin_chat_id") && r.Str("title") != "" &&
 			sc.SeesChat(r.Int("origin_chat_id")):
 			name = r.Str("title")

@@ -208,7 +208,7 @@ func (s *Server) groupFiles(ctx context.Context, sc scope.Scope, signedIn, publi
 		return groupFilesJSON{}, err
 	}
 	v := s.viewFor(sc, signedIn)
-	n := names{p.Users, p.Groups}
+	n := v.names(p.Users, p.Groups)
 	out := groupFilesJSON{Kinds: []kindCountJSON{}, Kind: "all", Rows: []groupFileRowJSON{},
 		NextBefore: nextBefore(p)}
 	if t.kind != "" {
@@ -245,7 +245,7 @@ func (s *Server) groupPolls(ctx context.Context, sc scope.Scope, signedIn bool, 
 		return groupPollsJSON{}, err
 	}
 	v := s.viewFor(sc, signedIn)
-	n := names{p.Users, p.Groups}
+	n := v.names(p.Users, p.Groups)
 	out := groupPollsJSON{Rows: []groupPollRowJSON{}, NextBefore: nextBefore(p)}
 	for _, m := range ms {
 		row := groupPollRowJSON{tabMessageJSON: v.tabMessage(n, chat, m)}

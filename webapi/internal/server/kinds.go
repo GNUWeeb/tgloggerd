@@ -442,7 +442,7 @@ func (v view) ref(k kinds, id int64) (chatRefJSON, bool) {
 	switch {
 	case id > 0:
 		if u, ok := k.users[id]; ok {
-			return chatRefJSON{ID: id, Title: u.Name(), Kind: "user", Photo: v.photo(u.Photo)}, true
+			return chatRefJSON{ID: id, Title: v.userName(u), Kind: "user", Photo: v.photo(u.Photo)}, true
 		}
 		if v.full() {
 			return chatRefJSON{ID: id, Title: "#" + strconv.FormatInt(id, 10), Kind: "user"}, true

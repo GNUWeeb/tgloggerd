@@ -60,8 +60,8 @@ func TestServicePartsEveryType(t *testing.T) {
 	)
 	k := kinds{chat: chatID, service: map[uint64]*serviceExtra{},
 		users: map[int64]logdb.User{
-			dewiID: {ID: dewiID, FirstName: "Dewi", LastName: "Kusuma"},
-			bimaID: {ID: bimaID, FirstName: "Bima", LastName: "Pratama"},
+			dewiID: {ID: dewiID, FirstName: "Dewi", LastName: "Kusuma", OwnName: true},
+			bimaID: {ID: bimaID, FirstName: "Bima", LastName: "Pratama", OwnName: true},
 		},
 		groups: map[int64]logdb.Group{boosted: {ID: boosted, Title: "Boost Club"}}}
 	v := view{sc: scope.Anonymous()}
@@ -161,7 +161,9 @@ func TestServiceParts(t *testing.T) {
 			4022: "removed [u0:Bima Pratama] from the group",
 		},
 		"member": {
-			4018: "added [u0:Andi Santoso] and 1 other member to the group",
+			// Andi has not been reported since contacts were told
+			// apart (is_contact NULL): a member gets a stand-in.
+			4018: "added [u0:User #9299000004] and 1 other member to the group",
 			4019: "announced the giveaway winners: [u0:Dewi Kusuma] and 1 other winner",
 			4020: "",
 			4021: "",

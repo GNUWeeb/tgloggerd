@@ -116,6 +116,22 @@ func internal(f Field) Field {
 	return f
 }
 
+// limitedTo gives a field the expression it stands for under a scope
+// that does not see the entity in full (Field.Limited).
+func limitedTo(f Field, expr string) Field {
+	f.Limited = expr
+	return f
+}
+
+// ownOnly is expr, a text of the telegram_users row joined as alias,
+// where its first and last name are the user's own (OwnNameSQL), else
+// "": what a viewer who does not see users in full may search and sort
+// a name by, so the logging account's address-book labels match
+// nothing for it. alias and expr are constants.
+func ownOnly(alias, expr string) string {
+	return "IF(" + OwnNameSQL(alias) + ", " + expr + ", '')"
+}
+
 // needsChat marks a field usable only within one chat (Field.NeedsChat).
 func needsChat(f Field) Field {
 	f.NeedsChat = true
@@ -142,8 +158,10 @@ func both(a, b []any) []any {
 // --- users -------------------------------------------------------------
 
 // searchUserSelect is the users query's columns; the photo is
-// profile_photo_file_id, the current username username.
+// profile_photo_file_id, the current username username, and own_name
+// whether first and last name are the user's own (OwnNameSQL).
 const searchUserSelect = "u.id, u.first_name, u.last_name, u.type, u.is_verified, " +
+	"(u.own_name_known = 1 AND u.is_contact IS NOT NULL) AS own_name, " +
 	"u.is_premium, u.is_scam, u.is_fake, u.is_support, " +
 	"u.profile_photo_file_id, u.created_at, u.updated_at, " +
 	"u.msg_count AS msg_count, u.contact_first_name, u.contact_last_name, " +
@@ -206,8 +224,10 @@ var Users = &Entity{
 	defOrder:  "DESC",
 	fields: []Field{
 		col("id", "u.id", Int, "User ID", intOps, true),
-		col("first_name", "u.first_name", Text, "First name", textOps, true),
-		col("last_name", "u.last_name", Text, "Last name", textOps, false),
+		limitedTo(col("first_name", "u.first_name", Text, "First name", textOps, true),
+			ownOnly("u", "u.first_name")),
+		limitedTo(col("last_name", "u.last_name", Text, "Last name", textOps, false),
+			ownOnly("u", "u.last_name")),
 		col("any_name", "CONCAT_WS(' ', u.first_name, u.last_name, "+
 			"COALESCE(u.contact_first_name,''), COALESCE(u.contact_last_name,''))",
 			Text, "Name (own or contact)", likeOps, false),
@@ -257,8 +277,9 @@ var Users = &Entity{
 			"x.phone_number", "", existsPos),
 		// The users page's: the own name as one string, and the
 		// language, sortable.
-		internal(col("full_name", "TRIM(CONCAT_WS(' ', u.first_name, u.last_name))",
-			Text, "Name", textOps, false)),
+		internal(limitedTo(col("full_name", "TRIM(CONCAT_WS(' ', u.first_name, u.last_name))",
+			Text, "Name", textOps, false),
+			ownOnly("u", "TRIM(CONCAT_WS(' ', u.first_name, u.last_name))"))),
 		internal(col("lang", "COALESCE(e.language_code,'')", Text, "Language",
 			textOps, true)),
 	},
@@ -299,11 +320,12 @@ var Users = &Entity{
 		"username": true, "type": true, "has_photo": true,
 		"photo": true, "name": true,
 	},
-	cells: func(_ scope.Scope, r Row) map[string]any {
+	cells: func(sc scope.Scope, r Row) map[string]any {
 		return map[string]any{
-			"photo":               photoID(r.Uint("profile_photo_file_id")),
-			"id":                  r.Int("id"),
-			"name":                esc(DisplayName(r.Str("first_name"), r.Str("last_name"))),
+			"photo": photoID(r.Uint("profile_photo_file_id")),
+			"id":    r.Int("id"),
+			"name": esc(UserNameFor(sc.SeesAllUsers(), r.Int("id"), r.Str("first_name"),
+				r.Str("last_name"), r.Str("username"), r.Str("type"), r.Bool("own_name"))),
 			"contact_name":        esc(ContactName(r)),
 			"username":            esc(r.Str("username")),
 			"type":                r.Str("type"),
@@ -741,6 +763,13 @@ const TDLibTypes = "messageText,messageRichMessage,messageAnimation,messageAudio
 	"messageWebAppDataSent,messageWebAppDataReceived,messagePassportDataSent," +
 	"messagePassportDataReceived,messageProximityAlertTriggered,messageUnsupported"
 
+// GroupSenderName is the name of a GroupMessages row's sender user for
+// the viewer (UserNameFor).
+func GroupSenderName(sc scope.Scope, r Row) string {
+	return UserNameFor(sc.SeesAllUsers(), r.Int("sender_user_id"), r.Str("su_first"),
+		r.Str("su_last"), r.Str("su_username"), r.Str("su_type"), r.Bool("su_own"))
+}
+
 func nameCols(r Row, first, last string) string {
 	return esc(DisplayName(r.Str(first), r.Str(last)))
 }
@@ -837,13 +866,14 @@ var GroupMessages = &Entity{
 		"m.content_type, m.text, m.deleted_at, " +
 		"FROM_UNIXTIME(m.date) AS sent_at, " +
 		"g.title AS group_title, g.photo_file_id AS group_photo, " +
-		"su.first_name AS su_first, su.last_name AS su_last, " +
+		"su.first_name AS su_first, su.last_name AS su_last, su.type AS su_type, " +
+		"(su.own_name_known = 1 AND su.is_contact IS NOT NULL) AS su_own, " +
 		"su.profile_photo_file_id AS su_photo, " +
 		"(SELECT un.username FROM telegram_user_usernames un " +
 		"WHERE un.user_id = m.sender_user_id AND un.kind='active' " +
 		"ORDER BY un.position LIMIT 1) AS su_username, " +
 		"sg.title AS sg_title, sg.photo_file_id AS sg_photo",
-	pageSel: "m.date AS date_unix, m.edit_date, su.type AS su_type, m.service_type, " +
+	pageSel: "m.date AS date_unix, m.edit_date, m.service_type, " +
 		deletedOnRecheck + " AS deleted_on_recheck, " +
 		"(SELECT gu.username FROM telegram_group_usernames gu " +
 		"WHERE gu.group_id = m.sender_chat_id AND gu.kind='active' " +
@@ -890,7 +920,7 @@ var GroupMessages = &Entity{
 		switch {
 		case !r.Null("sender_user_id"):
 			sender = party{Kind: "user", ID: r.Int("sender_user_id"),
-				Name:     nameCols(r, "su_first", "su_last"),
+				Name:     esc(GroupSenderName(sc, r)),
 				Username: esc(r.Str("su_username")), Photo: photoID(r.Uint("su_photo"))}
 		case !r.Null("sender_chat_id") && sc.SeesGroup(r.Int("sender_chat_id")):
 			sender = party{Kind: "group", ID: r.Int("sender_chat_id"),

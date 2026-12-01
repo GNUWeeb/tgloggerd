@@ -93,6 +93,11 @@ changes the account's contacts and is for superadmins only.
   photo, and their messages in those groups. No bio, name history,
   global counts or list of a user's other groups. User search returns
   only people found in those groups.
+- The name a member (like a signed-out visitor of an exposed group) sees
+  is never the logging account's address-book label: only a first and
+  last name known to be the user's own, else `@username` or
+  `User #<id>`, and no contact name
+  ([web/docs/contact-names.md](../../web/docs/contact-names.md)).
 - Members never see private messages.
 - Abilities a member can be given: `forward` (set up forwarding,
   section 6) and `fetch_files` (fetch unstored files from Telegram).

@@ -104,7 +104,9 @@ func (s *Server) pageLogger(ctx context.Context, sc scope.Scope, signedIn bool) 
 	if !ok {
 		return nil
 	}
-	lg := &render.Logger{ID: u.ID, Name: u.Name(), Photo: s.viewFor(sc, signedIn).photo(u.Photo)}
+	// The logging account's own row: Telegram reports the account's
+	// own name, never an address-book label, so every viewer gets it.
+	lg := &render.Logger{ID: u.ID, Name: u.StoredName(), Photo: s.viewFor(sc, signedIn).photo(u.Photo)}
 	if u.Username != "" {
 		lg.Username = &u.Username
 	}

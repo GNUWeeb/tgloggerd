@@ -15,12 +15,40 @@ them, not as the user set it. The daemon keeps the two apart
   daemon has not seen since the migration (read as not a contact).
 - `own_name_checked_at`: the last "Look up real name".
 
-Every page and MCP answer that shows a user's name shows the own name. The
-user page adds the contact name as a secondary label, a contact badge, and
-a note when no own name is known. Search matches both names
+So `first_name`/`last_name` are known to be the user's own only when
+`own_name_known` is 1 and `is_contact` is set. With `own_name_known` 0
+they are the account's address-book label; with `is_contact` NULL they
+may still be one, written there before the migration.
+
+## Who sees which name
+
+A viewer who sees users in full (a superadmin, an admin) gets the stored
+name, `first_name`/`last_name`, and the contact name beside it
+(`contact_name`). The user page adds a contact badge and a note when no
+own name is known. Search matches both names
 ([search-api.md](search-api.md): `any_name`, `contact_first_name`,
 `contact_last_name`, `is_contact`); the forwarding chat picker matches
 either name.
+
+Everyone else (a member, a signed-out visitor of an exposed group, and so
+the server-rendered pages crawlers read) gets a user's first and last name
+only when they are known to be the user's own. Otherwise the user is
+named, in this order:
+
+- `Deleted Account` for a deleted account;
+- `@<username>`, the first active username;
+- `User #<id>`.
+
+This holds for every name the web gives such a viewer: user summaries in
+chat windows, pages and `/api/entities`, reply and forward headers,
+service-message references, the file and forward origins, the message
+lists and search, and the users list and search, where `first_name`,
+`last_name` and the name conditions read `''` for such a user and the
+name sort puts them first. The contact name is never shown to them.
+
+The name history (`telegram_user_hist_name`) is not filtered: before the
+migration, contact renames went into it too. It is shown only to viewers
+who see users in full.
 
 ## Look up real name
 

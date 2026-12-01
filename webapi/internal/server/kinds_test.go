@@ -521,7 +521,9 @@ func TestServiceRefs(t *testing.T) {
 			4022: {"removed Bima Pratama from the group", []int64{bima}, []int64{}},
 		},
 		"member": {
-			4018: {"added Andi Santoso and 1 other member to the group", []int64{andi}, []int64{}},
+			// Andi has not been reported since contacts were told
+			// apart (is_contact NULL): a member gets a stand-in.
+			4018: {"added User #9299000004 and 1 other member to the group", []int64{andi}, []int64{}},
 			4019: {"announced the giveaway winners: Dewi Kusuma and 1 other winner", []int64{dewi}, []int64{}},
 			4022: {"removed a member from the group", []int64{}, []int64{}},
 		},

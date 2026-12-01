@@ -164,6 +164,11 @@ type Field struct {
 	// row must meet (chatBound), so it reads one chat's rows through
 	// the chat_id indexes instead of scanning the table.
 	NeedsChat bool
+	// Limited is the Expr a scope that does not see the entity in
+	// full (Entity.full) searches and sorts by; "" is Expr. A user's
+	// name stands for "" where it may be the logging account's
+	// address-book label (ownOnly).
+	Limited string
 	// Match is the column list of a "matches" condition, the
 	// FULLTEXT index's columns; "" is Expr. A text field whose Expr
 	// wraps its column (COALESCE) names the column itself here.
@@ -522,6 +527,17 @@ func (e *Entity) field(key string, internal bool) *Field {
 	return nil
 }
 
+// scoped is f as the scope searches and sorts by it: with its Limited
+// expression for a scope that does not see the entity in full.
+func (e *Entity) scoped(sc scope.Scope, f *Field) *Field {
+	if f.Limited == "" || e.isFull(sc) {
+		return f
+	}
+	c := *f
+	c.Expr = c.Limited
+	return &c
+}
+
 func opLookup(tok string) (Op, string, bool) {
 	for _, o := range opTable {
 		if o.tok == tok {
@@ -544,6 +560,7 @@ func (e *Entity) chain(sc scope.Scope, conds []Cond, internal bool, exists *int,
 		if f == nil || !e.fieldVisible(sc, f) {
 			return "", nil, refuse("unknown field: '%s'", c.C)
 		}
+		f = e.scoped(sc, f)
 		op, sqlTok, ok := opLookup(c.O)
 		if !ok || f.Ops&op == 0 {
 			return "", nil, refuse("operator '%s' not allowed for field '%s'", c.O, c.C)
@@ -824,7 +841,7 @@ func (e *Entity) build(sc scope.Scope, req SearchRequest) (*built, error) {
 	if req.Sort != "" {
 		if f := e.field(req.Sort, req.Internal); f != nil && f.Sortable &&
 			e.fieldVisible(sc, f) {
-			sortExpr, b.sort, ordered = f.Expr, f.Key, f.Ordered
+			sortExpr, b.sort, ordered = e.scoped(sc, f).Expr, f.Key, f.Ordered
 		}
 	}
 	switch strings.ToLower(req.Order) {
