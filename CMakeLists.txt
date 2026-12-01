@@ -429,6 +429,18 @@ target_compile_options(stills_client_test PRIVATE -Wall -Wextra)
 target_link_libraries(stills_client_test PRIVATE
 	nlohmann_json::nlohmann_json Threads::Threads)
 
+# How a blob gets into the file store: clone or copy through a temporary
+# file, the size rule, a write cut short; TGL_TEST_STORE_DIR on btrfs for
+# the clone check and TGL_TEST_XDEV_DIR on another mount for the copy
+# across mounts (the test's header); not part of the default build:
+#   cmake --build build --target blob_publish_test && build/blob_publish_test
+add_executable(blob_publish_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/blob_publish_test.cpp
+	src/tgloggerd/BlobPublish.cpp)
+target_include_directories(blob_publish_test PRIVATE src)
+target_compile_options(blob_publish_test PRIVATE -Wall -Wextra)
+target_link_libraries(blob_publish_test PRIVATE Threads::Threads)
+
 # Which videos the generated-still pass takes a still of, how a still is
 # recorded and linked, and the plan of the pass's read, against a
 # throwaway MySQL with every migration applied (TGL_TEST_MYSQL_* as
