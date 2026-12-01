@@ -86,13 +86,18 @@ uint64_t DB::upsertFile(const models::File &f, std::string *row_ext)
 	 *    in and on_disk is raised;
 	 *  - else a new row is inserted.
 	 *
-	 * The INSERT keeps the atomic ON DUPLICATE KEY UPDATE form, so
-	 * concurrent file-pool workers storing the SAME file (identical
-	 * content, or the same message reprocessed by real time and the
-	 * backfiller) do not race: the loser, which saw no candidate, takes
-	 * the ON DUPLICATE KEY branch instead of failing on a unique key.
-	 * The `id = LAST_INSERT_ID(id)` trick makes tx.insert() return the
-	 * existing row's id on a duplicate, and the new id on a fresh insert.
+	 * A concurrent writer can record the same file between the lookup
+	 * and the INSERT: another file-pool worker storing the same bytes,
+	 * the same message reprocessed by real time and the backfiller, or
+	 * upsertFileMeta recording the file metadata-only for another
+	 * message. The INSERT then hits a unique key. It must not update the
+	 * row it hits in place (ON DUPLICATE KEY UPDATE did, and left a
+	 * metadata-only row marked stored without its sha256, and these
+	 * bytes' blob without a row): the transaction is run again instead,
+	 * and its fresh lookup finds that row and takes the path above,
+	 * which fills in the sha256, or points the row at the one holding
+	 * these bytes. The UPDATE retries the same way when filling in the
+	 * sha256 meets a third row that has just taken these bytes.
 	 */
 	mysql::Param ext = std::monostate{};
 	if (f.file_ext.has_value())
@@ -104,7 +109,7 @@ uint64_t DB::upsertFile(const models::File &f, std::string *row_ext)
 	const int64_t on_disk = f.on_disk ? 1 : 0;
 
 	uint64_t id = 0;
-	db_.transaction([&](mysql::Transaction &tx) {
+	auto attempt = [&](mysql::Transaction &tx) {
 		FileCandidates c = find_file_candidates(tx, hex, f.tg_file_id,
 							uid);
 		std::optional<uint64_t> target = c.by_sha256;
@@ -114,23 +119,13 @@ uint64_t DB::upsertFile(const models::File &f, std::string *row_ext)
 			target = c.by_file_id;
 
 		if (!target) {
+			if (upsert_file_race_hook_)
+				upsert_file_race_hook_();
 			id = tx.insert(
 				"INSERT INTO telegram_files (tg_file_id,"
 				" tg_unique_id, file_type, file_size, sha256,"
 				" file_ext, orig_file_name, on_disk)"
-				" VALUES (?, ?, ?, ?, UNHEX(?), ?, ?, ?) AS new"
-				" ON DUPLICATE KEY UPDATE"
-				" id = LAST_INSERT_ID(id),"
-				" hit_count = hit_count + 1,"
-				" orig_file_name = IF(telegram_files.orig_file_name = '',"
-				" new.orig_file_name, telegram_files.orig_file_name),"
-				/* Once stored, stay stored; a metadata-only
-				 * re-store must not clear a copy that is
-				 * already on disk. */
-				" on_disk = telegram_files.on_disk OR new.on_disk,"
-				/* A file seen again is in use: keep it from
-				 * eviction. */
-				" accessed_at = NOW()",
+				" VALUES (?, ?, ?, ?, UNHEX(?), ?, ?, ?)",
 				{
 					f.tg_file_id,
 					uid,
@@ -154,18 +149,26 @@ uint64_t DB::upsertFile(const models::File &f, std::string *row_ext)
 		mysql::Param fill_uid = uid;
 		if (c.by_unique_id && *c.by_unique_id != id)
 			fill_uid = std::monostate{};
+		/*
+		 * A row that holds other bytes keeps them: it is not marked
+		 * stored, nor renamed, for these. The assignments run left to
+		 * right, so on_disk and file_ext test sha256 before it is
+		 * filled in.
+		 */
 		tx.execute(
 			"UPDATE telegram_files SET"
 			" hit_count = hit_count + 1,"
+			" on_disk = on_disk OR (? AND (sha256 IS NULL OR"
+			" sha256 = UNHEX(?))),"
+			" file_ext = IF(sha256 IS NULL OR sha256 = UNHEX(?),"
+			" COALESCE(file_ext, ?), file_ext),"
 			" sha256 = COALESCE(sha256, UNHEX(?)),"
 			" tg_unique_id = COALESCE(tg_unique_id, ?),"
-			" file_ext = COALESCE(file_ext, ?),"
 			" orig_file_name = IF(orig_file_name = '', ?, orig_file_name),"
-			" on_disk = on_disk OR ?,"
 			" accessed_at = NOW()"
 			" WHERE id = ?",
-			{ hex, fill_uid, ext, f.orig_file_name, on_disk,
-			  (int64_t)id });
+			{ on_disk, hex, hex, ext, hex, fill_uid,
+			  f.orig_file_name, (int64_t)id });
 
 		/* The same file recorded metadata-only under another row:
 		 * point it at the row with the bytes (one hop, see
@@ -177,7 +180,17 @@ uint64_t DB::upsertFile(const models::File &f, std::string *row_ext)
 				   " WHERE id = ? AND alias_of IS NULL",
 				   { (int64_t)id, (int64_t)other });
 		}
-	});
+	};
+	/* Run again on a unique key a concurrent writer took (above). */
+	for (int tries = 1;; tries++) {
+		try {
+			db_.transaction(attempt);
+			break;
+		} catch (const mysql::DuplicateKey &) {
+			if (tries == 3)
+				throw;
+		}
+	}
 	if (row_ext) {
 		auto rows = db_.query("SELECT COALESCE(file_ext, '')"
 				      " FROM telegram_files WHERE id = ?",

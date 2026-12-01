@@ -183,6 +183,81 @@ int main()
 		fs::remove_all(dir);
 	}
 
+	printf("the same file recorded by another writer during a store:\n");
+	{
+		/*
+		 * upsertFile finds no row, then, before its INSERT, another
+		 * connection records the file metadata-only: the INSERT meets
+		 * that row through the remote id's unique key.
+		 */
+		DB other(cfg);
+		const std::string h3(64, '5');
+		models::File meta = file("race", "", std::string("jpg"));
+		meta.on_disk = false;
+		uint64_t mid = 0;
+		db.setUpsertFileRaceHook([&] {
+			mid = other.upsertFileMeta(meta).id;
+		});
+		models::File stored = file("race", h3, std::string("jpg"));
+		stored.on_disk = true;
+		uint64_t id = db.upsertFile(stored);
+		db.setUpsertFileRaceHook(nullptr);
+		printf("  (metadata row %llu, stored as row %llu, ext %s)\n",
+		       (unsigned long long)mid, (unsigned long long)id,
+		       extOf(raw, id).c_str());
+		CHECK(mid != 0 && id == mid, "the store lands on that row");
+		auto r = raw.query("SELECT LOWER(HEX(sha256)), on_disk"
+				   " FROM telegram_files WHERE id = ?",
+				   { (int64_t)id });
+		CHECK(!r.empty() && r[0][0].value_or("") == h3,
+		      "the row holds the stored bytes' sha256");
+		CHECK(!r.empty() && r[0][1].value_or("") == "1",
+		      "and is stored");
+		CHECK(extOf(raw, id) == "jpg", "with its extension");
+	}
+
+	printf("... while a third row holds the same bytes:\n");
+	{
+		/*
+		 * Here filling in the sha256 would duplicate the third row's:
+		 * the store must retry and find that row by its bytes.
+		 */
+		DB other(cfg);
+		const std::string h4(64, '6');
+		models::File meta = file("race2", "", std::string("jpg"));
+		meta.on_disk = false;
+		models::File twin = file("race2-twin", h4, std::string("jpg"));
+		twin.on_disk = true;
+		uint64_t mid = 0, tid = 0;
+		db.setUpsertFileRaceHook([&] {
+			if (mid)
+				return; /* the retry: nothing races it */
+			mid = other.upsertFileMeta(meta).id;
+			tid = other.upsertFile(twin);
+		});
+		models::File stored = file("race2", h4, std::string("jpg"));
+		stored.on_disk = true;
+		uint64_t id = 0;
+		bool threw = false;
+		try {
+			id = db.upsertFile(stored);
+		} catch (const std::exception &e) {
+			threw = true;
+			printf("  (threw: %s)\n", e.what());
+		}
+		db.setUpsertFileRaceHook(nullptr);
+		CHECK(!threw && tid != 0 && id == tid,
+		      "the store lands on the row with the bytes");
+		auto r = raw.query("SELECT IFNULL(alias_of, 0), sha256 IS NULL,"
+				   " on_disk FROM telegram_files WHERE id = ?",
+				   { (int64_t)mid });
+		CHECK(!r.empty() && r[0][0].value_or("") == std::to_string(tid),
+		      "the metadata-only row points at it");
+		CHECK(!r.empty() && r[0][1].value_or("") == "1" &&
+		      r[0][2].value_or("") == "0",
+		      "and is not marked stored without bytes");
+	}
+
 	cleanup(raw);
 	if (g_failures) {
 		printf("%d check(s) failed\n", g_failures);

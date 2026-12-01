@@ -25,6 +25,7 @@
 #include <utility>
 #include <vector>
 #include <tuple>
+#include <functional>
 #include <string>
 #include <cstdint>
 #include <mutex>
@@ -532,6 +533,16 @@ public:
 			    std::string *row_ext = nullptr);
 
 	/*
+	 * Tests only: run @hook inside upsertFile's transaction between the
+	 * lookup that found no row for the file and the INSERT, where a
+	 * concurrent writer can record the same file. Empty clears it.
+	 */
+	void setUpsertFileRaceHook(std::function<void()> hook)
+	{
+		upsert_file_race_hook_ = std::move(hook);
+	}
+
+	/*
 	 * Record a file without its bytes (storage-cache.md section 6):
 	 * tg_file_id, tg_unique_id, type, size, extension and original name,
 	 * with sha256 NULL and on_disk = 0. f.sha256_hex and f.on_disk are
@@ -916,6 +927,7 @@ private:
 	uint64_t internEndpoint(const std::string &webhook_url);
 
 	mysql::Database db_;
+	std::function<void()> upsert_file_race_hook_;
 
 	std::mutex				endpoint_mtx_;
 	std::unordered_map<std::string, uint64_t> endpoint_ids_;
