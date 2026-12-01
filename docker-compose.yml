@@ -89,6 +89,13 @@ services:
       # its own, mounted here; point TG_DATA_DIR at /tgdb to use it. Its
       # downloaded files stay where TG_TDLIB_FILES_DIR says.
       - ${TG_TDLIB_DB_DIR:-./data/users}:/tgdb
+      # TG_STORE_VOLUME_DIR (in .env) can put the file store and TDLib's
+      # downloaded files on a volume of their own, mounted here as ONE
+      # mount: point TG_STORAGE_DIR at /tgstore/files and
+      # TG_TDLIB_FILES_DIR at /tgstore/tdlib-files, so a finished
+      # download is cloned into the store instead of copied (a clone
+      # needs both on the same file system and the same mount).
+      - ${TG_STORE_VOLUME_DIR:-./data/storage}:/tgstore
       # The stills service's socket (TG_STILLS_SOCKET), for the stills
       # generated from stored videos when TG_GENERATE_STILLS is on.
       - stills-socket:/run/tgloggerd-stills
@@ -113,6 +120,9 @@ services:
       - env/app-key.env
     volumes:
       - .:/workspace
+      # The file store's volume, as in the daemon (WEB_STORAGE_DIR,
+      # TG_TDLIB_FILES_DIR).
+      - ${TG_STORE_VOLUME_DIR:-./data/storage}:/tgstore
     # No host port publishing: reach the web UI on its private address
     # (http://10.0.88.4:8080) over the tgnet network, behind your own
     # reverse proxy / firewall.
@@ -161,6 +171,8 @@ services:
       - env/smtp.env
     volumes:
       - .:/workspace
+      # The file store's volume, as in the daemon (WEB_STORAGE_DIR).
+      - ${TG_STORE_VOLUME_DIR:-./data/storage}:/tgstore
       # The render service's socket (RENDER_SOCKET); pages fall back to
       # browser rendering while it is not there.
       - render-socket:/run/tgloggerd-render
@@ -248,9 +260,10 @@ services:
   # (docs/design/message-types.md section 4.3, "Generated stills"). It
   # runs ffmpeg on what other people sent, so it gets as little as it can
   # work with: no network, no secrets (no env_file), the file store
-  # read-only (the daemon's TG_STORAGE_DIR, data/storage/files; change
-  # both together), a read-only file system with a tmpfs /tmp, no
-  # capabilities, and small limits. One job runs at a time.
+  # read-only (the daemon's TG_STORAGE_DIR, files/ under
+  # TG_STORE_VOLUME_DIR; change both together), a read-only file system
+  # with a tmpfs /tmp, no capabilities, and small limits. One job runs
+  # at a time.
   stills:
     build: docker/stills
     image: tgloggerd-stills:latest
@@ -270,7 +283,7 @@ services:
       STILLS_SOCKET: /run/tgloggerd-stills/stills.sock
       STILLS_STORE: /store
     volumes:
-      - ./data/storage/files:/store:ro
+      - ${TG_STORE_VOLUME_DIR:-./data/storage}/files:/store:ro
       - stills-socket:/run/tgloggerd-stills
     healthcheck:
       test: [CMD, test, -S, /run/tgloggerd-stills/stills.sock]
