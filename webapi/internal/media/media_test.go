@@ -33,6 +33,51 @@ func TestStorePath(t *testing.T) {
 	}
 }
 
+// A blob cut short or empty counts as not stored, like a missing one;
+// one of its row's size or larger, or an empty one of empty content,
+// is served.
+func TestUsableBlob(t *testing.T) {
+	dir := t.TempDir()
+	full := filepath.Join(dir, "full")
+	empty := filepath.Join(dir, "empty")
+	sub := filepath.Join(dir, "dir")
+	link := filepath.Join(dir, "link")
+	if err := os.WriteFile(full, make([]byte, 1000), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(empty, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(full, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		what, path, hex string
+		size            uint64
+		want            bool
+	}{
+		{"a blob of the row's size", full, hex, 1000, true},
+		{"a blob of a row whose size is unknown", full, hex, 0, true},
+		{"a blob larger than the row's size", full, hex, 900, true},
+		{"a blob smaller than the row's size", full, hex, 1001, false},
+		{"an empty blob of non-empty content, size unknown", empty, hex, 0, false},
+		{"an empty blob of a row with a size", empty, hex, 5, false},
+		{"an empty blob of empty content", empty, emptySHA256, 0, true},
+		{"an empty blob of empty content, upper-case hex", empty, strings.ToUpper(emptySHA256), 0, true},
+		{"a symlink to a full blob", link, hex, 1000, true},
+		{"a missing blob", filepath.Join(dir, "none"), hex, 0, false},
+		{"a directory", sub, hex, 0, false},
+		{"no path", "", hex, 0, false},
+	} {
+		if got := UsableBlob(c.path, c.hex, c.size); got != c.want {
+			t.Errorf("%s: UsableBlob = %v, want %v", c.what, got, c.want)
+		}
+	}
+}
+
 func TestSafeFilename(t *testing.T) {
 	if got := SafeFilename("a\"b\\c/d\r\ne\x01f.pdf"); got != "abcdef.pdf" {
 		t.Errorf("got %q", got)

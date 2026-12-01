@@ -41,6 +41,15 @@ an unknown id.
   chats the account is not a member of), over the daemon's per-file
   cap, or a stored row whose blob is missing on disk. Such a file is
   fetched from Telegram, below.
+- The Go service also counts a blob that is cut short as missing, as
+  the daemon does (storage-cache.md section 13.1): one of 0 bytes
+  whose row's SHA-256 is not that of empty content, or one smaller
+  than its row's `file_size` (when known; for an alias, the row whose
+  bytes are served). Blobs written before the daemon published them
+  atomically can be either after a crash or a full disk. Such a file
+  is fetched again, and the daemon replaces the blob, instead of being
+  served short. A blob larger than `file_size` is served: that size is
+  the one Telegram gave when the row was first written, never updated.
 
 ## Files not in the store
 
@@ -369,4 +378,7 @@ headers. Where it does more, it is the standard file serving of Go's
   download link.
 - Error answers are a bare HTML page with the same heading and text,
   not the Drogon layout.
+- A stored blob cut short or empty is fetched again ("Which bytes"
+  above), by `/files/<token>` and by the "Fetch from Telegram" action;
+  Drogon serves any regular file at the blob's path as it is.
 

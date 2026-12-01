@@ -74,7 +74,8 @@ func (s *Server) fetchFile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if blob.OnDisk && media.IsRegular(media.StorePath(s.media.StorageDir, blob.Hex, blob.Ext)) {
+	if blob.OnDisk && media.UsableBlob(media.StorePath(s.media.StorageDir, blob.Hex, blob.Ext),
+		blob.Hex, blob.Size) {
 		answer("stored")
 		return
 	}
