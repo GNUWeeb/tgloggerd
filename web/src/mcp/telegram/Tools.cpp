@@ -38,6 +38,22 @@ constexpr int MAX_LIMIT = 200;
 constexpr size_t MAX_BATCH_IDS = 100;
 
 /*
+ * A user's first or last name (c) of the telegram_users row joined as a,
+ * where first and last name are the user's own, else "". For a user first
+ * seen while already a contact (own_name_known = 0), and possibly for one not
+ * reported since migration 000033 (is_contact NULL), they hold the logging
+ * account's address-book label, which MCP never returns as a name or matches
+ * a name filter against. Macros, so they join string literals; the Go port
+ * spells the same in webapi/internal/mcp/source.go (ownName).
+ */
+#define OWN_NAME(a, c) \
+	"IF(" a ".own_name_known = 1 AND " a ".is_contact IS NOT NULL, " \
+	a "." c ", '')"
+#define OWN_NAME_COLS(a) \
+	OWN_NAME(a, "first_name") " AS first_name, " \
+	OWN_NAME(a, "last_name") " AS last_name"
+
+/*
  * THE EXPOSURE GATE.
  *
  * Every message query is ANDed with this. It is produced in exactly one place
@@ -391,8 +407,9 @@ const flt::Field kUserFields[] = {
 	  "lookup", "" },
 	{ "username", "un.username", flt::FType::Text, "",
 	  "current public username, without the @", "" },
-	{ "first_name", "u.first_name", flt::FType::Text, "", "", "" },
-	{ "last_name", "u.last_name", flt::FType::Text, "", "", "" },
+	{ "first_name", OWN_NAME("u", "first_name"), flt::FType::Text, "", "",
+	  "" },
+	{ "last_name", OWN_NAME("u", "last_name"), flt::FType::Text, "", "", "" },
 	{ "phone_number", "COALESCE(e.phone_number,'')", flt::FType::Text, "",
 	  "only set for contacts", "" },
 	{ "bio", "COALESCE(e.bio,'')", flt::FType::Text, "", "", "" },
@@ -841,8 +858,8 @@ constexpr const char *MSG_SELECT =
 	"m.is_forwarded, m.is_channel_post, m.reply_to_msg_id, m.deleted_at, "
 	"m.edit_date, "
 	"g.title AS group_title, "
-	"TRIM(CONCAT(COALESCE(su.first_name,''), ' ', "
-	"            COALESCE(su.last_name,''))) AS sender_name, "
+	"TRIM(CONCAT(" OWN_NAME("su", "first_name") ", ' ', "
+	"            " OWN_NAME("su", "last_name") ")) AS sender_name, "
 	"(SELECT x.username FROM telegram_user_usernames x "
 	"  WHERE x.user_id = m.sender_user_id AND x.kind = 'active' "
 	"  ORDER BY x.position LIMIT 1) AS sender_username, "
@@ -1945,7 +1962,7 @@ void groupHistAdmins(const drogon::orm::DbClientPtr &db, Json &out,
 		     db,
 		     "SELECT h.user_id, h.action, h.status, h.custom_title, "
 		     "h.is_anonymous, h.created_at, "
-		     "u.first_name, u.last_name, " +
+		     OWN_NAME_COLS("u") ", " +
 		     usernameSubq("h.user_id") + " AS username "
 		     "FROM telegram_group_admin_hist h "
 		     "LEFT JOIN telegram_users u ON u.id = h.user_id "
@@ -2091,7 +2108,7 @@ Json run_telegram_list_group_admins(const drogon::orm::DbClientPtr &db, const Js
 		"a.can_manage_video_chats, a.can_post_stories, "
 		"a.can_edit_stories, a.can_delete_stories, "
 		"a.can_manage_direct_messages, a.can_manage_tags, "
-		"u.first_name, u.last_name, u.type, "
+		OWN_NAME_COLS("u") ", u.type, "
 		"u.is_verified, u.is_premium, " +
 		usernameSubq("a.user_id") + " AS username "
 		"FROM telegram_group_admins a "
@@ -2269,7 +2286,7 @@ Json run_telegram_list_group_senders(const drogon::orm::DbClientPtr &db, const J
 
 	const std::string sql =
 		"SELECT /*+ MAX_EXECUTION_TIME(5000) */ "
-		"s.uid, s.n, u.first_name, u.last_name, "
+		"s.uid, s.n, " OWN_NAME_COLS("u") ", "
 		"u.type, u.is_verified, u.is_premium, "
 		"u.msg_count AS total_msgs, " +
 		usernameSubq("s.uid") + " AS username "
@@ -2456,7 +2473,7 @@ Json run_telegram_count_user_messages(const drogon::orm::DbClientPtr &db, const 
 	try {
 		const auto u = execSync(
 			db,
-			"SELECT u.first_name, u.last_name, "
+			"SELECT " OWN_NAME_COLS("u") ", "
 			"(SELECT x.username FROM "
 			"  telegram_user_usernames x "
 			"  WHERE x.user_id = u.id AND "
@@ -3387,7 +3404,7 @@ Json run_telegram_get_user(const drogon::orm::DbClientPtr &db, const Json &args)
 
 	const std::string sql =
 		"SELECT /*+ MAX_EXECUTION_TIME(5000) */ "
-		"u.id, u.first_name, u.last_name, u.type, "
+		"u.id, " OWN_NAME_COLS("u") ", u.type, "
 		"u.profile_photo_file_id, u.accent_color_id, "
 		"u.is_verified, u.is_scam, u.is_fake, "
 		"u.is_premium, u.is_support, "
@@ -3709,7 +3726,7 @@ Json run_telegram_get_users(const drogon::orm::DbClientPtr &db, const Json &args
 
 	const std::string sql =
 		"SELECT /*+ MAX_EXECUTION_TIME(5000) */ "
-		"u.id, u.first_name, u.last_name, u.type, "
+		"u.id, " OWN_NAME_COLS("u") ", u.type, "
 		"u.msg_count, u.is_verified, u.is_premium, "
 		"u.is_scam, u.is_fake, u.created_at, "
 		"COALESCE(e.bio,'') AS bio, "
