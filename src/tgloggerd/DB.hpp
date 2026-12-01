@@ -527,10 +527,13 @@ public:
 	 * bump its hit_count. Returns the telegram_files.id in both cases.
 	 * When @row_ext is given it gets the row's file_ext afterwards (empty
 	 * for none): the name its blob must have, which differs from
-	 * f.file_ext when an existing row already had one.
+	 * f.file_ext when an existing row already had one. @row_sha256 gets
+	 * the row's sha256 in hex (empty for none): f.sha256_hex unless the
+	 * row found by the file's ids holds other bytes.
 	 */
 	uint64_t upsertFile(const models::File &f,
-			    std::string *row_ext = nullptr);
+			    std::string *row_ext = nullptr,
+			    std::string *row_sha256 = nullptr);
 
 	/*
 	 * Tests only: run @hook inside upsertFile's transaction between the

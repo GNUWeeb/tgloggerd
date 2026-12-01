@@ -258,6 +258,28 @@ int main()
 		      "and is not marked stored without bytes");
 	}
 
+	printf("other bytes for a row that holds bytes already:\n");
+	{
+		const std::string h7(64, '7'), h8(64, '8');
+		models::File first = file("other", h7, std::string("png"));
+		first.on_disk = true;
+		uint64_t id = db.upsertFile(first);
+		/* Evicted since. */
+		raw.execute("UPDATE telegram_files SET on_disk = 0 WHERE id = ?",
+			    { (int64_t)id });
+		models::File again = file("other", h8, std::string("jpg"));
+		again.on_disk = true;
+		std::string ext, sha;
+		uint64_t id2 = db.upsertFile(again, &ext, &sha);
+		CHECK(id2 == id, "the row is found by its ids");
+		CHECK(sha == h7 && ext == "png",
+		      "it keeps its bytes and extension, and says so");
+		auto r = raw.query("SELECT on_disk FROM telegram_files"
+				   " WHERE id = ?", { (int64_t)id });
+		CHECK(!r.empty() && r[0][0].value_or("") == "0",
+		      "and is not marked stored for the other bytes");
+	}
+
 	cleanup(raw);
 	if (g_failures) {
 		printf("%d check(s) failed\n", g_failures);
