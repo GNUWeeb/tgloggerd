@@ -114,7 +114,7 @@ func loadDashboard(ctx context.Context, pr *pageRequest) (any, error) {
 		gj.MsgCount = nil
 		p.Busiest = append(p.Busiest, groupCountedJSON{groupSummaryJSON: gj, MsgCount: g.MsgCount})
 	}
-	n := names{d.Users, d.Groups}
+	n := v.names(d.Users, d.Groups)
 	sk, err := pr.s.loadSummaries(ctx, pr.scope, d.Deleted)
 	if err != nil {
 		return nil, err
@@ -737,7 +737,7 @@ func loadChat(ctx context.Context, pr *pageRequest, group bool) (any, error) {
 	} else {
 		n := c.Count
 		p.Chat = chatHeadJSON{Kind: "user", User: &chatUserJSON{ID: c.UserInfo.ID,
-			Name: c.UserInfo.Name(), Photo: v.photo(c.UserInfo.Photo)}, Count: &n}
+			Name: v.userName(c.UserInfo), Photo: v.photo(c.UserInfo.Photo)}, Count: &n}
 	}
 	return p, nil
 }
@@ -848,7 +848,7 @@ func loadMessage(ctx context.Context, pr *pageRequest) (any, error) {
 	pr.s.rechecks.ask(d.ChatID, d.Message.MessageID, pr.sess != nil)
 	k.widgetHTML = true
 	v := pr.view()
-	n := names{d.Users, d.Groups}
+	n := v.names(d.Users, d.Groups)
 	m := d.Message
 	// A service message's text is its description for this viewer,
 	// without entities.
@@ -873,7 +873,7 @@ func loadMessage(ctx context.Context, pr *pageRequest) (any, error) {
 		j.Chat = chatRefJSON{ID: d.ChatGroup.ID, Title: d.ChatGroup.Title, Kind: "group",
 			Photo: v.photo(d.ChatGroup.Photo)}
 	} else {
-		j.Chat = chatRefJSON{ID: d.ChatUser.ID, Title: d.ChatUser.Name(), Kind: "user",
+		j.Chat = chatRefJSON{ID: d.ChatUser.ID, Title: v.userName(d.ChatUser), Kind: "user",
 			Photo: v.photo(d.ChatUser.Photo)}
 	}
 	if r := m.Reply; r != nil && r.Resolved && (r.ChatID == m.ChatID || pr.scope.SeesChat(r.ChatID)) {

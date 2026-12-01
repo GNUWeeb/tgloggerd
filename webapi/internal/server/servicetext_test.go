@@ -46,9 +46,9 @@ func TestServiceTextEveryType(t *testing.T) {
 	)
 	k := kinds{chat: chatID, service: map[uint64]*serviceExtra{},
 		users: map[int64]logdb.User{
-			dewiID: {ID: dewiID, FirstName: "Dewi", LastName: "Kusuma"},
-			bimaID: {ID: bimaID, FirstName: "Bima", LastName: "Pratama"},
-			botID:  {ID: botID, FirstName: "Release Bot"},
+			dewiID: {ID: dewiID, FirstName: "Dewi", LastName: "Kusuma", OwnName: true},
+			bimaID: {ID: bimaID, FirstName: "Bima", LastName: "Pratama", OwnName: true},
+			botID:  {ID: botID, FirstName: "Release Bot", OwnName: true},
 		},
 		groups: map[int64]logdb.Group{boosted: {ID: boosted, Title: "Boost Club"}},
 		targets: map[int64]*kindExtra{

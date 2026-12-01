@@ -234,9 +234,15 @@ func TestGroupFilesSenders(t *testing.T) {
 		if got := sender(role, 60); got != `{"id":-1001000000060,"name":"Tabs Lab","photo":null,"username":""}` {
 			t.Errorf("%s, the group itself: %s", role, got)
 		}
-		if got := sender(role, 58); got != `{"id":9299000004,"name":"Andi Santoso","photo":null,"username":""}` {
-			t.Errorf("%s, Andi: %s", role, got)
-		}
+	}
+	// Andi has not been reported since contacts were told apart
+	// (is_contact NULL): only a viewer who sees users in full gets the
+	// stored name, a member a stand-in.
+	if got := sender("admin", 58); got != `{"id":9299000004,"name":"Andi Santoso","photo":null,"username":""}` {
+		t.Errorf("admin, Andi: %s", got)
+	}
+	if got := sender("member", 58); got != `{"id":9299000004,"name":"User #9299000004","photo":null,"username":""}` {
+		t.Errorf("member, Andi: %s", got)
 	}
 	if got := sender("admin", 59); got != fmt.Sprintf(`{"id":9299000001,"name":"Dewi Kusuma","photo":%q,"username":"dewikusuma"}`, photoOf(dewiPhoto)) {
 		t.Errorf("admin, Dewi: %s", got)

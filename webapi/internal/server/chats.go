@@ -47,6 +47,14 @@ func (v view) full() bool {
 	return v.sc.SeesAllUsers()
 }
 
+// userName is a user's name as the viewer may see it: as stored for
+// a full viewer, who also gets the contact name beside it; otherwise
+// only a name known to be the user's own, never the logging account's
+// address-book label (logdb.User.PublicName).
+func (v view) userName(u logdb.User) string {
+	return u.NameFor(v.full())
+}
+
 // iso writes a unix time as the API's timestamps are written.
 func iso(t int64) string {
 	return time.Unix(t, 0).UTC().Format(time.RFC3339)
@@ -101,7 +109,7 @@ type userCountsJSON struct {
 // user is a user's summary as the viewer may see it: in full, or name
 // and photo only.
 func (v view) user(u logdb.User) userSummaryJSON {
-	j := userSummaryJSON{ID: u.ID, Name: u.Name(), Username: u.Username, Type: u.Type,
+	j := userSummaryJSON{ID: u.ID, Name: v.userName(u), Username: u.Username, Type: u.Type,
 		Photo: v.photo(u.Photo)}
 	if v.full() {
 		j.ContactName = u.ContactName()
@@ -412,10 +420,17 @@ func scopeName(group bool) string {
 	return "private"
 }
 
-// names are the users and groups a set of messages refers to.
+// names are the users and groups a set of messages refers to, as the
+// viewer may name them (view.names).
 type names struct {
 	users  map[int64]logdb.User
 	groups map[int64]logdb.Group
+	full   bool // view.full: whether users go by their stored names
+}
+
+// names are the users and groups for this viewer.
+func (v view) names(users map[int64]logdb.User, groups map[int64]logdb.Group) names {
+	return names{users: users, groups: groups, full: v.full()}
 }
 
 // sender is a message's sender: nil for the logging account's own
@@ -455,7 +470,7 @@ func (n names) nameOf(user, chat int64) string {
 		return ""
 	}
 	if u, ok := n.users[user]; ok {
-		return u.Name()
+		return u.NameFor(n.full)
 	}
 	return ""
 }
@@ -648,7 +663,7 @@ func (v view) chatMessages(n names, kd kinds, group bool, chatID int64, ms []log
 
 func (v view) window(c logdb.Chat, w logdb.Window, k kinds) chatWindowJSON {
 	return chatWindowJSON{
-		Messages: v.chatMessages(names{w.Users, w.Groups}, k, c.Group, c.ID, w.Messages),
+		Messages: v.chatMessages(v.names(w.Users, w.Groups), k, c.Group, c.ID, w.Messages),
 		HasOlder: w.HasOlder, HasNewer: w.HasNewer,
 	}
 }

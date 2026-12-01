@@ -201,6 +201,9 @@ contact), shown in the `contact_name` column; `any_name` matches either, so
 `any_name %LIKE% moe` finds a user by what they call themselves or by what
 the account calls them. Where no own name was ever seen (a contact since
 before logging began), `first_name`/`last_name` hold the contact name too.
+A member searches and sorts `first_name`, `last_name` and the users page's
+name as `''` where they are not known to be the user's own, and its `name`
+column shows a stand-in instead ([contact-names.md](contact-names.md)).
 
 Column fields on `telegram_user_extra_info` are `COALESCE`'d to their schema default, so a
 user whose extra-info row is absent (the daemon deletes all-default rows) still
