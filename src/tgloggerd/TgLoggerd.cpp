@@ -1252,7 +1252,7 @@ int TgLoggerd::start(void)
 		registerEventApi(*api_, *events_);
 		registerStatusApi(*api_, [t = tdlib_.get()] {
 			return t->status();
-		});
+		}, [] { return blob::counters(); });
 		InternalApi::Config api_cfg;
 		api_cfg.listen = api_listen;
 		api_cfg.threads = api_threads;
@@ -1660,6 +1660,10 @@ TgLoggerd::putInStore(const std::string &local_path, int64_t file_size,
 				 r.ec.message().c_str());
 			return std::nullopt;
 		}
+		pr_debug(l_, "store: %s%s %s (%llu bytes) | %s",
+			 blob::howName(r.how), r.replaced ? ", replacing a"
+			 " blob of another size," : "", dest.filename().c_str(),
+			 (unsigned long long)size_for_policy, what.c_str());
 	} else {
 		pr_info(l_, "File too large to store (%llu bytes >= %llu limit);"
 			" recording metadata only | %s sha256=%s",

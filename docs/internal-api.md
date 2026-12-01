@@ -124,7 +124,9 @@ answers at once in every state, also while the client is not
 authorized.
 
     200 {"tdlib": "ready", "since": 1763400000,
-         "account": {"user_id": 7000000001}}
+         "account": {"user_id": 7000000001},
+         "store": {"cloned": 5120, "copied": 3, "skipped": 41,
+                   "replaced": 1, "failed": 0}}
 
 - `tdlib`: `ready` while the client is authorized and not closing,
   exactly when the operations that need Telegram are sent; `waiting`
@@ -137,6 +139,13 @@ authorized.
   id (from `getMe` once the client is authorized). Null until then,
   that is before login and in the moment between authorization and
   TDLib's answer; it stays set once known.
+- `store`: how the daemon has written blobs since it started
+  (design/storage-cache.md section 13.1): `cloned` shared TDLib's
+  extents (FICLONE), `copied` copied the bytes, `skipped` found a blob
+  of the right size there already, `failed` did not store. `replaced`
+  counts the cloned or copied ones that replaced a blob of another
+  size. On a store that shares a filesystem and mount with TDLib's
+  files directory, `copied` should stay near 0.
 
 Tests: `status_api_test` (in `CMakeLists.txt`) serves this route over a
 real listener on loopback with a stand-in for the client's state.

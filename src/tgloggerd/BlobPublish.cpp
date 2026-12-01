@@ -194,7 +194,67 @@ bool syncDir(const fs::path &dir, std::error_code &ec)
 	return true;
 }
 
+namespace {
+
+std::atomic<uint64_t> g_cloned{ 0 }, g_copied{ 0 }, g_skipped{ 0 },
+	g_replaced{ 0 }, g_failed{ 0 };
+
+Result publishOnce(const fs::path &src, const fs::path &dest,
+		   const Options &opt);
+
+} /* namespace */
+
+Counters counters(void)
+{
+	Counters c;
+	c.cloned = g_cloned.load(std::memory_order_relaxed);
+	c.copied = g_copied.load(std::memory_order_relaxed);
+	c.skipped = g_skipped.load(std::memory_order_relaxed);
+	c.replaced = g_replaced.load(std::memory_order_relaxed);
+	c.failed = g_failed.load(std::memory_order_relaxed);
+	return c;
+}
+
+const char *howName(How how)
+{
+	switch (how) {
+	case How::Cloned:
+		return "cloned";
+	case How::Copied:
+		return "copied";
+	case How::Skipped:
+		return "skipped";
+	}
+	return "?";
+}
+
 Result publish(const fs::path &src, const fs::path &dest, const Options &opt)
+{
+	Result r = publishOnce(src, dest, opt);
+	if (!r.ok) {
+		g_failed.fetch_add(1, std::memory_order_relaxed);
+		return r;
+	}
+	switch (r.how) {
+	case How::Cloned:
+		g_cloned.fetch_add(1, std::memory_order_relaxed);
+		break;
+	case How::Copied:
+		g_copied.fetch_add(1, std::memory_order_relaxed);
+		break;
+	case How::Skipped:
+		g_skipped.fetch_add(1, std::memory_order_relaxed);
+		break;
+	}
+	if (r.replaced)
+		g_replaced.fetch_add(1, std::memory_order_relaxed);
+	return r;
+}
+
+namespace {
+
+Result publishOnce(const fs::path &src, const fs::path &dest,
+		   const Options &opt)
 {
 	Fd in(::open(src.c_str(), O_RDONLY | O_CLOEXEC));
 	if (in.fd < 0)
@@ -207,6 +267,7 @@ Result publish(const fs::path &src, const fs::path &dest, const Options &opt)
 	const uint64_t size = (uint64_t)sst.st_size;
 
 	struct stat dst;
+	bool replacing = false;
 	if (::lstat(dest.c_str(), &dst) == 0) {
 		if (!S_ISREG(dst.st_mode))
 			return fail("stat destination", EEXIST);
@@ -217,6 +278,7 @@ Result publish(const fs::path &src, const fs::path &dest, const Options &opt)
 			return r;
 		}
 		/* Cut short (or longer): replaced through the temp file. */
+		replacing = true;
 	} else if (errno != ENOENT) {
 		return fail("stat destination", errno);
 	}
@@ -293,8 +355,11 @@ Result publish(const fs::path &src, const fs::path &dest, const Options &opt)
 	Result r;
 	r.ok = true;
 	r.how = how;
+	r.replaced = replacing;
 	return r;
 }
+
+} /* namespace */
 
 bool renameBlob(const std::string &storage_dir, const std::string &sha256_hex,
 		const std::string &from_ext, const std::string &to_ext,

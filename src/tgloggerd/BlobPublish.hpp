@@ -38,6 +38,8 @@ enum class How {
 struct Result {
 	bool ok = false;
 	How how = How::Skipped;
+	/* A blob of another size was there and this one replaced it. */
+	bool replaced = false;
 	/* Why it failed, and in which step ("open source", "rename", ...). */
 	std::error_code ec;
 	std::string step;
@@ -62,6 +64,24 @@ struct Result {
  */
 Result publish(const std::filesystem::path &src,
 	       const std::filesystem::path &dest, const Options &opt = {});
+
+/*
+ * How publish() has stored blobs since the process started, so a
+ * deployment can tell whether its blobs are clones or copies: one count
+ * per outcome (How), plus the publishes that replaced a blob of another
+ * size (also counted as cloned or copied) and those that failed.
+ */
+struct Counters {
+	uint64_t cloned = 0;
+	uint64_t copied = 0;
+	uint64_t skipped = 0;
+	uint64_t replaced = 0;
+	uint64_t failed = 0;
+};
+Counters counters(void);
+
+/* The outcome's name: "cloned", "copied" or "skipped". */
+const char *howName(How how);
 
 /* True for a name publish() uses for its temporary files. */
 bool isTempName(const std::string &name);

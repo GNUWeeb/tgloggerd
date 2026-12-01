@@ -3,6 +3,7 @@
  * Copyright (C) 2026 Alviro Iskandar Setiawan <alviro.iskandar@gnuweeb.org>
  */
 #include "StorageJanitor.hpp"
+#include "BlobPublish.hpp"
 #include "StoragePath.hpp"
 
 #include <algorithm>
@@ -309,6 +310,8 @@ StorageJanitor::Sweep StorageJanitor::sweep(bool dry_run)
 	}
 	s.finished_at = (int64_t)time(nullptr);
 
+	/* How blobs were written, for telling clones from copies. */
+	const blob::Counters pub = blob::counters();
 	if (!s.error.empty())
 		__pr_log(l_, stopped ? PR_LOG_WARNING : PR_LOG_ERROR,
 			 "storage: %ssweep stopped after %lld s: %s;"
@@ -322,7 +325,9 @@ StorageJanitor::Sweep StorageJanitor::sweep(bool dry_run)
 		pr_info(l_, "storage: %ssweep done in %lld s: retention %s"
 			" %llu file(s) (%llu bytes), cap %s %llu file(s)"
 			" (%llu bytes); stored %llu -> %llu bytes; kept %llu,"
-			" blobs missing %llu, unlink errors %llu",
+			" blobs missing %llu, unlink errors %llu; published since"
+			" start: cloned %llu, copied %llu, skipped %llu"
+			" (replaced %llu), failed %llu",
 			dry_run ? "dry-run " : "",
 			(long long)(s.finished_at - s.started_at), verb,
 			(unsigned long long)s.retention.files,
@@ -333,7 +338,12 @@ StorageJanitor::Sweep StorageJanitor::sweep(bool dry_run)
 			(unsigned long long)s.bytes_after,
 			(unsigned long long)s.kept,
 			(unsigned long long)s.missing_blobs,
-			(unsigned long long)s.unlink_errors);
+			(unsigned long long)s.unlink_errors,
+			(unsigned long long)pub.cloned,
+			(unsigned long long)pub.copied,
+			(unsigned long long)pub.skipped,
+			(unsigned long long)pub.replaced,
+			(unsigned long long)pub.failed);
 
 	/* Not at shutdown: the stills worker is stopping too. */
 	if (!stopped && !stills_.empty()) {

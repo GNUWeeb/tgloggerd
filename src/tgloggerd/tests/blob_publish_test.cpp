@@ -81,6 +81,26 @@ static std::string readFile(const fs::path &p)
 	return std::string(std::istreambuf_iterator<char>(in), {});
 }
 
+/* How the publish counters moved since @before. */
+static blob::Counters since(const blob::Counters &before)
+{
+	blob::Counters now = blob::counters(), d;
+	d.cloned = now.cloned - before.cloned;
+	d.copied = now.copied - before.copied;
+	d.skipped = now.skipped - before.skipped;
+	d.replaced = now.replaced - before.replaced;
+	d.failed = now.failed - before.failed;
+	return d;
+}
+
+static bool moved(const blob::Counters &d, uint64_t cloned, uint64_t copied,
+		  uint64_t skipped, uint64_t replaced, uint64_t failed)
+{
+	return d.cloned == cloned && d.copied == copied &&
+	       d.skipped == skipped && d.replaced == replaced &&
+	       d.failed == failed;
+}
+
 /* Files in @dir whose names are publish()'s temporary names. */
 static size_t temps(const fs::path &dir)
 {
@@ -154,8 +174,11 @@ int main(void)
 		fs::permissions(src, fs::perms(0640));
 		blob::Options o;
 		o.clone = false;
+		const blob::Counters c0 = blob::counters();
 		auto r = blob::publish(src, dest, o);
 		CHECK(r.ok && r.how == blob::How::Copied, "published by copy");
+		CHECK(!r.replaced && moved(since(c0), 0, 1, 0, 0, 0),
+		      "counted as copied");
 		CHECK(readFile(dest) == data, "the blob holds the bytes");
 		CHECK(fs::exists(src), "the source stays");
 		CHECK((fs::status(dest).permissions() & fs::perms::all) ==
@@ -170,8 +193,11 @@ int main(void)
 		/* Same size, other bytes: shows the blob was not touched. */
 		writeFile(src, bytes(300000, 2));
 		auto before = readFile(dest);
+		const blob::Counters c0 = blob::counters();
 		auto r = blob::publish(src, dest);
 		CHECK(r.ok && r.how == blob::How::Skipped, "skipped");
+		CHECK(!r.replaced && moved(since(c0), 0, 0, 1, 0, 0),
+		      "counted as skipped");
 		CHECK(readFile(dest) == before, "the blob is unchanged");
 	}
 
@@ -181,8 +207,13 @@ int main(void)
 		const std::string data = bytes(300000, 3);
 		writeFile(src, data);
 		writeFile(dest, data.substr(0, 65536)); /* cut short */
-		auto r = blob::publish(src, dest);
+		blob::Options o;
+		o.clone = false;
+		const blob::Counters c0 = blob::counters();
+		auto r = blob::publish(src, dest, o);
 		CHECK(r.ok && r.how != blob::How::Skipped, "replaced");
+		CHECK(r.replaced && moved(since(c0), 0, 1, 0, 1, 0),
+		      "counted as copied and replaced");
 		CHECK(readFile(dest) == data, "the blob is complete");
 		writeFile(dest, ""); /* empty */
 		r = blob::publish(src, dest);
@@ -213,9 +244,11 @@ int main(void)
 				written += (size_t)w;
 			return w;
 		};
+		const blob::Counters c0 = blob::counters();
 		auto r = blob::publish(src, d, o);
 		CHECK(!r.ok && r.ec.value() == ENOSPC && r.step == "copy",
 		      "the publish fails with the write's error");
+		CHECK(moved(since(c0), 0, 0, 0, 0, 1), "counted as failed");
 		CHECK(!fs::exists(d), "nothing under the final name");
 		CHECK(temps(d.parent_path()) == 0, "no temporary file is left");
 		o.write = nullptr;
@@ -347,8 +380,13 @@ int main(void)
 		const fs::path d = store / "4e" / "4e.mp4";
 		const std::string data = bytes(5 << 20, 7);
 		writeFile(src, data);
+		const blob::Counters c0 = blob::counters();
 		auto r = blob::publish(src, d);
 		CHECK(r.ok && r.how == blob::How::Cloned, "published by clone");
+		CHECK(!r.replaced && moved(since(c0), 1, 0, 0, 0, 0),
+		      "counted as cloned");
+		CHECK(std::string(blob::howName(r.how)) == "cloned",
+		      "named \"cloned\"");
 		CHECK(readFile(d) == data, "the blob holds the bytes");
 		unsigned n = 0;
 		CHECK(allExtentsShared(d, &n), "every extent of the blob is shared");

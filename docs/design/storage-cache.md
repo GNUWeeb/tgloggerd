@@ -405,6 +405,12 @@ use it, and `TG_PRUNE_TDLIB_FILES` deletes it later as before. A clone
 gives the blob its own inode sharing TDLib's extents, so keeping
 TDLib's copy takes no extra space and pruning it frees none.
 
+Each publish is logged at debug level with how it went (cloned,
+copied or skipped, and whether it replaced a blob of another size),
+and counted: the counts since start are in every sweep line of the
+janitor and in `GET /v1/status` (`store`, docs/internal-api.md), so a
+deployment can check that its blobs are clones.
+
 `renameBlob`, which gives a blob its row's extension, follows the same
 size rule: the name the row already has is kept only when its size is
 the new copy's, and the directory is fsynced after the rename.

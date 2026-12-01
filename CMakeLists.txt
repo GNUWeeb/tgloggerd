@@ -478,6 +478,7 @@ add_executable(stills_worker_test EXCLUDE_FROM_ALL
 	src/tgloggerd/tests/stills_worker_test.cpp
 	src/tgloggerd/StillsWorker.cpp
 	src/tgloggerd/StorageJanitor.cpp
+	src/tgloggerd/BlobPublish.cpp
 	src/tgloggerd/StillsClient.cpp
 	src/tgloggerd/DB.cpp
 	${TGLOGGERD_MODEL_SOURCES}
