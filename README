@@ -32,6 +32,18 @@ first start. The full setup is:
 
        docker compose up -d mysql
 
+   MySQL reads docker/mysql/init as its own account (uid 999), not as
+   the checkout's owner, so that directory must be readable and
+   searchable by others, and its scripts readable (and executable where
+   they are). Git keeps no directory modes: a checkout made under a
+   strict umask (077) gets a 0700 directory, and MySQL then stops
+   before initializing anything ("ls: cannot open directory
+   '/docker-entrypoint-initdb.d/': Permission denied") and restarts in
+   a loop. Fix the modes before the first start, or when recovering
+   onto an empty data/mysql, then start it again:
+
+       chmod -R o+rX docker/mysql/init
+
 4. Log in to Telegram once, interactively. This builds the daemon (the
    first build compiles TDLib and takes a while), applies the daemon
    migrations, and prompts on stdin for your phone number, the login

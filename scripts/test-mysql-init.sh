@@ -45,8 +45,22 @@ WEB_DB_APP_NAME=tg`web_db
 EOF
 val() { sed -n "s/^$1=//p" "$WORK/env"; }
 
+# The image's entrypoint reads the hook directory as the mysql account
+# (uid 999), not as the checkout's owner, and on an empty data directory
+# it stops before initializing anything when it cannot: MySQL then
+# crash-loops with no databases or users. Git keeps no directory modes,
+# so a checkout made under a strict umask (077) gets a 0700 directory
+# that fails this way. Check the modes first, with a message that says
+# what to fix, rather than wait for a server that never comes up.
+INIT="$ROOT/docker/mysql/init"
+bad=$(find "$INIT" \( \( -type d ! -perm -o=rx \) -o \( -type f ! -perm -o=r \) \
+	-o \( -type f -perm /111 ! -perm -o=x \) \) -printf '%m %p\n')
+[ -z "$bad" ] || fail "MySQL (uid 999) cannot read the init hook; give others read
+access, and search or execute where the owner has it (chmod -R o+rX $INIT):
+$bad"
+
 docker run -d --name "$NAME" --network none --env-file "$WORK/env" \
-	-v "$ROOT/docker/mysql/init:/docker-entrypoint-initdb.d:ro" "$IMAGE" >/dev/null
+	-v "$INIT:/docker-entrypoint-initdb.d:ro" "$IMAGE" >/dev/null
 if ! timeout 300 bash -c "until docker logs '$NAME' 2>&1 | grep -q 'ready for connections.*port: 3306'; do
 	docker inspect -f '{{.State.Running}}' '$NAME' | grep -qx true || exit 1; sleep 2; done"; then
 	docker logs "$NAME" 2>&1 | tail -20 >&2
