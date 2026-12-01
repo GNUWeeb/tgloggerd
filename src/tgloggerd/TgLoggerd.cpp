@@ -6,6 +6,7 @@
 #include <tgloggerd/TgLoggerd.hpp>
 #include <tgloggerd/InternalApi.hpp>
 #include <tgloggerd/FileApi.hpp>
+#include <tgloggerd/BlobPublish.hpp>
 #include <tgloggerd/StoragePath.hpp>
 #include <tgloggerd/StorageJanitor.hpp>
 #include <tgloggerd/StillsWorker.hpp>
@@ -1590,7 +1591,7 @@ void TgLoggerd::onCommunityFullInfo(const models::CommunityFullInfo &fi)
 /*
  * The store half of storeDownloadedFile, without the row: hash the file
  * at @local_path, name it by its digest and the extension of its path,
- * and copy it into the store unless it is over the per-file cap
+ * and put it in the store (blob::publish) unless it is over the per-file cap
  * (TG_MAX_STORE_FILE_SIZE). @file_size is the size to judge by when the
  * file's own size cannot be read. nullopt when it could not be hashed or
  * copied.
@@ -1629,26 +1630,19 @@ TgLoggerd::putInStore(const std::string &local_path, int64_t file_size,
 	if (store_bytes) {
 		/* 0a/53/3d/97/ed/<sha256>[.ext]; see blobPath(). */
 		fs::path dest = blobPath(storage_dir_, *hex, ext);
-		fs::path dir = dest.parent_path();
-
-		std::error_code ec;
-		fs::create_directories(dir, ec);
-		if (ec) {
-			pr_error(l_, "Failed to create storage directory %s: %s",
-				 dir.c_str(), ec.message().c_str());
-			return std::nullopt;
-		}
 		/*
-		 * skip_existing makes the copy a no-op (no error) when the
-		 * content-addressed destination is already present, which also
-		 * makes concurrent file-pool workers copying identical content
-		 * race-free.
+		 * Cloned where TDLib's files and the store share a
+		 * filesystem, copied otherwise, through a temporary file
+		 * renamed onto the name, so the blob is never seen partial;
+		 * one already there is kept only when its size is right.
+		 * TDLib's own file stays where it is: its file database and
+		 * the store holds still use it.
 		 */
-		fs::copy_file(local_path, dest, fs::copy_options::skip_existing,
-			      ec);
-		if (ec) {
-			pr_error(l_, "Failed to copy file to %s: %s",
-				 dest.c_str(), ec.message().c_str());
+		auto r = blob::publish(local_path, dest);
+		if (!r.ok) {
+			pr_error(l_, "Failed to store file at %s (%s): %s",
+				 dest.c_str(), r.step.c_str(),
+				 r.ec.message().c_str());
 			return std::nullopt;
 		}
 	} else {

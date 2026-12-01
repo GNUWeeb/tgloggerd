@@ -80,6 +80,8 @@ add_executable(tgloggerd
 	src/tgloggerd/helpers/log.h
 	src/tgloggerd/ThreadPool.cpp
 	src/tgloggerd/ThreadPool.hpp
+	src/tgloggerd/BlobPublish.cpp
+	src/tgloggerd/BlobPublish.hpp
 	src/tgloggerd/PhotoApi.cpp
 	src/tgloggerd/PhotoApi.hpp
 	src/tgloggerd/EmojiApi.cpp
