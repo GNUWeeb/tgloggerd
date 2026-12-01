@@ -13,3 +13,6 @@
 *.log
 /.claude/
 /webapi/build/
+/compile_commands.json
+/.clangd
+/.cache/
