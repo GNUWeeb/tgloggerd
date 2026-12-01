@@ -29,6 +29,29 @@ MODE="${1:-daemon}"
 # and the *_DIR environment variables resolve consistently for both modes.
 cd "$(dirname "$(readlink -f "$0")")"
 
+# Every app container runs this script as the checkout's owner and writes
+# into the bind mount: builds, the TDLib data, the file store, logs. With
+# the image's default umask (022) all of that comes out readable by every
+# local account. 027 keeps new files and directories to the owner and its
+# group; each service that reads them (the web services serving blobs,
+# the stills and render services) runs as the same uid. The processes
+# exec'd below inherit it. Files that already exist keep their modes.
+umask 027
+
+# Old modes are not fixed here, but a world-writable checkout or store
+# lets any local account change the source this script compiles and
+# runs, or the files the web serves. Such modes have come from copies
+# made on the host before, so say so at every start.
+warn_world_writable() {
+	local p
+	for p in . "${TG_STORAGE_DIR:-${WEB_STORAGE_DIR:-data/storage/files}}"; do
+		if [ -d "$p" ] && [ -n "$(find "$p" -maxdepth 0 -perm -o+w)" ]; then
+			echo "run.sh: WARNING: $(readlink -f "$p") is world-writable (mode $(stat -c %a "$p")); remove that with chmod o-w" >&2
+		fi
+	done
+}
+warn_world_writable
+
 # The container may run as a uid with no /etc/passwd entry (see TG_UID in the
 # compose file), in which case HOME defaults to "/" and is not writable. Point
 # it somewhere writable so `git config --global` below can store its config.
