@@ -3,6 +3,7 @@
  * Copyright (C) 2026 Alviro Iskandar Setiawan <alviro.iskandar@gnuweeb.org>
  */
 #include "StillsWorker.hpp"
+#include "BlobPublish.hpp"
 #include "StillsClient.hpp"
 #include "StoragePath.hpp"
 
@@ -243,9 +244,10 @@ StillsWorker::Outcome StillsWorker::process(const StillCandidate &c)
 		return Outcome::Nothing;
 	const fs::path rel = blobPath("", c.sha256_hex, c.ext);
 	std::error_code ec;
-	if (!fs::exists(fs::path(cfg_.storage_dir) / rel, ec)) {
+	if (!blob::blobUsable(fs::path(cfg_.storage_dir) / rel, c.sha256_hex,
+			      c.file_size, ec)) {
 		pr_debug(l_, "stills: video file %llu: its blob is not in the"
-			 " store", (unsigned long long)video_file_id);
+			 " store, or is cut short", (unsigned long long)video_file_id);
 		return Outcome::Nothing;
 	}
 

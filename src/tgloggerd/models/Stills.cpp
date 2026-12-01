@@ -66,7 +66,7 @@ std::string still_from(const char *t, const char *key, By by)
 const char *kStillColumns =
 	"SELECT m.file_id, m.content_type,"
 	" JSON_UNQUOTE(JSON_EXTRACT(m.content_extra, '$.duration')),"
-	" LOWER(HEX(v.sha256)), v.file_ext";
+	" LOWER(HEX(v.sha256)), v.file_ext, v.file_size";
 
 StillCandidate candidate_of(const mysql::Row &r)
 {
@@ -79,6 +79,7 @@ StillCandidate candidate_of(const mysql::Row &r)
 		c.duration = 0;
 	c.sha256_hex = r[3].value_or("");
 	c.ext = r[4].value_or("");
+	c.file_size = r[5].has_value() ? std::stoull(*r[5]) : 0;
 	return c;
 }
 

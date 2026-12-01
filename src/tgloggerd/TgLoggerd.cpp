@@ -1226,11 +1226,13 @@ int TgLoggerd::start(void)
 							   tg_unique_id, size,
 							   type.c_str(), orig);
 			},
-			[this](const std::string &hex, const std::string &ext) {
+			[this](const std::string &hex, const std::string &ext,
+			       uint64_t size) {
 				std::error_code ec;
 				return hex.size() == 64 &&
-				       fs::exists(blobPath(storage_dir_, hex, ext),
-						  ec);
+				       blob::blobUsable(blobPath(storage_dir_, hex,
+								 ext),
+							hex, size, ec);
 			},
 			[this](int32_t fid) { return store_holds_.held(fid); });
 		pr_debug(l_, "fetch: max_active=%zu chunk=%llu timeout=%llds"

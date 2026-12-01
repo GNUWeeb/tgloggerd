@@ -66,6 +66,20 @@ Result publish(const std::filesystem::path &src,
 /* True for a name publish() uses for its temporary files. */
 bool isTempName(const std::string &name);
 
+/*
+ * Whether the blob at @path can stand for its row: a regular file, not
+ * 0 bytes unless @sha256_hex is the digest of empty content, and not
+ * smaller than @expected_size when that is above 0. A blob that fails is
+ * treated as missing, so the file is fetched and published again, which
+ * replaces it (publish() replaces a blob of another size). "Smaller",
+ * not "different": a row's file_size is the size Telegram gave when the
+ * row was first written. A stat error other than "not found" counts as
+ * missing too, with @ec set.
+ */
+bool blobUsable(const std::filesystem::path &path,
+		const std::string &sha256_hex, uint64_t expected_size,
+		std::error_code &ec);
+
 /* fsync the directory @dir; false with @ec set when that fails. */
 bool syncDir(const std::filesystem::path &dir, std::error_code &ec);
 

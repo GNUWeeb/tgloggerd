@@ -131,6 +131,30 @@ int copyBytes(int in, int out, const WriteFn &wr, uint64_t &copied)
 
 } /* namespace */
 
+bool blobUsable(const std::filesystem::path &path,
+		const std::string &sha256_hex, uint64_t expected_size,
+		std::error_code &ec)
+{
+	static const char kEmptySha256[] =
+		"e3b0c44298fc1c149afbf4c8996fb924"
+		"27ae41e4649b934ca495991b7852b855";
+	ec.clear();
+	struct stat st;
+	if (::stat(path.c_str(), &st) != 0) {
+		if (errno != ENOENT)
+			ec.assign(errno, std::generic_category());
+		return false;
+	}
+	if (!S_ISREG(st.st_mode))
+		return false;
+	const uint64_t size = (uint64_t)st.st_size;
+	if (size == 0 && sha256_hex != kEmptySha256)
+		return false;
+	if (expected_size > 0 && size < expected_size)
+		return false;
+	return true;
+}
+
 bool isTempName(const std::string &name)
 {
 	/* .<name>.tmp.<pid>.<counter> */
