@@ -728,6 +728,9 @@ struct TDLib::Impl {
 	bool		purge_on_start_ = false;
 	bool		purge_started_ = false;
 
+	/* TDLib's files_directory; empty = the database directory. */
+	std::string	files_dir_;
+
 	std::function<void(const ForwardMessage &)>	forward_handler_;
 	std::function<void(const ForwardMessage &)>	edit_forward_handler_;
 	std::function<void(int64_t, int64_t)>		delete_forward_handler_;
@@ -1659,6 +1662,34 @@ void TDLib::Impl::on_authorization_state_update(void)
 				auto p = td_api::make_object<
 					td_api::setTdlibParameters>();
 				p->database_directory_ = data_dir_;
+				if (!files_dir_.empty()) {
+					/*
+					 * Without this option TDLib keeps
+					 * profile photos, stickers,
+					 * thumbnails, stories and their
+					 * partial downloads in the database
+					 * directory. It runs a setOption
+					 * sent before the parameters as soon
+					 * as its database is open, before it
+					 * reads the option.
+					 */
+					auto o = td_api::make_object<
+						td_api::setOption>();
+					o->name_ = "store_all_files_in_files_directory";
+					o->value_ = td_api::make_object<
+						td_api::optionValueBoolean>(true);
+					send_query(std::move(o), [this](Object r) {
+						if (!r || r->get_id() !=
+							  td_api::error::ID)
+							return;
+						pr_error(l_, "TDLib refused to keep"
+							 " every file in its files"
+							 " directory: %s",
+							 static_cast<td_api::error &>(
+								 *r).message_.c_str());
+					});
+					p->files_directory_ = files_dir_;
+				}
 				p->use_message_database_ = true;
 				p->use_secret_chats_ = false;
 				p->api_id_ = static_cast<int32_t>(api_id_);
@@ -4810,6 +4841,11 @@ bool TDLib::isIngestDownloading(int32_t file_id) const
 void TDLib::setPruneOnStart(bool on)
 {
 	impl_->purge_on_start_ = on;
+}
+
+void TDLib::setFilesDirectory(const std::string &dir)
+{
+	impl_->files_dir_ = dir;
 }
 
 void TDLib::refetchUser(int64_t user_id)

@@ -6,6 +6,7 @@
 #include <tgloggerd/TgLoggerd.hpp>
 #include <tgloggerd/InternalApi.hpp>
 #include <tgloggerd/FileApi.hpp>
+#include <tgloggerd/BlobPublish.hpp>
 #include <tgloggerd/StoragePath.hpp>
 #include <tgloggerd/StorageJanitor.hpp>
 #include <tgloggerd/StillsWorker.hpp>
@@ -311,9 +312,29 @@ int TgLoggerd::start(void)
 	char tdlib_path[sizeof(this->data_dir_) + 32];
 	snprintf(tdlib_path, sizeof(tdlib_path), "%s/tdlib", this->data_dir_);
 
+	/*
+	 * TG_TDLIB_FILES_DIR: where TDLib downloads files. Empty keeps them
+	 * in its database directory (<TG_DATA_DIR>/tdlib). Put it on the
+	 * store's mount so a stored file is cloned rather than copied; a
+	 * relative path is taken from the working directory, as TG_DATA_DIR.
+	 */
+	const std::string tdlib_files_dir = env("TG_TDLIB_FILES_DIR", "");
+	if (!tdlib_files_dir.empty()) {
+		int r = mkdir_recursive(tdlib_files_dir.c_str(), 0700);
+		if (r < 0 && r != -EEXIST) {
+			pr_error(l_, "Failed to create TDLib's files directory"
+				 " %s: %s", tdlib_files_dir.c_str(),
+				 strerror(-r));
+			return -1;
+		}
+	}
+	pr_debug(l_, "tdlib_files_dir: %s", tdlib_files_dir.empty()
+		 ? "(the database directory)" : tdlib_files_dir.c_str());
+
 	tdlib_ = std::make_unique<TDLib>(this->api_id_, this->api_hash_,
 					 tdlib_path);
 	tdlib_->setLogger(l_);
+	tdlib_->setFilesDirectory(tdlib_files_dir);
 	tdlib_->setPruneOnStart(env("TG_PRUNE_TDLIB_ON_START", "1") != "0");
 	/*
 	 * Opt-in, one-off repair: re-fetch every message that has media but no
@@ -1195,7 +1216,8 @@ int TgLoggerd::start(void)
 		fcfg.loadEnv();
 		fcfg.max_store_file_size = max_store_file_size_;
 		fcfg.prune_stored = prune_tdlib_files_;
-		fcfg.tdlib_dir = tdlib_path;
+		fcfg.tdlib_dir = tdlib_files_dir.empty()
+			? std::string(tdlib_path) : tdlib_files_dir;
 		fetcher_ = std::make_unique<FileFetcher>(*db_, *tdlib_, l_, fcfg,
 			[this](const std::string &path, const std::string &tg_file_id,
 			       const std::string &tg_unique_id, int64_t size,
@@ -1582,7 +1604,7 @@ void TgLoggerd::onCommunityFullInfo(const models::CommunityFullInfo &fi)
 /*
  * The store half of storeDownloadedFile, without the row: hash the file
  * at @local_path, name it by its digest and the extension of its path,
- * and copy it into the store unless it is over the per-file cap
+ * and put it in the store (blob::publish) unless it is over the per-file cap
  * (TG_MAX_STORE_FILE_SIZE). @file_size is the size to judge by when the
  * file's own size cannot be read. nullopt when it could not be hashed or
  * copied.
@@ -1621,26 +1643,19 @@ TgLoggerd::putInStore(const std::string &local_path, int64_t file_size,
 	if (store_bytes) {
 		/* 0a/53/3d/97/ed/<sha256>[.ext]; see blobPath(). */
 		fs::path dest = blobPath(storage_dir_, *hex, ext);
-		fs::path dir = dest.parent_path();
-
-		std::error_code ec;
-		fs::create_directories(dir, ec);
-		if (ec) {
-			pr_error(l_, "Failed to create storage directory %s: %s",
-				 dir.c_str(), ec.message().c_str());
-			return std::nullopt;
-		}
 		/*
-		 * skip_existing makes the copy a no-op (no error) when the
-		 * content-addressed destination is already present, which also
-		 * makes concurrent file-pool workers copying identical content
-		 * race-free.
+		 * Cloned where TDLib's files and the store share a
+		 * filesystem, copied otherwise, through a temporary file
+		 * renamed onto the name, so the blob is never seen partial;
+		 * one already there is kept only when its size is right.
+		 * TDLib's own file stays where it is: its file database and
+		 * the store holds still use it.
 		 */
-		fs::copy_file(local_path, dest, fs::copy_options::skip_existing,
-			      ec);
-		if (ec) {
-			pr_error(l_, "Failed to copy file to %s: %s",
-				 dest.c_str(), ec.message().c_str());
+		auto r = blob::publish(local_path, dest);
+		if (!r.ok) {
+			pr_error(l_, "Failed to store file at %s (%s): %s",
+				 dest.c_str(), r.step.c_str(),
+				 r.ec.message().c_str());
 			return std::nullopt;
 		}
 	} else {

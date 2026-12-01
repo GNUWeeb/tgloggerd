@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+/*
+ * Copyright (C) 2026 Alviro Iskandar Setiawan <alviro.iskandar@gnuweeb.org>
+ */
+#ifndef TGLOGGERD__BLOB_PUBLISH_HPP
+#define TGLOGGERD__BLOB_PUBLISH_HPP
+
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <system_error>
+#include <sys/types.h>
+
+namespace tgloggerd {
+namespace blob {
+
+/*
+ * Writes @n bytes of @buf to @fd, like write(2): the bytes written, or -1
+ * with errno set. Short counts are retried by the caller. Injectable so a
+ * test can make a write fail halfway.
+ */
+using WriteFn = std::function<ssize_t(int fd, const void *buf, size_t n)>;
+
+struct Options {
+	/* Try ioctl(FICLONE) before copying the bytes. */
+	bool clone = true;
+	/* The write step of the copy; write(2) when empty. */
+	WriteFn write;
+};
+
+enum class How {
+	Cloned,		/* the blob shares the source's extents */
+	Copied,		/* the bytes were copied */
+	Skipped,	/* a blob of the source's size was there already */
+};
+
+struct Result {
+	bool ok = false;
+	How how = How::Skipped;
+	/* Why it failed, and in which step ("open source", "rename", ...). */
+	std::error_code ec;
+	std::string step;
+};
+
+/*
+ * Put the bytes of @src at @dest, creating the directories above @dest.
+ *
+ * The blob only ever appears complete: it is cloned (FICLONE) or, where
+ * the filesystem cannot clone (another mount or filesystem, or no reflink
+ * support), copied into a temporary file in @dest's directory, named
+ * .<name>.tmp.<pid>.<counter>; that file is fsynced, its size checked
+ * against @src's, and renamed onto @dest. Then @dest's directory and the
+ * parent of every directory created here are fsynced, so the name and
+ * its bytes survive a crash. On any error the temporary file is removed
+ * and @dest is left as it was.
+ *
+ * An existing @dest of @src's size is kept (Skipped); one of another size,
+ * such as a blob cut short before this code wrote blobs this way, is
+ * replaced. @src is never moved or changed. The blob gets @src's
+ * permission bits, as std::filesystem::copy_file would give it.
+ */
+Result publish(const std::filesystem::path &src,
+	       const std::filesystem::path &dest, const Options &opt = {});
+
+/* True for a name publish() uses for its temporary files. */
+bool isTempName(const std::string &name);
+
+/* fsync the directory @dir; false with @ec set when that fails. */
+bool syncDir(const std::filesystem::path &dir, std::error_code &ec);
+
+/*
+ * Give the blob stored as <sha256>[.from_ext] the name <sha256>[.to_ext]
+ * that its telegram_files row gives it: the bytes are stored under the
+ * extension of the local path they came from, which can differ from the
+ * one the row already had (a row recorded metadata-only first, or the
+ * same bytes stored before under another extension). The row is the one
+ * of those bytes (sha256 is unique), so nothing else uses the old name.
+ *
+ * When the new name exists already it is kept only if its size equals
+ * the old copy's, and the old copy is removed; otherwise (a blob cut
+ * short) the old copy is renamed over it. The directory is fsynced
+ * afterwards. Returns true when the blob is under the new name
+ * afterwards; @ec says why not otherwise. A concurrent store of the same
+ * bytes may move or remove the old copy first; that is not an error.
+ */
+bool renameBlob(const std::string &storage_dir, const std::string &sha256_hex,
+		const std::string &from_ext, const std::string &to_ext,
+		std::error_code &ec);
+
+} /* namespace blob */
+
+using blob::renameBlob;
+
+} /* namespace tgloggerd */
+
+#endif /* #ifndef TGLOGGERD__BLOB_PUBLISH_HPP */

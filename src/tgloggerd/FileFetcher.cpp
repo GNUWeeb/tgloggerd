@@ -138,9 +138,15 @@ FileFetcher::FileFetcher(DB &db, TDLib &tdlib, log_hd_t *l, Config cfg,
 {
 	if (cfg_.chunk == 0)
 		cfg_.chunk = 16ull << 20;
-	if (!cfg_.tdlib_dir.empty())
-		cfg_.tdlib_dir =
-			fs::absolute(cfg_.tdlib_dir).lexically_normal().string();
+	/* Canonical, as TDLib makes the directory and the paths it reports. */
+	if (!cfg_.tdlib_dir.empty()) {
+		std::error_code ec;
+		fs::path d = fs::weakly_canonical(fs::absolute(cfg_.tdlib_dir),
+						  ec);
+		cfg_.tdlib_dir = ec
+			? fs::absolute(cfg_.tdlib_dir).lexically_normal().string()
+			: d.lexically_normal().string();
+	}
 	while (cfg_.tdlib_dir.size() > 1 && cfg_.tdlib_dir.back() == '/')
 		cfg_.tdlib_dir.pop_back();
 }

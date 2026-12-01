@@ -239,7 +239,8 @@ into TDLib's cache and the answer says where it is:
       "size": 2147483648
     }
 
-- `path`: TDLib's file, absolute, always under
+- `path`: TDLib's file, absolute and canonical, always under TDLib's
+  files directory: `TG_TDLIB_FILES_DIR` when set, else
   `/workspace/<TG_DATA_DIR>/tdlib/` (the daemon checks; a client should
   check again before opening it). Every container mounts the
   repository at `/workspace`, so the web opens the same path.

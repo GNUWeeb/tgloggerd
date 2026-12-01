@@ -47,7 +47,7 @@ public:
 		uint64_t		max_store_file_size = 0;
 		/* TG_PRUNE_TDLIB_FILES: delete TDLib's copy once stored. */
 		bool			prune_stored = true;
-		/* Absolute TDLib directory; every partial path is under it. */
+		/* TDLib's files directory; every partial path is under it. */
 		std::string		tdlib_dir;
 
 		/*
