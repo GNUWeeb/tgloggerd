@@ -50,20 +50,6 @@ class Function;
 namespace tgloggerd {
 
 /*
- * A text message delivered to the message handler.
- *
- * It intentionally uses only plain types so that TDLib headers do not
- * leak into other tgloggerd sources.
- */
-struct TextMessage {
-	int64_t		sender_id;
-	int64_t		message_id;
-	std::string	sender_name;
-	std::string	sender_username;
-	std::string	text;
-};
-
-/*
  * A profile photo whose download has completed, ready to be stored.
  */
 struct ProfilePhoto {
@@ -276,14 +262,8 @@ public:
 	void setLogger(log_hd_t *l);
 
 	/*
-	 * Set the callback invoked for every incoming text message.
-	 */
-	void setMessageHandler(std::function<void(const TextMessage &)> cb);
-
-	/*
 	 * Set the callback invoked for every private-chat message
-	 * (new, edited, or deleted). Replaces the simpler
-	 * setMessageHandler for full private message tracking.
+	 * (new, edited, or deleted).
 	 */
 	void setPrivateMessageHandler(
 		std::function<void(const models::PrivateMessage &)> cb);

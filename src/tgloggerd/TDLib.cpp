@@ -728,7 +728,6 @@ struct TDLib::Impl {
 	bool		purge_on_start_ = false;
 	bool		purge_started_ = false;
 
-	std::function<void(const TextMessage &)>	msg_handler_;
 	std::function<void(const ForwardMessage &)>	forward_handler_;
 	std::function<void(const ForwardMessage &)>	edit_forward_handler_;
 	std::function<void(int64_t, int64_t)>		delete_forward_handler_;
@@ -1871,56 +1870,6 @@ void TDLib::Impl::handle_new_message(td_api::message &message)
 		build_forward_message(message, fm);
 		forward_handler_(fm);
 	}
-
-	/* Legacy text-only handler path. */
-	if (!msg_handler_)
-		return;
-
-	/* Only text messages are handled for now. */
-	if (!message.content_ ||
-	    message.content_->get_id() != td_api::messageText::ID)
-		return;
-
-	auto &content = static_cast<td_api::messageText &>(*message.content_);
-	if (!content.text_)
-		return;
-
-	TextMessage msg;
-	msg.sender_id = 0;
-	msg.message_id = to_server_msg_id(message.id_);
-	msg.text = content.text_->text_;
-
-	if (message.sender_id_) {
-		if (message.sender_id_->get_id() ==
-		    td_api::messageSenderUser::ID) {
-			auto &s = static_cast<td_api::messageSenderUser &>(
-				*message.sender_id_);
-			msg.sender_id = s.user_id_;
-		} else if (message.sender_id_->get_id() ==
-			   td_api::messageSenderChat::ID) {
-			auto &s = static_cast<td_api::messageSenderChat &>(
-				*message.sender_id_);
-			msg.sender_id = s.chat_id_;
-		}
-	}
-
-	/* Resolve the sender name and username from the cached telegram_users. */
-	auto it = users_.find(msg.sender_id);
-	if (it != users_.end() && it->second) {
-		const auto &user = *it->second;
-		msg.sender_name = user.first_name_;
-		if (!user.last_name_.empty()) {
-			if (!msg.sender_name.empty())
-				msg.sender_name += " ";
-			msg.sender_name += user.last_name_;
-		}
-		if (user.usernames_ &&
-		    !user.usernames_->active_usernames_.empty())
-			msg.sender_username =
-				user.usernames_->active_usernames_[0];
-	}
-
-	msg_handler_(msg);
 }
 
 /* Flatten a message into a ForwardMessage for the Discord forwarder. Shared by
@@ -4572,11 +4521,6 @@ TDLib::~TDLib(void) = default;
 void TDLib::setLogger(log_hd_t *l)
 {
 	impl_->l_ = l;
-}
-
-void TDLib::setMessageHandler(std::function<void(const TextMessage &)> cb)
-{
-	impl_->msg_handler_ = std::move(cb);
 }
 
 void TDLib::setForwardHandler(std::function<void(const ForwardMessage &)> cb)
