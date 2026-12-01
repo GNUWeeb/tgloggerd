@@ -116,9 +116,9 @@ func run(log *slog.Logger, cfg *config.Config) error {
 	access := daemon.NewAccessReporter(dc, log)
 	go access.Run(ctx)
 
-	tdlib := media.TDLibDir(cfg.DataDir)
+	tdlib := media.TDLibDir(cfg.DataDir, cfg.TDLibFilesDir)
 	if tdlib == "" {
-		log.Warn("TG_DATA_DIR is not set; big files cannot be streamed from TDLib")
+		log.Warn("neither TG_TDLIB_FILES_DIR nor TG_DATA_DIR is set; big files cannot be streamed from TDLib")
 	}
 
 	// One subscription to the daemon's events feeds every browser's
