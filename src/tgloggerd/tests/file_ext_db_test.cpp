@@ -16,6 +16,7 @@
  *
  * Without TGL_TEST_MYSQL_HOST it does nothing and exits 77 (skipped).
  */
+#include <tgloggerd/BlobPublish.hpp>
 #include <tgloggerd/DB.hpp>
 #include <tgloggerd/StoragePath.hpp>
 

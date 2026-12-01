@@ -69,7 +69,29 @@ bool isTempName(const std::string &name);
 /* fsync the directory @dir; false with @ec set when that fails. */
 bool syncDir(const std::filesystem::path &dir, std::error_code &ec);
 
+/*
+ * Give the blob stored as <sha256>[.from_ext] the name <sha256>[.to_ext]
+ * that its telegram_files row gives it: the bytes are stored under the
+ * extension of the local path they came from, which can differ from the
+ * one the row already had (a row recorded metadata-only first, or the
+ * same bytes stored before under another extension). The row is the one
+ * of those bytes (sha256 is unique), so nothing else uses the old name.
+ *
+ * When the new name exists already it is kept only if its size equals
+ * the old copy's, and the old copy is removed; otherwise (a blob cut
+ * short) the old copy is renamed over it. The directory is fsynced
+ * afterwards. Returns true when the blob is under the new name
+ * afterwards; @ec says why not otherwise. A concurrent store of the same
+ * bytes may move or remove the old copy first; that is not an error.
+ */
+bool renameBlob(const std::string &storage_dir, const std::string &sha256_hex,
+		const std::string &from_ext, const std::string &to_ext,
+		std::error_code &ec);
+
 } /* namespace blob */
+
+using blob::renameBlob;
+
 } /* namespace tgloggerd */
 
 #endif /* #ifndef TGLOGGERD__BLOB_PUBLISH_HPP */

@@ -3,6 +3,7 @@
  * Copyright (C) 2026 Alviro Iskandar Setiawan <alviro.iskandar@gnuweeb.org>
  */
 #include "BlobPublish.hpp"
+#include "StoragePath.hpp"
 
 #include <atomic>
 #include <cerrno>
@@ -269,6 +270,44 @@ Result publish(const fs::path &src, const fs::path &dest, const Options &opt)
 	r.ok = true;
 	r.how = how;
 	return r;
+}
+
+bool renameBlob(const std::string &storage_dir, const std::string &sha256_hex,
+		const std::string &from_ext, const std::string &to_ext,
+		std::error_code &ec)
+{
+	const fs::path from = blobPath(storage_dir, sha256_hex, from_ext);
+	const fs::path to = blobPath(storage_dir, sha256_hex, to_ext);
+	struct stat fst, tst;
+
+	ec.clear();
+	if (from == to)
+		return fs::exists(to, ec);
+	if (::lstat(from.c_str(), &fst) != 0) {
+		int e = errno;
+		/* Moved or removed by a concurrent store of the bytes. */
+		if (e == ENOENT && ::lstat(to.c_str(), &tst) == 0)
+			return true;
+		ec = errnoCode(e);
+		return false;
+	}
+	if (::lstat(to.c_str(), &tst) == 0 && S_ISREG(tst.st_mode) &&
+	    tst.st_size == fst.st_size) {
+		/* The same bytes under the row's name: drop the copy. */
+		::unlink(from.c_str());
+	} else if (::rename(from.c_str(), to.c_str()) != 0) {
+		int e = errno;
+		if (e == ENOENT && ::lstat(to.c_str(), &tst) == 0)
+			return true;
+		ec = errnoCode(e);
+		return false;
+	}
+	std::error_code sec;
+	if (!syncDir(to.parent_path(), sec)) {
+		ec = sec;
+		return false;
+	}
+	return true;
 }
 
 } /* namespace blob */

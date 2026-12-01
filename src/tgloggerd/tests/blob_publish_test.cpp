@@ -7,7 +7,9 @@
  * (BlobPublish): a clone shares the source's extents, a copy across
  * mounts is complete, a write cut short leaves neither a blob nor a
  * temporary file behind, an existing blob is kept only when its size is
- * the source's, and concurrent stores of the same bytes all succeed.
+ * the source's, and concurrent stores of the same bytes all succeed;
+ * renameBlob keeps the row's name only when its size is the other
+ * copy's.
  *
  * TGL_TEST_STORE_DIR names the store's scratch directory; for the clone
  * check it must be on a filesystem with reflinks (btrfs, XFS).
@@ -18,6 +20,7 @@
  *   cmake --build build --target blob_publish_test && build/blob_publish_test
  */
 #include <tgloggerd/BlobPublish.hpp>
+#include <tgloggerd/StoragePath.hpp>
 
 #include <cerrno>
 #include <csignal>
@@ -265,6 +268,46 @@ int main(void)
 		CHECK(all, "every store succeeds");
 		CHECK(readFile(d) == data, "the blob is complete");
 		CHECK(temps(d.parent_path()) == 0, "no temporary file is left");
+	}
+
+	printf("renameBlob keeps the row's name only at the right size:\n");
+	{
+		const std::string rs = (base / "rstore").string();
+		const std::string h(64, 'e');
+		auto put = [&](const std::string &ext, const std::string &d) {
+			writeFile(blobPath(rs, h, ext), d);
+		};
+		auto get = [&](const std::string &ext) {
+			return readFile(blobPath(rs, h, ext));
+		};
+		auto has = [&](const std::string &ext) {
+			return fs::exists(blobPath(rs, h, ext));
+		};
+		const std::string full = bytes(100000, 9);
+		std::error_code ec;
+
+		put("tgs", full.substr(0, 4096)); /* cut short */
+		put("jpg", full);
+		CHECK(renameBlob(rs, h, "jpg", "tgs", ec) && !ec,
+		      "renamed over a short blob");
+		CHECK(get("tgs") == full && !has("jpg"),
+		      "the complete copy replaces the short one");
+
+		put("tgs", "");
+		put("png", full);
+		CHECK(renameBlob(rs, h, "png", "tgs", ec) && get("tgs") == full,
+		      "an empty blob is replaced too");
+
+		put("webp", bytes(100000, 10)); /* same size */
+		CHECK(renameBlob(rs, h, "webp", "tgs", ec) && !ec,
+		      "a copy of the same size");
+		CHECK(get("tgs") == full && !has("webp"),
+		      "the row's name is kept, the copy removed");
+
+		CHECK(renameBlob(rs, h, "gif", "tgs", ec) && !ec,
+		      "a copy moved away by another store is no error");
+		CHECK(!renameBlob(rs, h, "gif", "bmp", ec) && ec,
+		      "no copy under either name is an error");
 	}
 
 	if (store_env && *store_env) {

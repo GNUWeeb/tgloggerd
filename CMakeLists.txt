@@ -411,6 +411,7 @@ target_link_libraries(thumbnails_db_test PRIVATE connector-jdbc
 #   cmake --build build --target file_ext_db_test && build/file_ext_db_test
 add_executable(file_ext_db_test EXCLUDE_FROM_ALL
 	src/tgloggerd/tests/file_ext_db_test.cpp
+	src/tgloggerd/BlobPublish.cpp
 	src/tgloggerd/DB.cpp
 	${TGLOGGERD_MODEL_SOURCES}
 	src/mysql/ConnectionPool.cpp
