@@ -56,7 +56,9 @@ services:
     mem_reservation: 1024m
     mem_limit: 12g
     volumes:
-      - ./data/mysql:/var/lib/mysql
+      # TG_MYSQL_DATA_DIR (in .env) can put the data directory on a
+      # volume of its own, outside the checkout.
+      - ${TG_MYSQL_DATA_DIR:-./data/mysql}:/var/lib/mysql
       # On first initialization this creates the web-only database and the
       # restricted web_ro / web_app users from the env/ credentials. It runs
       # only while the data directory is empty; later starts keep whatever the
@@ -193,7 +195,8 @@ services:
       OPENSEARCH_JAVA_OPTS: -Xms2g -Xmx2g
     mem_limit: 4g
     volumes:
-      - ./data/opensearch:/usr/share/opensearch/data
+      # TG_OPENSEARCH_DATA_DIR (in .env), like TG_MYSQL_DATA_DIR.
+      - ${TG_OPENSEARCH_DATA_DIR:-./data/opensearch}:/usr/share/opensearch/data
     healthcheck:
       test: [CMD-SHELL, "curl -fsS 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=5s' >/dev/null"]
       interval: 30s
