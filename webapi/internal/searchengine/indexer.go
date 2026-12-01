@@ -332,6 +332,9 @@ func (ix *Indexer) open(ctx context.Context) error {
 		ix.o.Log.Info("search index: starting the backfill", "index", ix.x.Name())
 	}
 	st.IndexUUID = uuid
+	// Whatever happened while the service was down is not in the index
+	// until the first reconcile: the stream does not replay it.
+	st.RepairDue = true
 	ix.st = st
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -412,7 +415,7 @@ func (ix *Indexer) event(e live.Event) {
 	switch e.Kind {
 	case live.KindResync:
 		// Events were missed: reconcile soon.
-		ix.reconcile = ix.now()
+		ix.repairDue(context.Background())
 	case live.KindMessageNew, live.KindMessageEdited, live.KindMessageDeleted:
 		if e.ChatID != 0 && e.MessageID != 0 {
 			ix.pending[msgKey{e.ChatID, e.MessageID}] = struct{}{}
@@ -428,7 +431,7 @@ const maxPending = 100000
 // documents. On failure they stay pending for the next flush.
 func (ix *Indexer) flush(ctx context.Context) {
 	if ix.overflow.Swap(false) {
-		ix.reconcile = ix.now()
+		ix.repairDue(ctx)
 	}
 	if len(ix.pending) == 0 {
 		return
@@ -467,18 +470,30 @@ func (ix *Indexer) flushFailed(err error) {
 	ix.o.Log.Warn("search index: writing the events' rows", "err", err, "pending", len(ix.pending))
 	if len(ix.pending) > maxPending {
 		clear(ix.pending)
-		ix.reconcile = ix.now()
+		ix.repairDue(context.Background())
+	}
+}
+
+// repairDue notes that the index may lack what the stream missed: a
+// reconcile at once, and searches use MySQL until one succeeds. The
+// state is written at once, so they know.
+func (ix *Indexer) repairDue(ctx context.Context) {
+	ix.reconcile = ix.now()
+	if !ix.st.RepairDue {
+		ix.st.RepairDue = true
+		ix.save(ctx, true)
 	}
 }
 
 // heartbeat records that the index is in step while the stream
-// delivers and nothing waits: searches check SyncedAt.
+// delivers, nothing waits and no repair is due: searches check
+// SyncedAt.
 func (ix *Indexer) heartbeat(ctx context.Context) {
 	if err := ix.checkIndex(ctx, false); errors.Is(err, errIndexLost) {
 		// Its state would describe the index that was lost.
 		return
 	}
-	if ix.up.Load() && len(ix.pending) == 0 && ix.done() {
+	if ix.up.Load() && len(ix.pending) == 0 && ix.done() && !ix.st.RepairDue {
 		ix.st.SyncedAt = ix.now().Unix()
 	}
 	ix.save(ctx, false)
@@ -554,6 +569,8 @@ func (ix *Indexer) runReconcile(ctx context.Context) {
 			return
 		}
 		ix.o.Log.Warn("search index: reconcile", "err", err)
+		// Until one succeeds, nothing says the index is in step.
+		ix.repairDue(ctx)
 		ix.reconcile = ix.now().Add(time.Minute)
 		return
 	}
@@ -611,6 +628,7 @@ func (ix *Indexer) Reconcile(ctx context.Context) error {
 	// dropped event asks for another reconcile (flush).
 	ix.st.ReconciledAt = start.Unix()
 	ix.st.SyncedAt = start.Unix()
+	ix.st.RepairDue = false
 	ix.o.Log.Debug("search index: reconciled", "index", ix.x.Name())
 	ix.save(ctx, true)
 	return nil

@@ -444,11 +444,15 @@ type State struct {
 	// IndexUUID is the uuid of the index this state describes (info);
 	// searches trust the state only while the index has it.
 	IndexUUID string `json:"index_uuid,omitempty"`
+	// RepairDue: the index may lack what the event stream missed (the
+	// service started, a resync, dropped events, a failed reconcile)
+	// until a reconcile succeeds. Searches do not use it meanwhile.
+	RepairDue bool `json:"repair_due,omitempty"`
 }
 
 // fresh is whether s records no progress: a new index's state.
 func (s State) fresh() bool {
-	s.IndexUUID = ""
+	s.IndexUUID, s.RepairDue = "", false
 	return s == State{}
 }
 

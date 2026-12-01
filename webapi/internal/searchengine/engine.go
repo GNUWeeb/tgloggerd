@@ -124,7 +124,7 @@ func (e *Engine) failed(parent context.Context, what string, err error) {
 
 // Ready implements logdb.Engine: the engine answers, the index is the
 // one its state describes, of this layout, and it has the entity's
-// whole table and was in step within MaxLag.
+// whole table, no repair is due and it was in step within MaxLag.
 func (e *Engine) Ready(ctx context.Context, entity string) (bool, string) {
 	if p := e.profiles[entity]; p != nil {
 		return e.readyProfile(ctx, p)
@@ -156,7 +156,8 @@ func (e *Engine) Ready(ctx context.Context, entity string) (bool, string) {
 		e.state, e.bound, e.stateAt, st = s, bound, now, s
 		e.mu.Unlock()
 	}
-	if !bound || !st.table(sp).Done || now.Sub(time.Unix(st.SyncedAt, 0)) > e.o.MaxLag {
+	if !bound || !st.table(sp).Done || st.RepairDue ||
+		now.Sub(time.Unix(st.SyncedAt, 0)) > e.o.MaxLag {
 		return false, logdb.FallbackBehind
 	}
 	return true, ""
@@ -188,7 +189,7 @@ func (e *Engine) readyProfile(ctx context.Context, p *profileEntry) (bool, strin
 		p.state, p.bound, p.stateAt, st = s, bound, now, s
 		e.mu.Unlock()
 	}
-	if !bound || !st.Done || now.Sub(time.Unix(st.SyncedAt, 0)) > e.o.MaxLag {
+	if !bound || !st.Done || st.RepairDue || now.Sub(time.Unix(st.SyncedAt, 0)) > e.o.MaxLag {
 		return false, logdb.FallbackBehind
 	}
 	return true, ""

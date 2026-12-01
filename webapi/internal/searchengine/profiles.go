@@ -103,6 +103,9 @@ type ProfileState struct {
 	// IndexUUID is the uuid of the index this state describes, as
 	// State's.
 	IndexUUID string `json:"index_uuid,omitempty"`
+	// RepairDue: the index may lack what the event stream missed, as
+	// State's, until a pass that began after that has ended.
+	RepairDue bool `json:"repair_due,omitempty"`
 }
 
 // LoadProfileState reads a profile index's state; a missing one is the
@@ -181,10 +184,17 @@ type ProfileIndexer struct {
 	opened     bool // st is the state of the index as open found it
 	checked    time.Time
 	checkEvery time.Duration
-	st         ProfileState
-	saved      time.Time
-	pending    map[int64]struct{}
-	next       time.Time // when the next pass is due
+	// repairs counts what made a repair due; passRepairs is its value
+	// when the pass under way began, valid while passCounted is set (a
+	// pass resumed from a saved state began before anything this
+	// process saw).
+	repairs     int
+	passRepairs int
+	passCounted bool
+	st          ProfileState
+	saved       time.Time
+	pending     map[int64]struct{}
+	next        time.Time // when the next pass is due
 }
 
 // NewProfileIndexer is an indexer reading db (the logger's schema) into
@@ -261,6 +271,9 @@ func (px *ProfileIndexer) run(ctx context.Context) bool {
 				if err := px.passStep(ctx); err != nil && ctx.Err() == nil &&
 					!errors.Is(err, errIndexLost) {
 					log.Warn("search index: pass", "index", px.x.Name(), "err", err)
+					// Until a pass succeeds, nothing says the index
+					// is in step.
+					px.repairDue(ctx)
 					wait = 10 * time.Second
 				}
 			}
@@ -314,6 +327,10 @@ func (px *ProfileIndexer) open(ctx context.Context) error {
 		px.o.Log.Info("search index: starting the backfill", "index", px.x.Name())
 	}
 	st.IndexUUID = uuid
+	// What changed while the service was down waits for a pass.
+	st.RepairDue = true
+	px.repairs++
+	px.passCounted = false
 	px.st = st
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -330,7 +347,7 @@ func (px *ProfileIndexer) open(ctx context.Context) error {
 func (px *ProfileIndexer) event(e live.Event) {
 	if e.Kind == live.KindResync {
 		// Events were missed: a pass soon.
-		px.next = px.now()
+		px.repairDue(context.Background())
 		return
 	}
 	if id, ok := px.t.wants(e); ok {
@@ -343,7 +360,7 @@ func (px *ProfileIndexer) event(e live.Event) {
 // failure they stay pending.
 func (px *ProfileIndexer) flush(ctx context.Context) {
 	if px.overflow.Swap(false) {
-		px.next = px.now()
+		px.repairDue(ctx)
 	}
 	if len(px.pending) == 0 {
 		return
@@ -381,7 +398,19 @@ func (px *ProfileIndexer) flushFailed(err error) {
 		"pending", len(px.pending))
 	if len(px.pending) > maxPending {
 		clear(px.pending)
-		px.next = px.now()
+		px.repairDue(context.Background())
+	}
+}
+
+// repairDue notes that the index may lack what the stream missed: a
+// pass soon, and searches use MySQL until a pass begun from now on has
+// ended. The state is written at once, so they know.
+func (px *ProfileIndexer) repairDue(ctx context.Context) {
+	px.next = px.now()
+	px.repairs++
+	if !px.st.RepairDue {
+		px.st.RepairDue = true
+		px.save(ctx, true)
 	}
 }
 
@@ -412,12 +441,12 @@ func (px *ProfileIndexer) byIDs(ctx context.Context, ids []int64) (map[int64]str
 }
 
 // heartbeat records that the index is in step while the stream
-// delivers and nothing waits.
+// delivers, nothing waits and no repair is due.
 func (px *ProfileIndexer) heartbeat(ctx context.Context) {
 	if err := px.checkIndex(ctx, false); errors.Is(err, errIndexLost) {
 		return
 	}
-	if px.up.Load() && len(px.pending) == 0 && px.st.Done {
+	if px.up.Load() && len(px.pending) == 0 && px.st.Done && !px.st.RepairDue {
 		px.st.SyncedAt = px.now().Unix()
 	}
 	px.save(ctx, false)
@@ -472,7 +501,9 @@ func (px *ProfileIndexer) passStep(ctx context.Context) error {
 	}
 	if !px.st.InPass {
 		px.st = ProfileState{InPass: true, Next: math.MinInt64, PassStart: px.now().Unix(),
-			Done: px.st.Done, SyncedAt: px.st.SyncedAt, IndexUUID: px.st.IndexUUID}
+			Done: px.st.Done, SyncedAt: px.st.SyncedAt, IndexUUID: px.st.IndexUUID,
+			RepairDue: px.st.RepairDue}
+		px.passRepairs, px.passCounted = px.repairs, true
 	}
 	t := px.t
 	rs, err := px.db.QueryContext(ctx, hint+t.id+", "+t.text+" FROM "+t.name+" WHERE "+t.id+
@@ -533,6 +564,13 @@ func (px *ProfileIndexer) passStep(ctx context.Context) error {
 			every = min(every, px.o.NoStream)
 		}
 		px.next = px.now().Add(every)
+		if px.passCounted && px.passRepairs == px.repairs {
+			px.st.RepairDue = false
+		} else if px.st.RepairDue {
+			// Something was missed after this pass began: another.
+			px.next = px.now()
+		}
+		px.passCounted = false
 		px.o.Log.Debug("search index: pass done", "index", px.x.Name())
 	}
 	px.save(ctx, true)
