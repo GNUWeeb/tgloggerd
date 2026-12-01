@@ -17,7 +17,7 @@ Left out on purpose:
 
 - The blob store. Files of messages that still exist can be fetched
   from Telegram again; files of deleted messages are lost with the disk.
-- OpenSearch. Its index is rebuilt from MySQL.
+- OpenSearch. Its indices are rebuilt from MySQL (see Restoring).
 - TDLib's `db.sqlite`. It is a cache of chats and messages; TDLib
   builds a fresh one from Telegram when it is missing.
 
@@ -102,6 +102,15 @@ same name: `.snapshots/@dumps.<timestamp>/current`.
    server only.
 4. Put `td.binlog` alone into TDLib's database directory
    (`<TG_TDLIB_DB_DIR>/tdlib`), owned by the daemon's user, mode 600.
-5. Start the stack. The daemon applies any newer migrations, TDLib
-   rebuilds its cache from Telegram, and OpenSearch is reindexed from
-   MySQL.
+5. If the search engine is used (compose profile `search`), give it an
+   empty data directory: `TG_OPENSEARCH_DATA_DIR`, by default
+   `data/opensearch`, created and owned by uid 1000 as in
+   `webapi/README`, "Running the engine". Empty it if it survived the
+   loss: its index matches the lost database, not the dump.
+6. Start the stack. The daemon applies any newer migrations and TDLib
+   rebuilds its cache from Telegram. webapi creates the search indices
+   in the empty engine and backfills them from MySQL; searches use
+   MySQL until each backfill has finished (`webapi/README`, "Search
+   engine"). An engine that kept an index from after the dump is
+   detected by the index being ahead of the tables, and rebuilt the
+   same way.
