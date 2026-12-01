@@ -597,7 +597,7 @@ func (t *telegram) getGroupHistory(ctx context.Context, args map[string]any) (an
 		rows, err := execTool(ctx, t.db,
 			"SELECT h.user_id, h.action, h.status, h.custom_title, "+
 				"h.is_anonymous, h.created_at, "+
-				"u.first_name, u.last_name, "+
+				ownNameCols("u")+", "+
 				usernameSubq("h.user_id")+" AS username "+
 				"FROM telegram_group_admin_hist h "+
 				"LEFT JOIN telegram_users u ON u.id = h.user_id "+
@@ -719,7 +719,7 @@ func (t *telegram) listGroupAdmins(ctx context.Context, args map[string]any) (an
 		"a.can_manage_video_chats, a.can_post_stories, " +
 		"a.can_edit_stories, a.can_delete_stories, " +
 		"a.can_manage_direct_messages, a.can_manage_tags, " +
-		"u.first_name, u.last_name, u.type, " +
+		ownNameCols("u") + ", u.type, " +
 		"u.is_verified, u.is_premium, " +
 		usernameSubq("a.user_id") + " AS username " +
 		"FROM telegram_group_admins a " +
@@ -871,7 +871,7 @@ func (t *telegram) listGroupSenders(ctx context.Context, args map[string]any) (a
 		"ORDER BY n DESC LIMIT " + strconv.Itoa(limit) +
 		" OFFSET " + strconv.Itoa(offset)
 	stmt := "SELECT /*+ MAX_EXECUTION_TIME(5000) */ " +
-		"s.uid, s.n, u.first_name, u.last_name, " +
+		"s.uid, s.n, " + ownNameCols("u") + ", " +
 		"u.type, u.is_verified, u.is_premium, " +
 		"u.msg_count AS total_msgs, " +
 		usernameSubq("s.uid") + " AS username " +
@@ -1036,7 +1036,7 @@ func (t *telegram) countUserMessages(ctx context.Context, args map[string]any) (
 
 	// Decoration only, never a failure of the count.
 	if u, err := queryRows(ctx, t.db,
-		"SELECT u.first_name, u.last_name, "+
+		"SELECT "+ownNameCols("u")+", "+
 			"(SELECT x.username FROM "+
 			"  telegram_user_usernames x "+
 			"  WHERE x.user_id = u.id AND "+
@@ -1792,7 +1792,7 @@ func (t *telegram) getUser(ctx context.Context, args map[string]any) (any, error
 	cond, cargs := reachOf(ctx).userCond("u.id")
 	rows, err := execTool(ctx, t.db,
 		"SELECT /*+ MAX_EXECUTION_TIME(5000) */ "+
-			"u.id, u.first_name, u.last_name, u.type, "+
+			"u.id, "+ownNameCols("u")+", u.type, "+
 			"u.profile_photo_file_id, u.accent_color_id, "+
 			"u.is_verified, u.is_scam, u.is_fake, "+
 			"u.is_premium, u.is_support, "+
@@ -2095,7 +2095,7 @@ func (t *telegram) getUsers(ctx context.Context, args map[string]any) (any, erro
 		binds = append(slices.Clip(c.binds), args...)
 	}
 	stmt := "SELECT /*+ MAX_EXECUTION_TIME(5000) */ " +
-		"u.id, u.first_name, u.last_name, u.type, " +
+		"u.id, " + ownNameCols("u") + ", u.type, " +
 		"u.msg_count, u.is_verified, u.is_premium, " +
 		"u.is_scam, u.is_fake, u.created_at, " +
 		"COALESCE(e.bio,'') AS bio, " +

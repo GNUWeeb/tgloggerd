@@ -176,3 +176,61 @@ func TestContactLabelsNotInLiveEvents(t *testing.T) {
 		t.Errorf("frame %+v, want data %s", f, want)
 	}
 }
+
+// MCP never returns a name that may be the logging account's
+// address-book label, to a member's token as to a superadmin's, and a
+// filter by first or last name does not match one: Contact Lab's two
+// kinds of sender, added to the "mcp" fixture's Rust Belajar.
+func TestContactLabelsNotInMCP(t *testing.T) {
+	t.Parallel()
+	e := newMCPEnv(t, MCPConfig{})
+	e.lgExec("INSERT INTO telegram_users (id, first_name, last_name, is_contact, " +
+		"contact_first_name, contact_last_name, own_name_known, type, msg_count, created_at, " +
+		"updated_at) VALUES " +
+		"(9300000601, 'SecretLabelM', 'Mom', 1, 'SecretLabelM', 'Mom', 0, 'regular', 1, " +
+		" '2025-01-01 00:00:00', '2026-11-15 00:00:00'), " +
+		"(9300000602, 'SecretLabelN', 'Boss', NULL, NULL, NULL, 1, 'regular', 1, " +
+		" '2025-01-01 00:00:00', '2026-11-15 00:00:00')")
+	e.lgExec("INSERT INTO telegram_group_messages (id, chat_id, message_id, sender_user_id, " +
+		"date, content_type, text) VALUES " +
+		"(5901, -1002000000002, 901 << 20, 9300000601, 1794700901, 'text', 'labelled hello'), " +
+		"(5902, -1002000000002, 902 << 20, 9300000602, 1794700902, 'text', 'labelled reply')")
+	users := []any{9300000601, 9300000602}
+	calls := map[string]map[string]any{
+		"telegram_list_recent_messages": {"group_id": mcpG2},
+		"telegram_search_messages":      {"query": "labelled"},
+		"telegram_get_messages": {"group_id": mcpG2,
+			"message_ids": []any{int64(901) << 20, int64(902) << 20}},
+		"telegram_list_group_senders": {"group_id": mcpG2},
+		"telegram_get_user":           {"user_id": 9300000601},
+		"telegram_get_users": {"filter": map[string]any{"field": "user_id", "op": "in",
+			"value": users}},
+		"telegram_count_user_messages": {"group_id": mcpG2, "user_id": 9300000602},
+	}
+	by := map[string]map[string]any{
+		"first_name": {"filter": map[string]any{"field": "first_name", "op": "contains",
+			"value": "Secret"}},
+		"last_name": {"filter": map[string]any{"field": "last_name", "op": "=", "value": "Mom"}},
+	}
+	check := func(who string) {
+		t.Helper()
+		for tool, args := range calls {
+			b, _ := json.Marshal(e.call(tool, args))
+			if strings.Contains(string(b), contactLabel) {
+				t.Errorf("%s %s answers a contact label: %s", who, tool, b)
+			}
+			if !strings.Contains(string(b), "930000060") {
+				t.Errorf("%s %s does not answer the users: %s", who, tool, b)
+			}
+		}
+		for field, args := range by {
+			b, _ := json.Marshal(e.call("telegram_get_users", args))
+			if strings.Contains(string(b), "930000060") {
+				t.Errorf("%s: a filter by %s finds a contact by its label: %s", who, field, b)
+			}
+		}
+	}
+	check("superadmin")
+	e.memberToken(mcpG2)
+	check("member")
+}

@@ -46,7 +46,10 @@ func newPrivateSource(self int64) *msgSource {
 		channel:   "0",
 		chatJoin:  "LEFT JOIN telegram_users g ON g.id = m.chat_id ",
 		chatTitle: "TRIM(CONCAT(COALESCE(g.first_name,''), ' ', COALESCE(g.last_name,'')))",
-		outgoing:  "m.is_outgoing",
+		// A private chat is only on a superadmin's token, whose owner
+		// sees users in full: the stored name.
+		senderName: "TRIM(CONCAT(COALESCE(su.first_name,''), ' ', COALESCE(su.last_name,'')))",
+		outgoing:   "m.is_outgoing",
 		schema: respell(msgSchema, strings.NewReplacer(
 			"m.sender_user_id", sender,
 			"m.is_channel_post", "0")),

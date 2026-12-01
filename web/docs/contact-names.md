@@ -46,6 +46,12 @@ lists and search, and the users list and search, where `first_name`,
 `last_name` and the name conditions read `''` for such a user and the
 name sort puts them first. The contact name is never shown to them.
 
+MCP answers never carry a name that may be a label: `first_name`,
+`last_name` and `sender_name` read `''` for such a user, and a filter by
+`first_name` or `last_name` matches `''` (Go and Drogon alike). The
+username and the id still identify the user. A private chat on a
+superadmin's token (Go only) keeps the peer's stored name.
+
 The name history (`telegram_user_hist_name`) is not filtered: before the
 migration, contact renames went into it too. It is shown only to viewers
 who see users in full.

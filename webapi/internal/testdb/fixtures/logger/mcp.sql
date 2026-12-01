@@ -55,6 +55,12 @@ INSERT INTO telegram_users (id, first_name, last_name, type, profile_photo_file_
 	(9300000005, 'Maya', 'Sari', 'regular', 770003, 0, 0, 0, 0, 0, 0,
 	 2, 3, 1999, 3, '2025-03-01 00:00:00', '2026-11-15 02:00:00');
 
+-- None of them is the logging account's contact, as the daemon has
+-- recorded since migration 000033: their names are their own, which
+-- MCP returns (a name that may be an address-book label it does not).
+UPDATE telegram_users SET is_contact = 0, updated_at = updated_at
+	WHERE id BETWEEN 9300000001 AND 9300000005;
+
 INSERT INTO telegram_user_extra_info (user_id, bio, phone_number, emoji_status_custom_emoji_id,
 	restriction_reason, has_sensitive_content, restricts_new_chats,
 	paid_message_star_count, language_code, personal_chat_id, created_at, updated_at) VALUES

@@ -184,8 +184,10 @@ var userSchema = schema{
 			"the primary key, so a list of up to 100 ids is a single indexed " +
 			"lookup", ""},
 	{"username", "un.username", fText, "", "current public username, without the @", ""},
-	{"first_name", "u.first_name", fText, "", "", ""},
-	{"last_name", "u.last_name", fText, "", "", ""},
+	// A name may be the logging account's address-book label
+	// (ownName): it matches as "".
+	{"first_name", ownName("u", "first_name"), fText, "", "", ""},
+	{"last_name", ownName("u", "last_name"), fText, "", "", ""},
 	{"phone_number", "COALESCE(e.phone_number,'')", fText, "", "only set for contacts", ""},
 	{"bio", "COALESCE(e.bio,'')", fText, "", "", ""},
 	{"type", "u.type", fEnum, "regular,deleted,bot,unknown", "", ""},

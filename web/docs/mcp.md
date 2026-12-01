@@ -311,6 +311,12 @@ noise can be excluded without first discovering any bot's id:
 | `telegram_get_messages` | **Batch.** Up to 100 messages of a group by id; `include_history` inlines every revision. |
 | `telegram_popular_words` | A group's most-used words, noise filtered. Defaults to the last 30 days. |
 
+A user's `first_name`, `last_name` and a message's `sender_name` are `''`
+where the stored name may be the logging account's address-book label
+(a user first seen as a contact, or one not reported since migration
+000033), and a name filter matches `''` for such a user; `username` and
+the id still identify them ([contact-names.md](contact-names.md)).
+
 Every message result carries **`is_edited` and `is_deleted`**, always present rather than
 inferred from a missing field, plus `history_available_via` pointing at the tool that can
 say what changed. The text in a listing is only the *latest* version, which matters most

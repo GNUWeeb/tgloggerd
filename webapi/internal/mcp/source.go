@@ -21,6 +21,9 @@ type msgSource struct {
 	channel   string // m.is_channel_post, or what stands in for it
 	chatJoin  string // the join that gives the chat's title, as g.title
 	chatTitle string
+	// senderName is the sender's name, of the users row joined as su:
+	// in a group only a name known to be the sender's own (ownName).
+	senderName string
 	// outgoing is m's "sent by the logging account" column, "" for a
 	// table without one (the groups'): only a private chat's rows
 	// carry is_outgoing, so the group answers keep their shape.
@@ -43,8 +46,7 @@ func newSource(s msgSource) *msgSource {
 		"m.is_forwarded, " + s.channel + " AS is_channel_post, m.reply_to_msg_id, m.deleted_at, " +
 		"m.edit_date, " +
 		s.chatTitle + " AS group_title, " +
-		"TRIM(CONCAT(COALESCE(su.first_name,''), ' ', " +
-		"            COALESCE(su.last_name,''))) AS sender_name, " +
+		s.senderName + " AS sender_name, " +
 		"(SELECT x.username FROM telegram_user_usernames x " +
 		"  WHERE x.user_id = " + s.sender + " AND x.kind = 'active' " +
 		"  ORDER BY x.position LIMIT 1) AS sender_username, " +
@@ -97,5 +99,27 @@ var groupSource = newSource(msgSource{
 	channel:   "m.is_channel_post",
 	chatJoin:  "JOIN `telegram_groups` g ON g.id = m.chat_id ",
 	chatTitle: "g.title",
-	schema:    msgSchema,
+	senderName: "TRIM(CONCAT(" + ownName("su", "first_name") + ", ' ', " +
+		ownName("su", "last_name") + "))",
+	schema: msgSchema,
 })
+
+// ownName is the column col (first_name or last_name) of the
+// telegram_users row joined as alias where first and last name are the
+// user's own, else "": for a user first seen while already a contact
+// (own_name_known = 0), and possibly for one not reported since
+// migration 000033 (is_contact NULL), they hold the logging account's
+// address-book label, which MCP never returns as a name. The same
+// stands in web/src/mcp/telegram/Tools.cpp. alias and col are
+// constants, never input.
+func ownName(alias, col string) string {
+	return "IF(" + alias + ".own_name_known = 1 AND " + alias + ".is_contact IS NOT NULL, " +
+		alias + "." + col + ", '')"
+}
+
+// ownNameCols are first_name and last_name of the users row joined as
+// alias, as ownName gives them.
+func ownNameCols(alias string) string {
+	return ownName(alias, "first_name") + " AS first_name, " +
+		ownName(alias, "last_name") + " AS last_name"
+}
