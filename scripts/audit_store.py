@@ -22,6 +22,10 @@
 #                   name or depth, a file outside the leaf level, a name that
 #                   is not <64 lowercase hex>[.<ext>], a digest that does not
 #                   match its directories, a symlink or other special file)
+#   temp            a temporary file of the daemon's blob writes,
+#                   .<sha256>[.<ext>].tmp.<pid>.<counter> at the leaf level:
+#                   one being written now, or one a crash left behind (safe
+#                   to delete once older than a day); not a bad name
 #
 # It never deletes or changes anything, in the store or in the database. It
 # reads directory entries and their metadata (lstat), never file contents,
@@ -31,7 +35,7 @@
 #
 # The summary goes to stdout. --list-dir DIR writes the full lists, one file
 # per category (orphan.tsv, ext-mismatch.tsv, unlinked-left.tsv, missing.tsv,
-# empty-dir.txt, bad-name.tsv, hash-mismatch.tsv), so that a later,
+# empty-dir.txt, bad-name.tsv, temp.tsv, hash-mismatch.tsv), so that a later,
 # owner-approved step can act on exactly those entries. Paths in the lists are
 # relative to the store directory.
 #
@@ -104,6 +108,8 @@ SQL = ("SET SESSION TRANSACTION READ ONLY; "
 
 HEX2 = re.compile(r"^[0-9a-f]{2}$")
 BLOB = re.compile(r"^([0-9a-f]{64})(?:\.([^./]+))?$")
+# src/tgloggerd/BlobPublish.cpp, publish(): .<blob name>.tmp.<pid>.<n>
+TEMP = re.compile(r"^\.([0-9a-f]{64})(?:\.[^./]+)?\.tmp\.[0-9]+\.[0-9]+$")
 
 DAY = 86400
 # Upper bounds of the age buckets, in seconds before the snapshot.
@@ -276,7 +282,7 @@ class Audit:
         self.ok_blobs = []  # paths of blobs matching a row, for --hash-sample
         self.lists = {k: [] for k in ("orphan", "ext-mismatch",
                                       "unlinked-left", "missing",
-                                      "empty-dir", "bad-name",
+                                      "empty-dir", "bad-name", "temp",
                                       "hash-mismatch")}
         self.orphan_buckets = {}
 
@@ -331,6 +337,11 @@ class Audit:
             return
         if depth < 5:
             self.bad(e.path, "file above the leaf level", st.st_size)
+            return
+        t = TEMP.match(e.name)
+        if t and t.group(1).startswith(prefix):
+            self.lists["temp"].append((self.rel(e.path), st.st_size,
+                                       int(st.st_mtime)))
             return
         m = BLOB.match(e.name)
         if not m:
@@ -451,6 +462,7 @@ def write_lists(d, a):
         "missing.tsv": ("path\trow_id", a.lists["missing"]),
         "empty-dir.txt": (None, a.lists["empty-dir"]),
         "bad-name.tsv": ("path\tbytes\treason", a.lists["bad-name"]),
+        "temp.tsv": ("path\tbytes\tmtime", a.lists["temp"]),
         "hash-mismatch.tsv": ("path\tactual_sha256",
                               a.lists["hash-mismatch"]),
     }
@@ -538,6 +550,8 @@ def main():
     print("empty dirs       %d" % len(L["empty-dir"]))
     print("bad names        %d, %s" % (len(L["bad-name"]),
                                        human(size_of(L["bad-name"], 1))))
+    print("temp files       %d, %s" % (len(L["temp"]),
+                                       human(size_of(L["temp"], 1))))
     if args.hash_sample > 0:
         print("hash sample      %d hashed, %d mismatched"
               % (hashed, len(L["hash-mismatch"])))
