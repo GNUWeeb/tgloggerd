@@ -274,8 +274,9 @@ func run(log *slog.Logger, cfg *config.Config) error {
 // startSearchEngine returns the search engine for the searches, nil
 // when it is not configured, and starts its indexers when this instance
 // is the indexer: the messages', the users' and the groups'. They read
-// the tables through a pool of their own with one connection, so a
-// backfill never takes a connection the pages need, and take their
+// the tables through a pool of their own with a connection each, so a
+// backfill never takes a connection the pages need, and one indexer's
+// slow statement never holds up another's event flushes; they take their
 // events from the live hub; without one, from a hub of their own over
 // the daemon's stream, so the three hold one subscription of the
 // daemon's. Without the daemon's API the reconciles alone keep the
@@ -320,7 +321,8 @@ func startSearchEngine(ctx context.Context, log *slog.Logger, cfg *config.Config
 		return engine, nil
 	}
 	pc := cfg.RO
-	pc.Name, pc.Conns = "index", 1
+	// One connection per indexer below.
+	pc.Name, pc.Conns = "index", 3
 	pool, err := openPool(log, pc)
 	if err != nil {
 		return nil, err

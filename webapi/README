@@ -825,8 +825,9 @@ idempotent:
     bulk request. A row left without text loses its document.
   - The backfill: the rows above the state's next_id, in primary key
     order, WEBAPI_SEARCH_ENGINE_BATCH at a time with
-    WEBAPI_SEARCH_ENGINE_PAUSE between, through a pool of one
-    connection, so the pages' pool is never taken. Its place is saved
+    WEBAPI_SEARCH_ENGINE_PAUSE between, through the indexers' own pool
+    of three connections (one per index), so the pages' pool is never
+    taken and one indexer's statement never waits on another's. Its place is saved
     in the engine after every batch, so a restart resumes it. It never
     filters on created_at, which has no index.
   - The reconcile, every WEBAPI_SEARCH_ENGINE_RECONCILE seconds, every
@@ -834,12 +835,27 @@ idempotent:
     dropped events: the backfill's pass over new rows, then the rows
     deleted (deleted_at's index) and edited (the (chat_id, edit_date)
     indexes, 200 chats per query) since the last reconcile began, less
-    five minutes. It repairs what the stream missed. An edit recorded
-    with an edit date older than that window, which only a stream
-    outage during a history backfill produces, is repaired by
-    rebuilding the index: delete it and its -state index (curl -X
+    five minutes, and the messages with a version recorded since the
+    last reconcile. It repairs what the stream missed.
+  - Edits logged late: an edit carries Telegram's edit date, not when
+    the daemon logged it, so one logged after an outage of the daemon
+    can be older than the window. Every edit of a message's content
+    also adds a row to its version table (telegram_*_message_edits),
+    whose ids follow the order the daemon logged them in (it writes
+    them from one thread). The reconcile follows those tables by id
+    from a cursor in the state (edit_id), a batch at a time, and reads
+    those messages again. A new index starts the cursor at the tables'
+    end, as its backfill reads every message as it is; a state from
+    before the cursor existed reads every version once. What changes
+    a message's text without a version row and loses its event is not
+    found this way: deleting the index and its -state index (curl -X
     DELETE http://opensearch:9200/<name>,<name>-state from a container
-    on tgnet) and the service backfills it again.
+    on tgnet, while the service runs or not) has it rebuilt.
+  - A repair is due from the service's start, a resync, dropped events
+    or a failed reconcile until a reconcile succeeds; the state says
+    so (repair_due), and searches go to MySQL ("behind") meanwhile,
+    however recently the stream delivered: what it missed is not in
+    the index yet. That takes seconds after each start or resync.
 
 The index's layout has a version (mappingVersion in
 internal/searchengine/index.go, kept in the mapping's _meta), and the
@@ -855,6 +871,35 @@ its -state index from a container on tgnet:
 The indexer then creates the new index on its next try and backfills
 it from the beginning; searches go to MySQL ("behind") until the
 backfill has finished.
+
+The -state index's document names the index it describes by the uuid
+OpenSearch gives every index it makes. Searches use an index only
+while it exists, has the service's layout version and carries the
+uuid its state names. So an index made again beside a surviving
+-state index (deleted alone, or lost while its -state index was not)
+is not taken for complete: making an index removes its state first,
+and a state naming another uuid is dropped, so the indexer backfills
+the new index. An index of the name without any layout version is one
+OpenSearch made by itself when something wrote to the name while it
+was missing (automatic index creation, with a mapping of its own); the
+indexer deletes it and makes it again with the right mapping.
+
+A running indexer checks its index this way every 30 seconds and
+before every reconcile (for bios and descriptions, every pass). Once
+the index is gone or is another one, it stops writing its state,
+makes the index again and backfills it, while searches use MySQL
+("behind"). So deleting an index and its -state index while the
+service runs is safe, and so is an engine that comes back with an
+empty data directory: within about half a minute the index is made
+again and the backfill starts.
+
+When the indexer starts, it also checks the state against the tables:
+rows are never removed from the message tables or their version
+tables, so a state past a table's last row means the database was put
+back to an earlier dump while the engine kept its data. The index
+then holds rows the database lacks, and rows logged from then on would
+take ids the state counts as indexed, so the indexer deletes the index
+and its -state index and backfills it from the beginning.
 
 Only one instance indexes an index; set WEBAPI_SEARCH_ENGINE_INDEXER=0
 on any other. Renames of users and groups need nothing: a document
@@ -892,7 +937,10 @@ ids:
   - Then a pass every WEBAPI_SEARCH_ENGINE_RECONCILE seconds (every
     minute while no event stream delivers, and soon after a resync or
     dropped events) repairs what the stream missed. One that finds the
-    index in step writes nothing.
+    index in step writes nothing. After the service's start, a resync,
+    dropped events or a failed pass, searches of that entity go to
+    MySQL until a pass begun after it has ended (for users' bios at
+    least the two minutes a pass takes).
   - Events: user.updated without fields or with "bio" (the full info),
     and group.updated without fields (a group's row; "photo" and
     "admins" leave the description alone), read the row again and
@@ -923,7 +971,8 @@ the same way.
     what the viewer may not see.
   - Fallback: an engine that fails, takes longer than
     WEBAPI_SEARCH_ENGINE_TIMEOUT, or is behind (the backfill
-    unfinished, or not known in step for WEBAPI_SEARCH_ENGINE_MAX_LAG)
+    unfinished, a repair due, the index not the one its state
+    describes, or not known in step for WEBAPI_SEARCH_ENGINE_MAX_LAG)
     leaves the search to MySQL, and the answer's backend says so.
     After a failure the engine is skipped for 30 seconds.
   - Warm-up: an engine's first searches after the service starts are

@@ -444,8 +444,10 @@ Beside the fields of [Response](#response), with an engine configured:
   `asked`, `unavailable` (the engine fails or is down; it is then
   skipped for half a minute), `timeout` (a query took longer than
   `WEBAPI_SEARCH_ENGINE_TIMEOUT`), `behind` (the backfill has not
-  finished, or the index was not known in step with the archive for
-  `WEBAPI_SEARCH_ENGINE_MAX_LAG`), `too_many_hits` (see below).
+  finished, the index is being repaired after a restart, a resync or
+  a failed reconcile, it is being made again, or it was not known in
+  step with the archive for `WEBAPI_SEARCH_ENGINE_MAX_LAG`),
+  `too_many_hits` (see below).
   `ignored` lists the options asked for that the answer does not give.
 - `highlights` (with `highlight=1`): per row, aligned to `rows`, up to
   three fragments of its text (a user's bio, a group's description) with the matched words in

@@ -274,3 +274,38 @@ func TestIndexerReconcileRepairs(t *testing.T) {
 		t.Errorf("after the reconcile: %v", s)
 	}
 }
+
+// An edit the daemon logged late carries Telegram's older edit date,
+// outside any window of edit dates; its version row, logged with it,
+// still brings the reconcile to it when its event was lost.
+func TestIndexerReconcileLateEdit(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t, testdb.Logger, "sample")
+	x := testIndex(t)
+	ctx := context.Background()
+	ix := NewIndexer(db.DB, x, nil, IndexerOptions{Log: quiet, Pause: time.Millisecond, Batch: 2})
+	if err := ix.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Edited an hour ago on Telegram, logged only now, no event.
+	old := time.Now().Add(-time.Hour).Unix()
+	exec(t, db, "INSERT INTO telegram_group_message_edits (group_message_id, content_type, "+
+		"text, edit_date) SELECT id, content_type, text, edit_date FROM "+
+		"telegram_group_messages WHERE id IN (2, 4)")
+	exec(t, db, "UPDATE telegram_group_messages SET text = 'logged late', edit_date = ? "+
+		"WHERE id IN (2, 4)", old)
+	exec(t, db, "INSERT INTO telegram_private_message_edits (private_message_id, "+
+		"content_type, text, edit_date) SELECT id, content_type, text, edit_date FROM "+
+		"telegram_private_messages WHERE id = 3")
+	exec(t, db, "UPDATE telegram_private_messages SET text = 'logged late too', "+
+		"edit_date = ? WHERE id = 3", old)
+	if err := ix.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{"g-2": "logged late", "g-4": "logged late",
+		"p-3": "logged late too"} {
+		if d, _ := getDoc(t, x, id); d.Text != want {
+			t.Errorf("%s: %q, want %q", id, d.Text, want)
+		}
+	}
+}
