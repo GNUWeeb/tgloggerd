@@ -677,9 +677,9 @@ const chatsPerProbe = 200
 // seconds), chat by chat through the (chat_id, edit_date) index: there
 // is none on edit_date alone.
 func (ix *Indexer) repairEdits(ctx context.Context, t *table, since int64) error {
-	q := "SELECT id FROM telegram_groups"
+	q := hint + "id FROM telegram_groups"
 	if t.scope == ScopePrivate {
-		q = "SELECT DISTINCT chat_id FROM telegram_private_messages"
+		q = hint + "DISTINCT chat_id FROM telegram_private_messages"
 	}
 	rs, err := ix.db.QueryContext(ctx, q)
 	if err != nil {
