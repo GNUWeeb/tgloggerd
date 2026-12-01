@@ -51,10 +51,11 @@ bool isSmall(uint64_t size);
 void markFetchable(nlohmann::json &msg, bool hasSession);
 
 /*
- * The TDLib directory the daemon serves partial files from: the absolute,
- * canonical form of <TG_DATA_DIR>/tdlib, resolved against the working
+ * The TDLib directory the daemon serves partial files from, TDLib's files
+ * directory: TG_TDLIB_FILES_DIR when set, else <TG_DATA_DIR>/tdlib. It is
+ * absolute and canonical, a relative path resolved against the working
  * directory, which is the repository root (/workspace) in both containers
- * as for the daemon. Empty when TG_DATA_DIR is not set.
+ * as for the daemon. Empty when neither is set.
  */
 const std::filesystem::path &tdlibDir(void);
 

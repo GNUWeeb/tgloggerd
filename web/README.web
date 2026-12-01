@@ -142,7 +142,12 @@ files). The web variables:
     TG_DATA_DIR            The daemon's data directory, from the shared
                            env/settings.env: big files fetched from Telegram
                            are served from <TG_DATA_DIR>/tdlib, and only
-                           from there.
+                           from there, when TG_TDLIB_FILES_DIR is empty.
+    TG_TDLIB_FILES_DIR     The daemon's TDLib files directory, from the
+                           shared env/settings.env: when set, big files
+                           fetched from Telegram are served from it, and
+                           only from there. Relative to the repository
+                           root, as for the daemon.
     TG_MAX_STORE_FILE_SIZE The daemon's per-file store cap, from the shared
                            env/settings.env: a request without a session may
                            only fetch files under it.
@@ -213,7 +218,8 @@ cookie is only sent over HTTPS. A minimal nginx server block:
     verified SHA-256 hex plus a sanitized extension), never from request
     input. A file fetched from Telegram is served from the path the
     daemon answers with, only after checking it resolves to a regular
-    file inside <TG_DATA_DIR>/tdlib.
+    file inside TDLib's files directory (TG_TDLIB_FILES_DIR, else
+    <TG_DATA_DIR>/tdlib).
 
 # Known limitations
 

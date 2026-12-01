@@ -62,12 +62,14 @@ start or from the range's first byte for one chunk (`TG_FETCH_CHUNK`).
   full `size` from the answer, not the size of the partial file on
   disk. A media player asks for the next range as it plays or seeks.
   When the answer covers the whole file from byte 0, it is a 200.
-  `path` must name a regular file inside the TDLib directory,
-  `<TG_DATA_DIR>/tdlib/` resolved against the working directory
-  (`/workspace` in the compose deployment, as for the daemon), after
-  resolving `..` and symlinks; anything else is refused with 502 and
-  logged. The web reads `TG_DATA_DIR` from the environment it shares
-  with the daemon.
+  `path` must name a regular file inside TDLib's files directory,
+  `TG_TDLIB_FILES_DIR` when set, else `<TG_DATA_DIR>/tdlib/`, resolved
+  against the working directory (`/workspace` in the compose
+  deployment, as for the daemon), after resolving `..` and symlinks;
+  anything else is refused with 502 and logged. The web reads both
+  settings from the environment it shares with the daemon, so a change
+  of `TG_TDLIB_FILES_DIR` must reach the daemon, the web and webapi in
+  the same deploy, or the web refuses the daemon's new paths.
 
 Who may fetch is decided in one place (`src/media/Fetch.cpp`,
 `mayFetch()`), shared by this route and the chat pages:
