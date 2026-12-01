@@ -208,6 +208,15 @@ services:
       DISABLE_SECURITY_PLUGIN: "true"
       DISABLE_INSTALL_DEMO_CONFIG: "true"
       node.store.allow_mmap: "false"
+      # Query insights would keep the slowest searches' full bodies (the
+      # words a viewer typed and the hidden or granted group ids) in
+      # daily top_queries indexes for 7 days, on an engine without
+      # logins. Nothing here reads them. These are also set as
+      # persistent cluster settings, which override these; keep both
+      # off.
+      search.insights.top_queries.latency.enabled: "false"
+      search.insights.top_queries.cpu.enabled: "false"
+      search.insights.top_queries.memory.enabled: "false"
       OPENSEARCH_JAVA_OPTS: -Xms2g -Xmx2g
     mem_limit: 4g
     volumes:

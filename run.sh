@@ -257,6 +257,31 @@ apply_web_grants() {
 # (an env file given to too many, a variable set by hand) is not held by the
 # build or by the process run.sh execs either. The daemon drops
 # MYSQL_ROOT_PASSWORD as soon as its grants step has used it.
+# A deployment that holds data sets TG_REQUIRE_EXISTING_DATA=1 (in
+# env/settings.env). docker-compose.yml falls back to directories in the
+# checkout when a data directory variable is missing from .env, and docker
+# creates a missing bind source as an empty directory: the daemon would
+# then migrate a fresh database and log into it, TDLib would ask for a new
+# login, and the janitor would find every stored file missing. With the
+# setting, the daemon refuses to start unless its TDLib session, its file
+# store and the logger schema are all there.
+require_existing_data() {
+	[ "${TG_REQUIRE_EXISTING_DATA:-0}" = 1 ] || return 0
+	local missing=() store="${TG_STORAGE_DIR:-./data/storage/files}"
+	[ -s "${TG_DATA_DIR:?TG_DATA_DIR is not set}/tdlib/td.binlog" ] ||
+		missing+=("TDLib's session (${TG_DATA_DIR}/tdlib/td.binlog)")
+	[ -n "$(find "$store" -mindepth 1 -maxdepth 1 -type d -print -quit 2>/dev/null)" ] ||
+		missing+=("the file store's contents (${store})")
+	run_migrate "$TG_DB_USER" "$TG_DB_PASSWORD" "$TG_DB_HOST" "$TG_DB_PORT" \
+		"$TG_DB_NAME" "" -path migrations version >/dev/null 2>&1 ||
+		missing+=("the logger schema (no migration version in ${TG_DB_NAME})")
+	[ ${#missing[@]} -eq 0 ] && return 0
+	echo "run.sh: TG_REQUIRE_EXISTING_DATA is set, but this looks like a fresh deployment:" >&2
+	printf 'run.sh:   missing %s\n' "${missing[@]}" >&2
+	echo "run.sh: check the data directories in .env (TG_MYSQL_DATA_DIR, TG_TDLIB_DB_DIR, TG_STORE_VOLUME_DIR) and env/settings.env; not starting" >&2
+	exit 1
+}
+
 case "$MODE" in
 daemon)
 	: "${TG_DB_HOST:?TG_DB_HOST is not set}" "${TG_DB_PORT:?TG_DB_PORT is not set}"
@@ -273,6 +298,7 @@ daemon)
 
 	build_dbmigrate
 	wait_for_mysql "$TG_DB_HOST" "$TG_DB_PORT"
+	require_existing_data
 	log "Applying daemon migrations"
 	run_migrate "$TG_DB_USER" "$TG_DB_PASSWORD" "$TG_DB_HOST" "$TG_DB_PORT" \
 		"$TG_DB_NAME" "" -path migrations up
