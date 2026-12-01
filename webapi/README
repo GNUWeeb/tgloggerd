@@ -194,8 +194,9 @@ not open answers 404 like an unknown id. In short:
     multipart/byteranges), If-Modified-Since, If-Range, Last-Modified.
   - Anything else is fetched through the daemon (POST
     /v1/files/{id}/fetch): a "stored" answer is then served like a
-    stored file, a "partial" one from TDLib's cache under
-    <TG_DATA_DIR>/tdlib/ with the file's full size in Content-Range.
+    stored file, a "partial" one from TDLib's files directory
+    (TG_TDLIB_FILES_DIR, else <TG_DATA_DIR>/tdlib/) with the file's
+    full size in Content-Range.
   - Without a session only files under TG_MAX_STORE_FILE_SIZE are
     fetched (403 "Sign in to load this file" otherwise); without
     WEB_TGLOGGERD_API nothing is (404 "File not stored").
@@ -262,10 +263,11 @@ WEBAPI_TRUSTED_PROXIES (nginx, and the CDN in front of it). Left
 empty, that is the connection's peer, nginx, as in the Drogon web. The
 Drogon route stays in place, so moving back is
 removing the location. Both services read the same store, the same
-TDLib directory and the same env/settings.env (WEB_STORAGE_DIR, TG_DATA_DIR,
-TG_MAX_STORE_FILE_SIZE, TG_FETCH_TIMEOUT_SECS), and the webapi
-container mounts the repository at /workspace and runs from there, as
-the daemon does, so the paths the daemon answers with open in it.
+TDLib directory and the same env/settings.env (WEB_STORAGE_DIR,
+TG_DATA_DIR, TG_TDLIB_FILES_DIR, TG_MAX_STORE_FILE_SIZE,
+TG_FETCH_TIMEOUT_SECS), and the webapi container mounts the repository
+at /workspace and runs from there, as the daemon does, so the paths the
+daemon answers with open in it.
 
 # Live updates
 
@@ -1411,7 +1413,14 @@ with the same meaning, since the two must agree:
                                  daemon's TG_STORAGE_DIR
     TG_DATA_DIR                  the daemon's data directory; partial
                                  files are served only from its tdlib/
-                                 (none when unset)
+                                 when TG_TDLIB_FILES_DIR is empty (none
+                                 when both are unset)
+    TG_TDLIB_FILES_DIR           the daemon's TDLib files directory;
+                                 when set, partial files are served
+                                 only from it. Relative to the
+                                 repository root, as for the daemon;
+                                 set it for the daemon, webapi and the
+                                 web together
     TG_MAX_STORE_FILE_SIZE       the daemon's per-file store cap,
                                  default 1073741824; 0 = none. A request
                                  without a session fetches only files

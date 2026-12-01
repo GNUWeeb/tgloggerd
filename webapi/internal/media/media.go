@@ -264,15 +264,21 @@ func weaklyCanonical(p string) (string, error) {
 	}
 }
 
-// TDLibDir is the directory the daemon serves partial files from: the
-// absolute, canonical form of <dataDir>/tdlib, resolved against the
-// working directory, which is the repository root (/workspace) in every
-// container. It is "" when dataDir (TG_DATA_DIR) is empty.
-func TDLibDir(dataDir string) string {
-	if dataDir == "" {
-		return ""
+// TDLibDir is the directory the daemon serves partial files from,
+// TDLib's files directory: filesDir (TG_TDLIB_FILES_DIR) when set,
+// else <dataDir>/tdlib (TG_DATA_DIR). It is absolute and canonical; a
+// relative path is resolved against the working directory, which is
+// the repository root (/workspace) in every container, as the daemon
+// does. It is "" when both are empty.
+func TDLibDir(dataDir, filesDir string) string {
+	dir := filesDir
+	if dir == "" {
+		if dataDir == "" {
+			return ""
+		}
+		dir = filepath.Join(dataDir, "tdlib")
 	}
-	d, err := weaklyCanonical(filepath.Join(dataDir, "tdlib"))
+	d, err := weaklyCanonical(dir)
 	if err != nil {
 		return ""
 	}

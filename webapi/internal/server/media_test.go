@@ -122,7 +122,7 @@ func newMediaEnv(t *testing.T, o mediaOpts) *mediaEnv {
 	if err := os.MkdirAll(filepath.Join(dataDir, "tdlib", "videos"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	e.tdlib = media.TDLibDir(dataDir)
+	e.tdlib = media.TDLibDir(dataDir, "")
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	var dc *daemon.Client

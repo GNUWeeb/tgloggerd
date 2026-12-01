@@ -75,6 +75,9 @@ type Config struct {
 	// DataDir is the daemon's TG_DATA_DIR, whose tdlib/ holds the
 	// partial files of big fetches; "" when unset.
 	DataDir string
+	// TDLibFilesDir is the daemon's TG_TDLIB_FILES_DIR, TDLib's files
+	// directory when set; "" keeps it at <DataDir>/tdlib.
+	TDLibFilesDir string
 	// StoreFileCap is the daemon's TG_MAX_STORE_FILE_SIZE: files under
 	// it are fetched whole into the store. 0 = no cap.
 	StoreFileCap uint64
@@ -462,6 +465,7 @@ func FromEnv() (*Config, error) {
 	// so are their settings, read from the same .env.
 	c.StorageDir = env("WEB_STORAGE_DIR", "data/storage/files")
 	c.DataDir = env("TG_DATA_DIR", "")
+	c.TDLibFilesDir = env("TG_TDLIB_FILES_DIR", "")
 	capStr := env("TG_MAX_STORE_FILE_SIZE", "1073741824")
 	if c.StoreFileCap, err = strconv.ParseUint(capStr, 10, 64); err != nil {
 		return nil, fmt.Errorf("TG_MAX_STORE_FILE_SIZE: %q is not a size in bytes", capStr)

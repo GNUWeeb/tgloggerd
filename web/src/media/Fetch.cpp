@@ -75,13 +75,18 @@ void markFetchable(nlohmann::json &msg, bool hasSession)
 const std::filesystem::path &tdlibDir(void)
 {
 	static const std::filesystem::path dir = [] {
-		std::string d = tgweb::env("TG_DATA_DIR", "");
-		if (d.empty())
-			return std::filesystem::path();
+		std::filesystem::path d = tgweb::env("TG_TDLIB_FILES_DIR", "");
+		if (d.empty()) {
+			std::string data = tgweb::env("TG_DATA_DIR", "");
+			if (data.empty())
+				return std::filesystem::path();
+			d = std::filesystem::path(data) / "tdlib";
+		}
 		std::error_code ec;
-		auto p = std::filesystem::weakly_canonical(
-			std::filesystem::absolute(std::filesystem::path(d) /
-						  "tdlib", ec), ec);
+		auto abs = std::filesystem::absolute(d, ec);
+		if (ec)
+			return std::filesystem::path();
+		auto p = std::filesystem::weakly_canonical(abs, ec);
 		if (ec)
 			return std::filesystem::path();
 		return p;
