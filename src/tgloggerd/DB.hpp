@@ -25,6 +25,7 @@
 #include <utility>
 #include <vector>
 #include <tuple>
+#include <functional>
 #include <string>
 #include <cstdint>
 #include <mutex>
@@ -526,10 +527,23 @@ public:
 	 * bump its hit_count. Returns the telegram_files.id in both cases.
 	 * When @row_ext is given it gets the row's file_ext afterwards (empty
 	 * for none): the name its blob must have, which differs from
-	 * f.file_ext when an existing row already had one.
+	 * f.file_ext when an existing row already had one. @row_sha256 gets
+	 * the row's sha256 in hex (empty for none): f.sha256_hex unless the
+	 * row found by the file's ids holds other bytes.
 	 */
 	uint64_t upsertFile(const models::File &f,
-			    std::string *row_ext = nullptr);
+			    std::string *row_ext = nullptr,
+			    std::string *row_sha256 = nullptr);
+
+	/*
+	 * Tests only: run @hook inside upsertFile's transaction between the
+	 * lookup that found no row for the file and the INSERT, where a
+	 * concurrent writer can record the same file. Empty clears it.
+	 */
+	void setUpsertFileRaceHook(std::function<void()> hook)
+	{
+		upsert_file_race_hook_ = std::move(hook);
+	}
 
 	/*
 	 * Record a file without its bytes (storage-cache.md section 6):
@@ -916,6 +930,7 @@ private:
 	uint64_t internEndpoint(const std::string &webhook_url);
 
 	mysql::Database db_;
+	std::function<void()> upsert_file_race_hook_;
 
 	std::mutex				endpoint_mtx_;
 	std::unordered_map<std::string, uint64_t> endpoint_ids_;

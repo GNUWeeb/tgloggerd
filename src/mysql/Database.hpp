@@ -13,12 +13,25 @@
 #include <variant>
 #include <optional>
 #include <functional>
+#include <stdexcept>
 
 namespace sql {
 class Connection;
 } /* namespace sql */
 
 namespace mysql {
+
+/*
+ * A statement was rejected because it would duplicate a value of a
+ * unique key (ER_DUP_ENTRY, 1062). Thrown by Transaction and Database
+ * alike, so a caller that can resolve the conflict, typically by looking
+ * the row up again and retrying, can tell it from other errors. Derives
+ * from runtime_error, so callers that catch std::exception see it as
+ * before.
+ */
+struct DuplicateKey : std::runtime_error {
+	using std::runtime_error::runtime_error;
+};
 
 /*
  * A bound query parameter. std::monostate represents SQL NULL. Strings

@@ -1697,8 +1697,24 @@ TgLoggerd::storeDownloadedFile(const std::string &local_path,
 	f.orig_file_name = orig_file_name;
 	f.on_disk = blob->on_disk;
 
-	std::string row_ext;
-	uint64_t id = db_->upsertFile(f, &row_ext);
+	std::string row_ext, row_sha256;
+	uint64_t id = db_->upsertFile(f, &row_ext, &row_sha256);
+	/*
+	 * The row found by the file's ids may hold other bytes: then no
+	 * row holds these, and their blob is an orphan for the store
+	 * audit. It stays: another row may be about to take the same
+	 * bytes, and the blob store is content-addressed.
+	 */
+	if (blob->on_disk && row_sha256 != blob->sha256_hex) {
+		pr_warn(l_, "Stored bytes have no row: the file's row holds"
+			" other bytes | id=%llu tg_file_id=%s sha256=%s"
+			" row_sha256=%s", (unsigned long long)id,
+			tg_file_id.c_str(), blob->sha256_hex.c_str(),
+			row_sha256.empty() ? "(none)" : row_sha256.c_str());
+		known_files_.put(tg_file_id, tg_unique_id,
+				 models::KnownFile{ id, row_sha256.empty() });
+		return id;
+	}
 	/*
 	 * The row may already have had another extension (recorded
 	 * metadata-only first, or these bytes stored before under another
