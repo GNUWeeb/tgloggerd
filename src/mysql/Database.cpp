@@ -109,6 +109,8 @@ bool is_connection_lost(const sql::SQLException &e)
 	std::string msg = std::string(ctx) + e.what();
 	if (is_connection_lost(e))
 		throw ConnectionLost(msg);
+	if (e.getErrorCode() == 1062) /* ER_DUP_ENTRY */
+		throw DuplicateKey(msg);
 	throw std::runtime_error(msg);
 }
 
