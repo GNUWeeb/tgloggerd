@@ -321,6 +321,29 @@ public:
 	 */
 	std::vector<std::pair<int64_t, int64_t>> listMessagesToRepair(void);
 
+	/*
+	 * The live messages that share a telegram_files row with an earlier
+	 * message although they cannot be the same file: the messages linked
+	 * to the row disagree on their duration or on their width and height
+	 * (detail a message lacks is not compared). Matching files by unique
+	 * id alone linked such messages to another message's file. Each is
+	 * listed with its table ("group" or "private") and content_type, in
+	 * (chat, message) order; re-reading it through the normal path links
+	 * its own file, after which it is not listed again. Every message
+	 * after the row's first is listed, so one that was linked correctly
+	 * is re-read too, which leaves it as it is.
+	 */
+	struct SharedFileMessage {
+		int64_t		chat_id;
+		int64_t		message_id;
+		const char	*table;
+		std::string	content_type;
+	};
+	std::vector<SharedFileMessage> listMessagesSharingAnotherFile(void);
+	/* The statement listMessagesSharingAnotherFile runs on one table,
+	 * for its plan. */
+	static std::string sharedFileSql(bool is_group);
+
 	/* How many rows listMessagesToRepair would return, per table and
 	 * content_type, for the dry run: ("group", "unknown") -> n, ... */
 	std::vector<std::tuple<std::string, std::string, uint64_t>>
