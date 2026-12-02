@@ -12,6 +12,10 @@
  */
 #include <mysql/Database.hpp>
 
+#include <cppconn/connection.h>
+#include <cppconn/resultset.h>
+#include <cppconn/statement.h>
+
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -272,6 +276,26 @@ int main(void)
 	db.execute("DROP TABLE IF EXISTS mysql_db_test");
 	db.execute("CREATE TABLE mysql_db_test (id INT PRIMARY KEY,"
 		   " v INT NOT NULL)");
+
+	printf("the pool hands out the connection returned last:\n");
+	{
+		mysql::ConnectionPool pool(cfg);
+		auto connId = [](sql::Connection *c) {
+			std::unique_ptr<sql::Statement> st(c->createStatement());
+			std::unique_ptr<sql::ResultSet> rs(
+				st->executeQuery("SELECT CONNECTION_ID()"));
+			return rs->next() ? rs->getUInt64(1) : 0;
+		};
+		auto a = pool.acquire();
+		auto b = pool.acquire();
+		const uint64_t ida = connId(a.get()), idb = connId(b.get());
+		pool.release(std::move(a));
+		pool.release(std::move(b));
+		auto c = pool.acquire();
+		CHECK(ida != idb && connId(c.get()) == idb,
+		      "B, released after A, is reused first (no idle ping)");
+		pool.release(std::move(c));
+	}
 
 	printf("rejected statements:\n");
 	{
