@@ -38,9 +38,11 @@ ignored; see env/monitor.env.example), and the environment overrides
 them. The bot token is read there and only sent to Telegram; it is never
 printed or put on a command line.
 
-Usage: scripts/monitor.py [--dry-run]
+Usage: scripts/monitor.py [--dry-run | --test]
   --dry-run  run the checks and print the results and what would be sent;
              no state is written and nothing is sent
+  --test     send one test message (to check the bot can post to the
+             chat), and nothing else
   TGL_MONITOR_SEND=print prints the messages instead of sending them, but
   keeps the state (for testing the alert rules).
 """
@@ -457,6 +459,11 @@ def main():
     cfg = Settings(raw)
     if "_unreadable" in raw and not dry and cfg.send_mode != "print":
         raise SystemExit(f"monitor: cannot read {raw['_unreadable']}")
+    if "--test" in sys.argv[1:]:
+        ok = send(cfg, f"tgloggerd on {socket.gethostname()}: test message "
+                       f"from the monitor; alerts will come here")
+        print("sent" if ok else "not sent")
+        return 0 if ok else 1
     os.makedirs(cfg.state_dir, mode=0o700, exist_ok=True)
     lock = open(os.path.join(cfg.state_dir, "lock"), "w")
     try:
