@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -54,6 +55,12 @@ import (
 // versions past it. Should versions ever be written from several
 // threads at once, an id could become visible after a higher one, and
 // the cursor would have to re-read an overlap.
+//
+// A message a recheck marked deleted can come back: the daemon then
+// clears deleted_at with neither a version row nor a newer edit date,
+// so the reconcile keeps the rows it wrote as deleted on a recheck in
+// the state (TableState.Rechecked) and reads them again each time
+// (repairRestored).
 //
 // Every write is idempotent (document id from scope and row id), so a
 // row written twice, by an event and by the reconcile, is harmless.
@@ -148,17 +155,24 @@ type table struct {
 	// versions is the table of the messages' earlier versions, and
 	// versionOf its column naming the message row.
 	versions, versionOf string
+	// deletedAt is the index on deleted_at alone.
+	deletedAt string
 }
+
+// rechecked is 1 for a row the daemon marked deleted because a recheck
+// against Telegram found it gone (meta.deleted_on_recheck, JSON true),
+// else 0.
+const rechecked = "COALESCE(JSON_UNQUOTE(JSON_EXTRACT(m.meta, '$.deleted_on_recheck')) = 'true', 0)"
 
 var tables = []table{
 	{ScopeGroup, "telegram_group_messages", "m.id, m.chat_id, m.message_id, " +
 		"m.sender_user_id, m.date, m.edit_date, m.deleted_at IS NOT NULL, " +
-		"m.content_type, COALESCE(m.text, ''), 0",
-		"telegram_group_message_edits", "group_message_id"},
+		"m.content_type, COALESCE(m.text, ''), 0, " + rechecked,
+		"telegram_group_message_edits", "group_message_id", "idx_group_messages_deleted_at"},
 	{ScopePrivate, "telegram_private_messages", "m.id, m.chat_id, m.message_id, " +
 		"m.sender_id, m.date, m.edit_date, m.deleted_at IS NOT NULL, " +
-		"m.content_type, COALESCE(m.text, ''), m.is_outgoing",
-		"telegram_private_message_edits", "private_message_id"},
+		"m.content_type, COALESCE(m.text, ''), m.is_outgoing, " + rechecked,
+		"telegram_private_message_edits", "private_message_id", "idx_private_messages_deleted_at"},
 }
 
 // tableOf is the table of a chat: groups have negative chat ids.
@@ -181,7 +195,7 @@ func scanDocs(rs *sql.Rows, scope string) ([]Doc, error) {
 		var sender sql.NullInt64
 		var ctype sql.NullString
 		if err := rs.Scan(&d.RowID, &d.ChatID, &d.MessageID, &sender, &d.Date, &d.EditDate,
-			&d.Deleted, &ctype, &d.Text, &d.Outgoing); err != nil {
+			&d.Deleted, &ctype, &d.Text, &d.Outgoing, &d.Rechecked); err != nil {
 			return nil, err
 		}
 		if sender.Valid {
@@ -193,12 +207,44 @@ func scanDocs(rs *sql.Rows, scope string) ([]Doc, error) {
 	return out, rs.Err()
 }
 
+// query reads the rows of t matching where, and notes the ones deleted
+// on a recheck among them (noteRechecked): every row the indexer
+// writes is read here.
 func (ix *Indexer) query(ctx context.Context, t *table, where string, args ...any) ([]Doc, error) {
 	rs, err := ix.db.QueryContext(ctx, hint+t.sel+" FROM "+t.name+" m WHERE "+where, args...)
 	if err != nil {
 		return nil, err
 	}
-	return scanDocs(rs, t.scope)
+	docs, err := scanDocs(rs, t.scope)
+	if err == nil {
+		ix.noteRechecked(t, docs)
+	}
+	return docs, err
+}
+
+// recheckedMax bounds the rows a table's state watches for a return
+// (TableState.Rechecked); past it the oldest are let go.
+const recheckedMax = 1000
+
+// noteRechecked adds the rows of docs whose documents say deleted on a
+// recheck to their table's watch list.
+func (ix *Indexer) noteRechecked(t *table, docs []Doc) {
+	ts := ix.st.table(t.scope)
+	for i := range docs {
+		d := &docs[i]
+		if !d.Deleted || !d.Rechecked || strings.TrimSpace(d.Text) == "" {
+			continue
+		}
+		at, found := slices.BinarySearch(ts.Rechecked, d.RowID)
+		if !found {
+			ts.Rechecked = slices.Insert(ts.Rechecked, at, d.RowID)
+		}
+	}
+	if n := len(ts.Rechecked) - recheckedMax; n > 0 {
+		ix.o.Log.Warn("search index: too many rows deleted on a recheck to watch; "+
+			"letting the oldest go", "table", t.name, "rows", n)
+		ts.Rechecked = slices.Delete(ts.Rechecked, 0, n)
+	}
 }
 
 // ops are the writes for rows read again: a row without text has no
@@ -376,6 +422,9 @@ func (ix *Indexer) open(ctx context.Context) error {
 				return err
 			}
 			st.table(t.scope).EditID = n
+			// The backfill notes the rows deleted on a recheck as it
+			// reads them (noteRechecked).
+			st.table(t.scope).RecheckedSeeded = true
 		}
 		ix.o.Log.Info("search index: starting the backfill", "index", ix.x.Name())
 	}
@@ -674,6 +723,9 @@ func (ix *Indexer) Reconcile(ctx context.Context) error {
 		if err := ix.repairVersioned(ctx, t, ix.st.table(t.scope)); err != nil {
 			return fmt.Errorf("%s, versions: %w", t.versions, err)
 		}
+		if err := ix.repairRestored(ctx, t, ix.st.table(t.scope)); err != nil {
+			return fmt.Errorf("%s, rows deleted on a recheck: %w", t.name, err)
+		}
 	}
 	// What the stream sent meanwhile is written by the next flush; a
 	// dropped event asks for another reconcile (flush).
@@ -859,4 +911,72 @@ func (ix *Indexer) repairVersioned(ctx context.Context, t *table, ts *TableState
 			return err
 		}
 	}
+}
+
+// repairRestored rewrites the rows of ts.Rechecked that are back. A
+// recheck that finds a message gone marks it deleted; when a later copy
+// of it arrives the daemon clears deleted_at again, but writes no
+// version row and leaves edit_date alone, so when that event is lost
+// neither the deleted rows' window nor the edits find it. The rows
+// still deleted stay on the list; the others leave it. The first time
+// (RecheckedSeeded false) the list is read from the table, through
+// deleted_at's index: rows the daemon brought back before that are not
+// found this way.
+func (ix *Indexer) repairRestored(ctx context.Context, t *table, ts *TableState) error {
+	if !ts.RecheckedSeeded {
+		rs, err := ix.db.QueryContext(ctx, hint+"m.id FROM "+t.name+" m FORCE INDEX ("+
+			t.deletedAt+") WHERE m.deleted_at IS NOT NULL AND m.text IS NOT NULL AND "+
+			rechecked+" ORDER BY m.id")
+		if err != nil {
+			return err
+		}
+		var ids []int64
+		for rs.Next() {
+			var id int64
+			if err := rs.Scan(&id); err != nil {
+				rs.Close()
+				return err
+			}
+			ids = append(ids, id)
+		}
+		rs.Close()
+		if err := rs.Err(); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if at, found := slices.BinarySearch(ts.Rechecked, id); !found {
+				ts.Rechecked = slices.Insert(ts.Rechecked, at, id)
+			}
+		}
+		ts.Rechecked = ts.Rechecked[max(len(ts.Rechecked)-recheckedMax, 0):]
+		ts.RecheckedSeeded = true
+	}
+	if len(ts.Rechecked) == 0 {
+		return nil
+	}
+	in := make([]string, len(ts.Rechecked))
+	for i, id := range ts.Rechecked {
+		// Ids read from the database itself, as numbers.
+		in[i] = strconv.FormatInt(id, 10)
+	}
+	docs, err := ix.query(ctx, t, "m.id IN ("+strings.Join(in, ", ")+")")
+	if err != nil {
+		return err
+	}
+	var keep []int64
+	var back []Doc
+	for _, d := range docs {
+		switch {
+		case d.Deleted && d.Rechecked:
+			keep = append(keep, d.RowID)
+		case !d.Deleted:
+			back = append(back, d)
+		}
+	}
+	if err := ix.x.Bulk(ctx, ops(back)); err != nil {
+		return err
+	}
+	slices.Sort(keep)
+	ts.Rechecked = keep
+	return nil
 }
