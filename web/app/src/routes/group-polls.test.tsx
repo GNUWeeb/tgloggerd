@@ -38,6 +38,13 @@ describe('group polls tab', () => {
 		expect(within(quiz).getByLabelText('correct answer')).toBeTruthy();
 		const long = cards()[p.rows.findIndex((r) => r.poll!.options_total > 20)]!;
 		expect(within(long).getByText(/5 more options not shown/)).toBeTruthy();
+		// Results Telegram hid show no counts; a poll closed by its date
+		// alone says its final results were not recorded.
+		const hidden = cards()[p.rows.findIndex((r) => r.poll!.counts_hidden)]!;
+		expect(hidden.querySelector('.k-bar')).toBeNull();
+		expect(within(hidden).getByText(/^Results hidden/)).toBeTruthy();
+		const late = cards()[p.rows.findIndex((r) => r.poll!.results_missing)]!;
+		expect(within(late).getByText(/final results were not recorded/)).toBeTruthy();
 		// One page: nothing more to load.
 		expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
 		expect(screen.getByText(`All ${p.rows.length} polls shown`)).toBeTruthy();
