@@ -8,6 +8,7 @@
 # the environment -- see env/README.
 #
 # Usage: run.sh <daemon|web|discord|webapi>
+#        run.sh migrate <daemon|web> <check|up|force V>
 #
 #   daemon  Build and run the logger daemon (src/, build/). On first login it
 #           prompts on stdin for the phone number, code and 2FA password, so
@@ -19,6 +20,11 @@
 #           the daemon so TDLib is compiled only once.
 #   webapi  Build and run the Go web service (webapi/, webapi/build/), which
 #           serves the JSON API under /api/ beside the web interface.
+#   migrate Repair the daemon's or the web's migration state by hand, with
+#           nothing else built or started: check it, apply the pending
+#           migrations, or force the recorded version. For a container
+#           that restarts because its migrations cannot run; see
+#           "Recovery" in migrations/README.
 #
 set -euo pipefail
 
@@ -60,6 +66,48 @@ if [ ! -w "${HOME:-/}" ]; then
 fi
 
 log() { printf '\n\033[1;32m=== %s ===\033[0m\n' "$*"; }
+
+# A stop (docker stop, a deploy recreating the container) sends SIGTERM to
+# this script, which runs as PID 1 until it execs the service. Without a
+# trap PID 1 ignores the signal, so a migration ran on until Docker killed
+# the container at the end of its stop timeout, leaving the version dirty
+# although MySQL usually finished the statement without its client. With
+# the trap the long steps run in the background (run_stoppable,
+# run_migrate) so the signal is seen at once: a build is abandoned, and a
+# running migration is told to stop after the file it is on (the runner
+# finishes the file, records a clean version and exits). Either way the
+# script then exits instead of starting the service. A stop timeout
+# shorter than that file still kills it half-way; the next start then
+# finds the version dirty and says so (check_migrations).
+STOP_REQUESTED=0
+MIGRATE_PID=
+on_stop() {
+	STOP_REQUESTED=1
+	if [ -n "$MIGRATE_PID" ]; then
+		echo "run.sh: stop requested: finishing the migration that is running, then stopping" >&2
+		kill -INT "$MIGRATE_PID" 2>/dev/null || true
+	fi
+}
+trap on_stop TERM INT
+
+# Exit if a stop was asked for while a step ran in the foreground.
+stop_if_requested() {
+	if [ "$STOP_REQUESTED" = 1 ]; then
+		echo "run.sh: stopped before starting ${MODE}" >&2
+		exit 143
+	fi
+}
+
+# Run a step that a stop may cut short, such as a build, in the
+# background and wait for it; on a stop, exit at once. What the step
+# started ends with the container (this script is its PID 1).
+run_stoppable() {
+	"$@" &
+	local pid=$! rc=0
+	wait "$pid" || rc=$?
+	stop_if_requested
+	return "$rc"
+}
 
 NPROC="$(nproc)"
 
@@ -144,6 +192,7 @@ wait_for_mysql() {
 	local host="$1" port="$2" i
 	log "Waiting for MySQL at ${host}:${port}"
 	for i in $(seq 1 60); do
+		stop_if_requested
 		if (exec 3<>"/dev/tcp/${host}/${port}") 2>/dev/null; then
 			exec 3>&- 3<&-
 			return 0
@@ -198,13 +247,107 @@ build_dbmigrate() {
 # its environment only by its own user and root. The runner never prints
 # the password; it is masked in its output anyway, as a second line of
 # defence. Returns the runner's exit status.
+#
+# The runner runs in the background, its output through a FIFO into
+# mask, so that a stop reaches this script while it waits and on_stop
+# can tell the runner (MIGRATE_PID) to stop after its current file.
 run_migrate() {
 	local user="$1" pw="$2" host="$3" port="$4" db="$5" query="$6"
 	shift 6
+	local fifo rc=0 mpid
+	fifo="$(mktemp -d)"
+	mkfifo "${fifo}/out"
+	mask "$pw" <"${fifo}/out" &
+	mpid=$!
 	DBMIGRATE_USER="$user" DBMIGRATE_PASSWORD="$pw" \
 		DBMIGRATE_HOST="$host" DBMIGRATE_PORT="$port" \
 		DBMIGRATE_DB="$db" DBMIGRATE_QUERY="$query" \
-		"$DBMIGRATE_BIN" "$@" 2>&1 | mask "$pw"
+		"$DBMIGRATE_BIN" "$@" >"${fifo}/out" 2>&1 &
+	MIGRATE_PID=$!
+	wait_child "$MIGRATE_PID" || rc=$?
+	MIGRATE_PID=
+	wait_child "$mpid" || true
+	rm -rf "${fifo:?}"
+	return "$rc"
+}
+
+# wait_child <pid>: wait for a child to end and return its status. A
+# trapped signal interrupts wait (status above 128) while the child
+# still runs; wait again then.
+wait_child() {
+	local rc
+	while :; do
+		rc=0
+		wait "$1" || rc=$?
+		if [ "$rc" -gt 128 ] && kill -0 "$1" 2>/dev/null; then
+			continue
+		fi
+		return "$rc"
+	done
+}
+
+# A migration's DDL waits for its table's metadata lock behind any open
+# transaction or long query on the table, and every later query on the
+# table queues behind the waiting DDL. MySQL's default lock_wait_timeout
+# is a year; the migration sessions use this many seconds, so a blocked
+# change gives up quickly and lets the queue go. The runner retries a
+# file whose first statement timed out, which changed nothing, a few
+# times before it fails (webapi/cmd/dbmigrate); a timeout later in a file
+# leaves the version dirty, like any other failure.
+MIGRATE_LOCK_WAIT_TIMEOUT=10
+MIGRATE_QUERY="lock_wait_timeout=${MIGRATE_LOCK_WAIT_TIMEOUT}"
+
+# The pointer printed when the migrations cannot run.
+recovery_hint() {
+	echo "run.sh: the $1 migrations cannot run until this is repaired by hand: see \"Recovery\" in migrations/README" >&2
+}
+
+# check_migrations <what> <user> <password> <host> <port> <database>
+# <dir>: before anything is built, find out whether the migrations can
+# run at all. A dirty version, a version with no file in <dir> (the
+# database is newer than this checkout) or a lock held by another
+# migration (one still running) need a person: retrying cannot fix
+# them, so exit at once. Docker's restart delay then grows to a minute
+# between attempts, `docker ps` shows the container restarting, and no
+# attempt rebuilds anything. A connection failure exits the same way.
+check_migrations() {
+	local what="$1"
+	shift
+	log "Checking the ${what} migrations"
+	if ! run_migrate "${@:1:5}" "$MIGRATE_QUERY" -path "$6" check; then
+		recovery_hint "$what"
+		exit 1
+	fi
+	stop_if_requested
+}
+
+# apply_migrations <what> <user> <password> <host> <port> <database>
+# <dir>: apply the pending migrations, saying which first. A stop while
+# they run lets the running file finish (on_stop), then exits.
+apply_migrations() {
+	local what="$1" out rc=0
+	shift
+	out="$(run_migrate "${@:1:5}" "$MIGRATE_QUERY" -path "$6" check)" || rc=$?
+	[ -n "$out" ] && printf '%s\n' "$out"
+	if [ "$rc" -ne 0 ]; then
+		recovery_hint "$what"
+		exit 1
+	fi
+	if [[ "$out" == *"to apply:"* ]]; then
+		log "Applying ${what} migrations; do not stop or restart this container until they finish"
+	else
+		log "Applying ${what} migrations"
+	fi
+	rc=0
+	run_migrate "${@:1:5}" "$MIGRATE_QUERY" -path "$6" up || rc=$?
+	if [ "$STOP_REQUESTED" = 1 ]; then
+		echo "run.sh: stopped after the running migration; the others are applied at the next start" >&2
+		exit 143
+	fi
+	if [ "$rc" -ne 0 ]; then
+		recovery_hint "$what"
+		exit "$rc"
+	fi
 }
 
 # Give the web's read-only user its table-level write grants on logger tables
@@ -288,20 +431,23 @@ daemon)
 	: "${TG_DB_USER:?}" "${TG_DB_PASSWORD:?}" "${TG_DB_NAME:?}"
 	unset MYSQL_PASSWORD WEB_DB_RO_PASSWORD WEB_DB_APP_PASSWORD DISCORD_BOT_TOKEN
 
+	# The migration checks come first, before the slow build: a start
+	# that cannot migrate fails within seconds.
+	build_dbmigrate
+	wait_for_mysql "$TG_DB_HOST" "$TG_DB_PORT"
+	require_existing_data
+	tg_db=("$TG_DB_USER" "$TG_DB_PASSWORD" "$TG_DB_HOST" "$TG_DB_PORT" "$TG_DB_NAME")
+	check_migrations daemon "${tg_db[@]}" migrations
+
 	ensure_submodules submodules/td submodules/mysql-connector-cpp
 
 	log "Building tgloggerd (this compiles TDLib on the first run and is slow)"
 	# --target tgloggerd, not everything: build/ also holds discordd, which
 	# this container neither runs nor needs, and building it here would
 	# make the daemon depend on discordd's own dependencies.
-	build_locked build "cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --target tgloggerd -j${NPROC}"
+	run_stoppable build_locked build "cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --target tgloggerd -j${NPROC}"
 
-	build_dbmigrate
-	wait_for_mysql "$TG_DB_HOST" "$TG_DB_PORT"
-	require_existing_data
-	log "Applying daemon migrations"
-	run_migrate "$TG_DB_USER" "$TG_DB_PASSWORD" "$TG_DB_HOST" "$TG_DB_PORT" \
-		"$TG_DB_NAME" "" -path migrations up
+	apply_migrations daemon "${tg_db[@]}" migrations
 	apply_web_grants
 	unset MYSQL_ROOT_PASSWORD
 
@@ -314,19 +460,21 @@ web)
 	: "${WEB_DB_APP_USER:?}" "${WEB_DB_APP_PASSWORD:?}" "${WEB_DB_APP_NAME:?}"
 	unset MYSQL_ROOT_PASSWORD MYSQL_PASSWORD TG_DB_PASSWORD DISCORD_BOT_TOKEN
 
+	# As in the daemon: the migration checks before the build. web_app
+	# owns tgloggerd_web, so it can run the web migrations; at run time
+	# it performs only DML.
+	build_dbmigrate
+	wait_for_mysql "$WEB_DB_HOST" "$WEB_DB_PORT"
+	web_db=("$WEB_DB_APP_USER" "$WEB_DB_APP_PASSWORD" "$WEB_DB_HOST" "$WEB_DB_PORT" "$WEB_DB_APP_NAME")
+	check_migrations web "${web_db[@]}" web/migrations
+
 	ensure_submodules submodules/drogon submodules/mariadb-connector-c
 
 	log "Building tgloggerd_web (this compiles Drogon on the first run and is slow)"
 	prepare_build_dir web/build
-	build_cmd "cmake -S web -B web/build -DCMAKE_BUILD_TYPE=Release && cmake --build web/build -j${NPROC}"
+	run_stoppable build_cmd "cmake -S web -B web/build -DCMAKE_BUILD_TYPE=Release && cmake --build web/build -j${NPROC}"
 
-	build_dbmigrate
-	wait_for_mysql "$WEB_DB_HOST" "$WEB_DB_PORT"
-	# web_app owns tgloggerd_web, so it can run the web migrations; at run time
-	# it performs only DML.
-	log "Applying web migrations"
-	run_migrate "$WEB_DB_APP_USER" "$WEB_DB_APP_PASSWORD" "$WEB_DB_HOST" \
-		"$WEB_DB_PORT" "$WEB_DB_APP_NAME" "" -path web/migrations up
+	apply_migrations web "${web_db[@]}" web/migrations
 
 	log "Starting tgloggerd_web"
 	exec web/build/tgloggerd_web
@@ -380,8 +528,78 @@ webapi)
 	exec webapi/build/webapi
 	;;
 
+migrate)
+	# A one-off container of the daemon's or the web's service, with that
+	# service's environment, while the service itself is stopped
+	# (migrations/README, "Recovery"):
+	#   docker compose run --rm --no-deps tgloggerd migrate daemon check
+	#   docker compose run --rm --no-deps web migrate web force 19
+	# Nothing is built but the migration runner; when even that fails to
+	# build, the one from an earlier start is used.
+	target="${2:-}" cmd="${3:-}"
+	case "$target" in
+	daemon)
+		: "${TG_DB_HOST:?TG_DB_HOST is not set}" "${TG_DB_PORT:?TG_DB_PORT is not set}"
+		: "${TG_DB_USER:?}" "${TG_DB_PASSWORD:?}" "${TG_DB_NAME:?}"
+		db=("$TG_DB_USER" "$TG_DB_PASSWORD" "$TG_DB_HOST" "$TG_DB_PORT" "$TG_DB_NAME")
+		dir=migrations
+		unset WEB_DB_APP_PASSWORD
+		;;
+	web)
+		: "${WEB_DB_HOST:?WEB_DB_HOST is not set}" "${WEB_DB_PORT:?WEB_DB_PORT is not set}"
+		: "${WEB_DB_APP_USER:?}" "${WEB_DB_APP_PASSWORD:?}" "${WEB_DB_APP_NAME:?}"
+		db=("$WEB_DB_APP_USER" "$WEB_DB_APP_PASSWORD" "$WEB_DB_HOST" "$WEB_DB_PORT" "$WEB_DB_APP_NAME")
+		dir=web/migrations
+		unset TG_DB_PASSWORD
+		;;
+	*)
+		echo "Usage: run.sh migrate <daemon|web> <check|up|force V>" >&2
+		exit 2
+		;;
+	esac
+	unset MYSQL_ROOT_PASSWORD MYSQL_PASSWORD WEB_DB_RO_PASSWORD DISCORD_BOT_TOKEN
+
+	if ! build_dbmigrate; then
+		[ -x "$DBMIGRATE_BIN" ] || exit 1
+		echo "run.sh: WARNING: using the migration runner built before" >&2
+	fi
+	wait_for_mysql "${db[2]}" "${db[3]}"
+	case "$cmd" in
+	check)
+		run_migrate "${db[@]}" "$MIGRATE_QUERY" -path "$dir" check || {
+			rc=$?
+			recovery_hint "$target"
+			exit "$rc"
+		}
+		;;
+	up)
+		apply_migrations "$target" "${db[@]}" "$dir"
+		;;
+	force)
+		v="${4:-}"
+		# Only -1 (no version) or a version that has a file here: a
+		# version with none is exactly the state that stops the
+		# service.
+		if ! [[ "$v" =~ ^(-1|[0-9]+)$ ]] || { [ "$v" != -1 ] &&
+			! compgen -G "${dir}/$(printf '%06d' "$((10#$v))")_*.up.sql" >/dev/null; }; then
+			echo "run.sh: force needs -1 or a version that has a migration in ${dir}/" >&2
+			exit 2
+		fi
+		log "Forcing the ${target} migration version to ${v}"
+		run_migrate "${db[@]}" "$MIGRATE_QUERY" -path "$dir" force -- "$v"
+		run_migrate "${db[@]}" "$MIGRATE_QUERY" -path "$dir" check || true
+		;;
+	*)
+		echo "Usage: run.sh migrate <daemon|web> <check|up|force V>" >&2
+		exit 2
+		;;
+	esac
+	exit 0
+	;;
+
 *)
 	echo "Usage: run.sh <daemon|web|discord|webapi>" >&2
+	echo "       run.sh migrate <daemon|web> <check|up|force V>" >&2
 	exit 2
 	;;
 esac

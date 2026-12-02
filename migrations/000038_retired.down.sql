@@ -1,0 +1,13 @@
+-- Retired number: no migration was ever applied as 000038.
+--
+-- The number was reserved for a migration that went out under a higher
+-- number instead. golang-migrate applies only versions above the one a
+-- database records, so a migration given this number now would be
+-- skipped on every database already past it, while fresh databases and
+-- the tests would apply it. The number stays unused, and this file
+-- closes the gap so that a check of the numbering needs no exception.
+--
+-- Going down past this number runs the statement below, which does
+-- nothing. The file must not be empty: an empty file fails with "Query
+-- was empty" and leaves the version dirty.
+DO 0;

@@ -44,6 +44,11 @@ type conn struct {
 	migrationsTable  string
 	noLock           bool
 	statementTimeout time.Duration
+
+	// lock_wait_timeout for the session, in seconds; 0 keeps the
+	// server's. go-sql-driver sets it on each connection it opens, as
+	// it does any parameter of a DSN it does not know itself.
+	lockWaitTimeout int
 }
 
 // where names the server and database for messages; never anything
@@ -86,9 +91,10 @@ func connFromEnv(getenv func(string) string) (*conn, error) {
 	return c, nil
 }
 
-// parseQuery takes the CLI's x- parameters for the MySQL driver. Any
-// other parameter (a driver setting, TLS) is refused rather than
-// silently dropped, since nothing here would apply it.
+// parseQuery takes the CLI's x- parameters for the MySQL driver and the
+// session's lock_wait_timeout. Any other parameter (a driver setting,
+// TLS) is refused rather than silently dropped, since nothing here would
+// apply it.
 func (c *conn) parseQuery(q string) error {
 	vals, err := url.ParseQuery(q)
 	if err != nil {
@@ -115,6 +121,13 @@ func (c *conn) parseQuery(q string) error {
 				return fmt.Errorf("%s: could not parse x-statement-timeout as int", envQuery)
 			}
 			c.statementTimeout = time.Duration(ms) * time.Millisecond
+		case "lock_wait_timeout":
+			// MySQL's own range; the value goes into a SET.
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 || n > 31536000 {
+				return fmt.Errorf("%s: lock_wait_timeout is not a number of seconds from 1 to 31536000", envQuery)
+			}
+			c.lockWaitTimeout = n
 		default:
 			return fmt.Errorf("%s: unsupported parameter %q", envQuery, k)
 		}
@@ -124,8 +137,10 @@ func (c *conn) parseQuery(q string) error {
 
 // driverConfig is the go-sql-driver configuration the CLI's MySQL
 // driver would build from its URL: the driver's defaults, TCP, and
-// multiStatements (a migration file may hold several statements). The
-// password is set as it is; no URL or DSN is ever formed from it.
+// multiStatements (a migration file may hold several statements), and
+// lock_wait_timeout as a session variable the driver sets on every
+// connection it opens. The password is set as it is; no URL or DSN is
+// ever formed from it.
 func (c *conn) driverConfig() *mysql.Config {
 	cfg := mysql.NewConfig()
 	cfg.User = c.user
@@ -134,6 +149,9 @@ func (c *conn) driverConfig() *mysql.Config {
 	cfg.Addr = net.JoinHostPort(c.host, strconv.Itoa(c.port))
 	cfg.DBName = c.db
 	cfg.MultiStatements = true
+	if c.lockWaitTimeout > 0 {
+		cfg.Params = map[string]string{"lock_wait_timeout": strconv.Itoa(c.lockWaitTimeout)}
+	}
 	return cfg
 }
 
@@ -156,13 +174,13 @@ var errUsage = errors.New("usage")
 // command is what the command line asks for.
 type command struct {
 	path    string // the migrations directory (the CLI's -path)
-	name    string // up, force or version
+	name    string // up, force, version or check
 	version int    // force's V
 }
 
 // parseArgs reads "-path DIR up", "-path DIR force V" (V may be -1,
-// with or without a "--" before it, as the CLI needs) and
-// "-path DIR version".
+// with or without a "--" before it, as the CLI needs), "-path DIR
+// version" and "-path DIR check".
 func parseArgs(args []string) (*command, error) {
 	cmd := &command{}
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
@@ -190,7 +208,7 @@ func parseArgs(args []string) (*command, error) {
 	}
 	cmd.name, args = args[0], args[1:]
 	switch cmd.name {
-	case "up", "version":
+	case "up", "version", "check":
 		if len(args) != 0 {
 			return nil, fmt.Errorf("%w: %s takes no arguments", errUsage, cmd.name)
 		}
