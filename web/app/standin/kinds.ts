@@ -373,6 +373,19 @@ const POLL_GAPS: Sample[] = [
 	{ content_type: 'poll', detail: poll('Meetup venue?', 'regular', ['Library', 'Cafe', 'Online'], { closed: true, close_date: '2026-11-12T09:00:00Z', results_missing: true }) },
 ];
 
+// A message whose edits the server hid: versions, but no edit time.
+// The first version is dated with the message's date as Go dates it
+// (this sample's is not known here); the later ones with when the
+// logger saw them, when the version before was replaced.
+export const HIDDEN_EDIT_TEXT = 'The workshop starts at 10:00 in room B.';
+const HIDDEN_EDIT: Sample = {
+	content_type: 'text', text: HIDDEN_EDIT_TEXT,
+	edits: () => [
+		{ at: '2026-11-14T09:00:00Z', text: 'The workshop starts at 9:00.', content_type: 'text', entities: [], detail: null },
+		{ at: '2026-11-14T09:20:00Z', text: 'The workshop starts at 10:00.', content_type: 'text', entities: [], detail: null },
+	],
+};
+
 // The sample of a message, by chat and message id.
 let byKey: Map<string, Sample> | null = null;
 function table(): Map<string, Sample> {
@@ -393,10 +406,10 @@ function table(): Map<string, Sample> {
 	});
 	const older = all.slice(0, start).filter((m: { content_type: string }) => m.content_type === 'service').reverse();
 	// The custom emoji sample takes the newest text message before the
-	// samples, and the further widgets, the documents and the polls the
-	// next ones, so no other sample moves.
+	// samples, and the further widgets, the documents, the polls and the
+	// hidden edit the next ones, so no other sample moves.
 	const texts = all.slice(0, start).reverse().filter((m: { content_type: string }) => m.content_type === 'text');
-	[EMOJI_SAMPLE, ...MORE_WIDGETS, ...DOC_MESSAGES, ...POLL_GAPS].forEach((s, i) => {
+	[EMOJI_SAMPLE, ...MORE_WIDGETS, ...DOC_MESSAGES, ...POLL_GAPS, HIDDEN_EDIT].forEach((s, i) => {
 		const m = texts[i];
 		if (m) byKey!.set(`group${KINDS_GROUP.id}:${m.message_id}`, s);
 	});

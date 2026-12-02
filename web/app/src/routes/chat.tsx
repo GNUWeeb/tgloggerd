@@ -23,7 +23,7 @@ import { isSentence } from '../ui/serviceline.ts';
 import { ServiceText } from '../ui/serviceparts.tsx';
 import { ServiceDetailView, topicInText } from '../ui/servicedetail.tsx';
 import { loggerName } from '../ui/logger.ts';
-import { EditDetail, useEditList } from '../ui/editdetail.tsx';
+import { EditDetail, seenAt, useEditList } from '../ui/editdetail.tsx';
 import { deletedTag, deletedTitle } from '../ui/deletion.ts';
 import type { PageData, Viewer } from '../page.ts';
 import type { ChatMedia, ChatMessage, GroupSummary } from '../types.ts';
@@ -156,13 +156,13 @@ function Bubble({ m, v, isGroup, first, last, flash, onReply, tag, chat }: { m: 
 						{editList.more}
 						{editList.shown.map((e, i) => (
 							<div key={`${i}:${e.at}`}>
-								<span className="c-sub">{hm(e.at, v)}{e.content_type && e.content_type !== m.content_type ? ` . was ${contentLabel(e.content_type)}` : ''}</span>
+								<span className="c-sub" title={seenAt(m, e) ? 'When the logger saw this version: Telegram hid the time of the edit' : undefined}>{seenAt(m, e) ? 'seen ' : ''}{hm(e.at, v)}{e.content_type && e.content_type !== m.content_type ? ` . was ${contentLabel(e.content_type)}` : ''}</span>
 								{e.media && <EditMedia m={e.media} type={e.content_type ?? m.content_type} />}
 								{e.text && !richPage(e.detail) ? <div><RichText text={e.text} entities={e.entities} chat={chat} /></div> : !e.media && !e.detail && <div className="c-sub">(no text)</div>}
 								{e.detail && <EditDetail d={e.detail} text={e.text} entities={e.entities} chat={chat} v={v} />}
 							</div>
 						))}
-						<div><span className="c-sub">{m.edited_at ? hm(m.edited_at, v) : ''} (current)</span><div><RichText text={m.text} entities={m.entities} chat={chat} /></div></div>
+						<div><span className="c-sub">{m.edited_at ? `${hm(m.edited_at, v)} ` : ''}(current)</span><div><RichText text={m.text} entities={m.entities} chat={chat} /></div></div>
 					</div></div>
 				)}
 			</div>
