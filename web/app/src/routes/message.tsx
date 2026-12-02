@@ -152,7 +152,7 @@ function MessagePage({ page }: { page: PageData<MessageProps> }) {
 							{editList.more}
 							<Timeline v={v} items={[
 								...editList.shown.map((e) => ({
-									icon: Pencil, at: e.at, prefix: seenAt(m, e) ? 'seen' : undefined, title: e.content_type && e.content_type !== m.content_type ? `Earlier version (${contentLabel(e.content_type)})` : 'Earlier version',
+									icon: Pencil, at: e.at, prefix: seenAt(e) ? 'seen' : undefined, title: e.content_type && e.content_type !== m.content_type ? `Earlier version (${contentLabel(e.content_type)})` : 'Earlier version',
 									body: <>
 										{e.media && <EarlierFile f={e.media} />}
 										{e.text && !richPage(e.detail) ? <RichText text={e.text} entities={e.entities} chat={chat} /> : !e.media && !e.detail && <span className="a-muted">(no text)</span>}

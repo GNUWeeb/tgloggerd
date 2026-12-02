@@ -84,3 +84,20 @@ describe('a message whose edits the server hid, on the message page', () => {
 		expect(kv('Edited')).toBe(dateTime(m.edited_at!, v));
 	});
 });
+
+// The server marks each version a hidden edit brought in (observed), so
+// a message with a dated edit and a later hidden one labels each right.
+describe('a message mixing a dated edit and a hidden one', () => {
+	it('says seen only for the observed version', () => {
+		fakeApi('superadmin');
+		const page = chatPage();
+		const m = datedOf(page.props.messages);
+		const later = new Date(Date.parse(m.edits.at(-1)!.at) + 60_000).toISOString();
+		const mixed = { ...m, edits: [...m.edits, { ...m.edits.at(-1)!, at: later, observed: true }] };
+		const props = { ...page.props, messages: page.props.messages.map((x) => (x.id === m.id ? mixed : x)) };
+		renderPage(url, 'superadmin', { props } as never);
+		const got = labels(openEdits(m));
+		expect(got.slice(0, m.edits.length).every((l) => !l!.startsWith('seen'))).toBe(true);
+		expect(got[m.edits.length]).toBe(`seen ${hm(later)}`);
+	});
+});

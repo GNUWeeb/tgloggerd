@@ -2305,6 +2305,8 @@ export interface components {
         Edit: {
             /** @description When the version began: the message's date for the first, the edit date for one an edit with a date brought in, and for one an edit the server hid brought in (no date given) when the logger saw it: when the version before it was replaced. */
             at: string;
+            /** @description True when `at` is when the logger saw the version (an edit the server hid brought it in) rather than a date Telegram gave; absent otherwise. */
+            observed?: boolean;
             text: string;
             /** @description The version's formatting; [] for plain text. */
             entities: components["schemas"]["TextEntity"][];
