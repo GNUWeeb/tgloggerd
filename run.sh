@@ -207,6 +207,64 @@ run_migrate() {
 		"$DBMIGRATE_BIN" "$@" 2>&1 | mask "$pw"
 }
 
+# A migration's DDL waits for its table's metadata lock behind any open
+# transaction or long query on the table, and every later query on the
+# table queues behind the waiting DDL. MySQL's default lock_wait_timeout
+# is a year; the migration sessions use this many seconds, so a blocked
+# change gives up quickly and lets the queue go. The runner retries a
+# file whose first statement timed out, which changed nothing, a few
+# times before it fails (webapi/cmd/dbmigrate); a timeout later in a file
+# leaves the version dirty, like any other failure.
+MIGRATE_LOCK_WAIT_TIMEOUT=10
+MIGRATE_QUERY="lock_wait_timeout=${MIGRATE_LOCK_WAIT_TIMEOUT}"
+
+# The pointer printed when the migrations cannot run.
+recovery_hint() {
+	echo "run.sh: the $1 migrations cannot run until this is repaired by hand: see \"Recovery\" in migrations/README" >&2
+}
+
+# check_migrations <what> <user> <password> <host> <port> <database>
+# <dir>: before anything is built, find out whether the migrations can
+# run at all. A dirty version, a version with no file in <dir> (the
+# database is newer than this checkout) or a lock held by another
+# migration (one still running) need a person: retrying cannot fix
+# them, so exit at once. Docker's restart delay then grows to a minute
+# between attempts, `docker ps` shows the container restarting, and no
+# attempt rebuilds anything. A connection failure exits the same way.
+check_migrations() {
+	local what="$1"
+	shift
+	log "Checking the ${what} migrations"
+	if ! run_migrate "${@:1:5}" "$MIGRATE_QUERY" -path "$6" check; then
+		recovery_hint "$what"
+		exit 1
+	fi
+}
+
+# apply_migrations <what> <user> <password> <host> <port> <database>
+# <dir>: apply the pending migrations, saying which first.
+apply_migrations() {
+	local what="$1" out rc=0
+	shift
+	out="$(run_migrate "${@:1:5}" "$MIGRATE_QUERY" -path "$6" check)" || rc=$?
+	[ -n "$out" ] && printf '%s\n' "$out"
+	if [ "$rc" -ne 0 ]; then
+		recovery_hint "$what"
+		exit 1
+	fi
+	if [[ "$out" == *"to apply:"* ]]; then
+		log "Applying ${what} migrations; do not stop or restart this container until they finish"
+	else
+		log "Applying ${what} migrations"
+	fi
+	rc=0
+	run_migrate "${@:1:5}" "$MIGRATE_QUERY" -path "$6" up || rc=$?
+	if [ "$rc" -ne 0 ]; then
+		recovery_hint "$what"
+		exit "$rc"
+	fi
+}
+
 # Give the web's read-only user its table-level write grants on logger tables
 # (docker/mysql/web-grants.sql). They cannot be given when MySQL initializes
 # its data directory, because the tables only exist once the daemon's
@@ -288,6 +346,14 @@ daemon)
 	: "${TG_DB_USER:?}" "${TG_DB_PASSWORD:?}" "${TG_DB_NAME:?}"
 	unset MYSQL_PASSWORD WEB_DB_RO_PASSWORD WEB_DB_APP_PASSWORD DISCORD_BOT_TOKEN
 
+	# The migration checks come first, before the slow build: a start
+	# that cannot migrate fails within seconds.
+	build_dbmigrate
+	wait_for_mysql "$TG_DB_HOST" "$TG_DB_PORT"
+	require_existing_data
+	tg_db=("$TG_DB_USER" "$TG_DB_PASSWORD" "$TG_DB_HOST" "$TG_DB_PORT" "$TG_DB_NAME")
+	check_migrations daemon "${tg_db[@]}" migrations
+
 	ensure_submodules submodules/td submodules/mysql-connector-cpp
 
 	log "Building tgloggerd (this compiles TDLib on the first run and is slow)"
@@ -296,12 +362,7 @@ daemon)
 	# make the daemon depend on discordd's own dependencies.
 	build_locked build "cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --target tgloggerd -j${NPROC}"
 
-	build_dbmigrate
-	wait_for_mysql "$TG_DB_HOST" "$TG_DB_PORT"
-	require_existing_data
-	log "Applying daemon migrations"
-	run_migrate "$TG_DB_USER" "$TG_DB_PASSWORD" "$TG_DB_HOST" "$TG_DB_PORT" \
-		"$TG_DB_NAME" "" -path migrations up
+	apply_migrations daemon "${tg_db[@]}" migrations
 	apply_web_grants
 	unset MYSQL_ROOT_PASSWORD
 
@@ -314,19 +375,21 @@ web)
 	: "${WEB_DB_APP_USER:?}" "${WEB_DB_APP_PASSWORD:?}" "${WEB_DB_APP_NAME:?}"
 	unset MYSQL_ROOT_PASSWORD MYSQL_PASSWORD TG_DB_PASSWORD DISCORD_BOT_TOKEN
 
+	# As in the daemon: the migration checks before the build. web_app
+	# owns tgloggerd_web, so it can run the web migrations; at run time
+	# it performs only DML.
+	build_dbmigrate
+	wait_for_mysql "$WEB_DB_HOST" "$WEB_DB_PORT"
+	web_db=("$WEB_DB_APP_USER" "$WEB_DB_APP_PASSWORD" "$WEB_DB_HOST" "$WEB_DB_PORT" "$WEB_DB_APP_NAME")
+	check_migrations web "${web_db[@]}" web/migrations
+
 	ensure_submodules submodules/drogon submodules/mariadb-connector-c
 
 	log "Building tgloggerd_web (this compiles Drogon on the first run and is slow)"
 	prepare_build_dir web/build
 	build_cmd "cmake -S web -B web/build -DCMAKE_BUILD_TYPE=Release && cmake --build web/build -j${NPROC}"
 
-	build_dbmigrate
-	wait_for_mysql "$WEB_DB_HOST" "$WEB_DB_PORT"
-	# web_app owns tgloggerd_web, so it can run the web migrations; at run time
-	# it performs only DML.
-	log "Applying web migrations"
-	run_migrate "$WEB_DB_APP_USER" "$WEB_DB_APP_PASSWORD" "$WEB_DB_HOST" \
-		"$WEB_DB_PORT" "$WEB_DB_APP_NAME" "" -path web/migrations up
+	apply_migrations web "${web_db[@]}" web/migrations
 
 	log "Starting tgloggerd_web"
 	exec web/build/tgloggerd_web
