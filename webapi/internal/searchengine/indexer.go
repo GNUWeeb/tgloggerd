@@ -52,7 +52,9 @@ import (
 // logged in: the daemon writes them from one thread only. So the
 // reconcile also follows the version tables by id, from a cursor in
 // the state (TableState.EditID), and reads again the messages of the
-// versions past it. Should versions ever be written from several
+// versions past it. That covers an edit the server hid (edit_hide) as
+// well: it has no edit date (0), but its version, stamped 0, is
+// recorded like any other. Should versions ever be written from several
 // threads at once, an id could become visible after a higher one, and
 // the cursor would have to re-read an overlap.
 //
