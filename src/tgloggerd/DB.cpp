@@ -157,6 +157,20 @@ std::vector<int64_t> DB::listContactBackfillUsers(size_t *exposed)
 	return out;
 }
 
+std::string DB::fileIdMatch(uint64_t id, const std::string &tg_file_id,
+			    const std::string &tg_unique_id)
+{
+	auto r = db_.query("SELECT tg_file_id = ?, COALESCE(tg_unique_id = ?, 0)"
+			   " FROM telegram_files WHERE id = ?",
+			   { tg_file_id, tg_unique_id, (int64_t)id });
+	if (r.empty())
+		return "no row";
+	const bool remote = r[0][0].value_or("0") == "1";
+	const bool unique = r[0][1].value_or("0") == "1";
+	return remote && unique ? "both" : remote ? "remote id"
+		: unique ? "unique id" : "neither";
+}
+
 std::vector<std::pair<int64_t, int64_t>> DB::listMediaMessagesWithoutFile(void)
 {
 	auto rows = db_.query(mediaWithoutFileSql());

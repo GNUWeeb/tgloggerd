@@ -281,6 +281,14 @@ public:
 	 */
 	std::vector<int64_t> listContactBackfillUsers(size_t *exposed = nullptr);
 
+	/*
+	 * Which of @tg_file_id and @tg_unique_id telegram_files row @id
+	 * carries: "remote id", "unique id", "both" or "neither"; for the
+	 * warning about stored bytes that differ from their row's.
+	 */
+	std::string fileIdMatch(uint64_t id, const std::string &tg_file_id,
+				const std::string &tg_unique_id);
+
 	/* The statement listMediaMessagesWithoutFile runs, for its plan. */
 	static std::string mediaWithoutFileSql(void);
 

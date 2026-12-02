@@ -280,6 +280,18 @@ int main()
 		      "and is not marked stored for the other bytes");
 	}
 
+	printf("which id a row matched by:\n");
+	{
+		uint64_t id = db.upsertFile(file("match", std::string(64, '9'),
+						 std::string("jpg")));
+		const std::string fid = std::string(kPrefix) + "match";
+		CHECK(db.fileIdMatch(id, fid, fid + ":u") == "both" &&
+		      db.fileIdMatch(id, fid, "x") == "remote id" &&
+		      db.fileIdMatch(id, "x", fid + ":u") == "unique id" &&
+		      db.fileIdMatch(id, "x", "y") == "neither",
+		      "remote id, unique id, both or neither");
+	}
+
 	cleanup(raw);
 	if (g_failures) {
 		printf("%d check(s) failed\n", g_failures);

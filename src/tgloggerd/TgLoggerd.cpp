@@ -1894,11 +1894,29 @@ TgLoggerd::storeDownloadedFile(const std::string &local_path,
 	 * bytes, and the blob store is content-addressed.
 	 */
 	if (blob->on_disk && row_sha256 != blob->sha256_hex) {
+		/*
+		 * What tells where the bytes came from: the row matched by
+		 * remote or unique id, and TDLib's size for the file against
+		 * the bytes read from its path (a size TDLib did not give
+		 * them means the path held another file).
+		 */
+		std::error_code szec;
+		const uintmax_t bytes = fs::file_size(local_path, szec);
+		std::string matched;
+		try {
+			matched = db_->fileIdMatch(id, tg_file_id, tg_unique_id);
+		} catch (const std::exception &e) {
+			matched = std::string("unknown: ") + e.what();
+		}
 		pr_warn(l_, "Stored bytes have no row: the file's row holds"
 			" other bytes | id=%llu tg_file_id=%s sha256=%s"
-			" row_sha256=%s", (unsigned long long)id,
+			" row_sha256=%s matched_by=%s tdlib_size=%lld"
+			" bytes=%s path=%s", (unsigned long long)id,
 			tg_file_id.c_str(), blob->sha256_hex.c_str(),
-			row_sha256.empty() ? "(none)" : row_sha256.c_str());
+			row_sha256.empty() ? "(none)" : row_sha256.c_str(),
+			matched.c_str(), (long long)file_size,
+			szec ? "(gone)" : std::to_string(bytes).c_str(),
+			local_path.c_str());
 		known_files_.put(tg_file_id, tg_unique_id,
 				 models::KnownFile{ id, row_sha256.empty() });
 		return id;
