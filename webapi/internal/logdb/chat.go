@@ -576,22 +576,31 @@ func (c Chat) topic(ctx context.Context, db *sql.DB, id int64) (*Topic, error) {
 	return &t, nil
 }
 
+// knownMembersSQL counts a group's distinct senders and admins. The
+// senders are read from the (chat_id, sender_user_id) index alone, in
+// its order, so the GROUP BY streams; the hint says so, because left
+// to itself the optimizer may pick a skip scan over every sender of
+// the archive (sender_user_id, chat_id) or the (chat_id, date) index
+// with a deduplicating temporary table, by statistics that change
+// with each recalculation. It goes on the derived table's SELECT: the
+// outer one ignores it.
+const knownMembersSQL = "SELECT COUNT(*) FROM (" +
+	"SELECT /*+ INDEX(telegram_group_messages idx_group_messages_chat_sender) */ " +
+	"sender_user_id AS uid FROM telegram_group_messages " +
+	"WHERE chat_id = ? AND sender_user_id IS NOT NULL GROUP BY sender_user_id " +
+	"UNION SELECT user_id FROM telegram_group_admins WHERE group_id = ?) known"
+
 // KnownMembers is how many people the archive has seen in a group:
 // the distinct users who sent a message there and its administrators.
 // The logger does not record Telegram's own member count, so this is
-// what the chat header can say; 0 for a private chat. The senders are
-// counted from the (chat_id, sender_user_id) index alone.
+// what the chat header can say; 0 for a private chat. It goes through
+// the count cache: it does not depend on the viewer, and every caller
+// has checked that the viewer sees the group.
 func (c Chat) KnownMembers(ctx context.Context, db *sql.DB) (int64, error) {
 	if !c.Group {
 		return 0, nil
 	}
-	var n int64
-	err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM ("+
-		"SELECT sender_user_id AS uid FROM telegram_group_messages "+
-		"WHERE chat_id = ? AND sender_user_id IS NOT NULL GROUP BY sender_user_id "+
-		"UNION SELECT user_id FROM telegram_group_admins WHERE group_id = ?) known",
-		c.ID, c.ID).Scan(&n)
-	return n, err
+	return countInt(ctx, db, knownMembersSQL, c.ID, c.ID)
 }
 
 func idList(ms []Message) string {

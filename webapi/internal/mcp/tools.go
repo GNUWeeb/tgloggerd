@@ -450,9 +450,11 @@ func (t *telegram) getGroupOne(ctx context.Context, gid int64) (map[string]any, 
 	}
 	out["usernames"] = names
 
-	// Covered by (chat_id, sender_user_id), migration 000023.
+	// Covered by (chat_id, sender_user_id), migration 000023, which
+	// the hint names: left alone the optimizer may pick a skip scan
+	// over every sender of the archive (sender_user_id, chat_id).
 	sr, err := execTool(ctx, t.db,
-		"SELECT /*+ MAX_EXECUTION_TIME(5000) */ "+
+		"SELECT /*+ MAX_EXECUTION_TIME(5000) "+chatSenderHint+" */ "+
 			"COUNT(DISTINCT m.sender_user_id) AS n "+
 			"FROM telegram_group_messages m "+
 			"WHERE m.chat_id = ? "+
@@ -907,7 +909,13 @@ func (t *telegram) listGroupSenders(ctx context.Context, args map[string]any) (a
 	}
 	dr.stamp(out)
 	if b, ok := boolArg(args, "include_total"); ok && b {
-		csql := "SELECT /*+ MAX_EXECUTION_TIME(5000) */ " +
+		// Without a date range a group's senders are counted from
+		// (chat_id, sender_user_id), as the group's details count them.
+		hint := ""
+		if src == groupSource && dr.sql == "" {
+			hint = " " + chatSenderHint
+		}
+		csql := "SELECT /*+ MAX_EXECUTION_TIME(5000)" + hint + " */ " +
 			"COUNT(DISTINCT " + src.sender + ") AS n " +
 			"FROM " + src.table + " m " +
 			"WHERE m.chat_id = ? " +
