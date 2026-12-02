@@ -624,32 +624,42 @@ func (c Chat) complete(ctx context.Context, db *sql.DB, ms []Message) error {
 	return completeMessages(ctx, db, c.Group, ms)
 }
 
+// completeMessages adds the edit histories, covers and link previews
+// of ms, one query each for all of them.
+//
+// Versions are read for every row, not only those with an edit_date:
+// an edit the server hides (edit_hide) reaches the daemon with
+// edit_date 0, which it keeps, recording the replaced content as a
+// version stamped 0. Such a message has versions and edit_date 0: it
+// was edited, at a time nobody was told.
 func completeMessages(ctx context.Context, db *sql.DB, group bool, ms []Message) error {
 	t := tablesOf(group)
 	byRow := make(map[uint64]*Message, len(ms))
-	var edited []Message
 	for i := range ms {
 		byRow[ms[i].RowID] = &ms[i]
-		if ms[i].EditDate > 0 {
-			edited = append(edited, ms[i])
-		}
 	}
-	if len(edited) > 0 {
+	if len(ms) > 0 {
 		rows, err := db.QueryContext(ctx, "SELECT e."+t.fk+", e.edit_date, "+
-			"COALESCE(e.text, ''), e.entities, e.content_type, COALESCE(e.file_id, 0), "+fileColumnsOf("f")+
+			"UNIX_TIMESTAMP(e.created_at), COALESCE(e.text, ''), e.entities, e.content_type, "+
+			"COALESCE(e.file_id, 0), "+fileColumnsOf("f")+
 			", e.content_extra FROM "+t.edits+" e LEFT JOIN telegram_files f ON f.id = e.file_id "+
-			"WHERE e."+t.fk+" IN ("+idList(edited)+") ORDER BY e.id")
+			"WHERE e."+t.fk+" IN ("+idList(ms)+") ORDER BY e.id")
 		if err != nil {
 			return err
 		}
+		// replaced is when each message's latest version so far was
+		// replaced (its row written).
+		replaced := map[uint64]int64{}
 		for rows.Next() {
 			var (
-				mid    uint64
-				e      Edit
-				fileID uint64
-				f      nullFile
+				mid     uint64
+				e       Edit
+				written int64
+				fileID  uint64
+				f       nullFile
 			)
-			dest := append([]any{&mid, &e.At, &e.Text, &e.Entities, &e.ContentType, &fileID}, f.dest()...)
+			dest := append([]any{&mid, &e.At, &written, &e.Text, &e.Entities, &e.ContentType,
+				&fileID}, f.dest()...)
 			if err := rows.Scan(append(dest, &e.Extra)...); err != nil {
 				rows.Close()
 				return err
@@ -658,10 +668,18 @@ func completeMessages(ctx context.Context, db *sql.DB, group bool, ms []Message)
 				e.File = f.ref(fileID)
 			}
 			if m := byRow[mid]; m != nil {
-				// The first version began when the message was sent.
+				// A version stamped 0 began when the message was
+				// sent when it is the first; a later one came with an
+				// edit the server hid, at a time unknown, and is
+				// dated when it was seen: when the version before it
+				// was replaced.
 				if e.At == 0 {
 					e.At = m.Date
+					if len(m.Edits) > 0 {
+						e.At = replaced[mid]
+					}
 				}
+				replaced[mid] = written
 				m.Edits = append(m.Edits, e)
 			}
 		}

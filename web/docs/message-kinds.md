@@ -90,6 +90,14 @@ tells how many there were but not who.
 Rows logged before migration 000034 have no `content_extra`. They keep
 the kinds they had and get no detail, so they render as before.
 
+An edit the server hides (its edit_hide flag) reaches the logger with
+no edit date: the message keeps `edit_date` 0, and the daemon records
+the content it replaced as a version stamped 0. Such a message has
+`edits[]` with `edited_at` null, and the message page's `edited` is
+true: it was edited, at a time nobody was told. A version stamped 0 is
+dated with the message's date when it is the first, and otherwise with
+when the logger saw it: when the version before it was replaced.
+
 Each earlier version of an edited message (`edits[]`, the Edit
 schema) carries its own `detail`, built the same way from the edit
 row's `content_extra` (the edit tables have it since migration 000034)

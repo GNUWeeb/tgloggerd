@@ -825,6 +825,13 @@ func (v view) snippet(k kinds, m logdb.Message) string {
 	return s
 }
 
+// edited is whether m was edited: it has an edit date, or earlier
+// versions with none, from edits the server hid (edit_date stays 0
+// for those, so they have no edit time).
+func edited(m logdb.Message) bool {
+	return m.EditDate > 0 || len(m.Edits) > 0
+}
+
 func loadMessage(ctx context.Context, pr *pageRequest) (any, error) {
 	group := pr.params["scope"] == "group"
 	id, err := strconv.ParseUint(pr.params["id"], 10, 64)
@@ -857,7 +864,7 @@ func loadMessage(ctx context.Context, pr *pageRequest) (any, error) {
 	j := messageFullJSON{
 		ID: m.RowID, Scope: scopeName(group), MessageID: m.MessageID, Date: iso(m.Date),
 		Sender: v.sender(n, m), ContentType: chatType(m.ContentType), Snippet: v.snippet(k, m),
-		Forwarded: v.forwardName(n, m), Edited: m.EditDate > 0, DeletedAt: isoPtr(m.DeletedAt),
+		Forwarded: v.forwardName(n, m), Edited: edited(m), DeletedAt: isoPtr(m.DeletedAt),
 		Text: m.Text, Entities: entities, Edits: v.edits(k, m), LinkPreview: v.linkPreview(k, m),
 		messageExtraJSON: v.messageExtra(n, m), messageKindsJSON: v.messageKinds(k, m),
 	}

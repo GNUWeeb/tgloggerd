@@ -6482,11 +6482,18 @@ components:
       type: object
       description: >-
         A version of a message before an edit, from `at` until the next
-        version (or the message as it is).
+        version (or the message as it is). A message whose edits the
+        server hid has versions but no edit time (edited_at null).
       required: [at, text, entities, detail]
       properties:
         at:
           type: string
+          description: >-
+            When the version began: the message's date for the first,
+            the edit date for one an edit with a date brought in, and
+            for one an edit the server hid brought in (no date given)
+            when the logger saw it: when the version before it was
+            replaced.
         text:
           type: string
         entities:
@@ -8292,6 +8299,10 @@ components:
                 $ref: '#/components/schemas/Edit'
             edited_at:
               type: [string, 'null']
+              description: >-
+                The last edit's date; null for a message never edited, and
+                for one whose edits the server hid (it has edits but no
+                edit time).
             media:
               oneOf:
                 - allOf:
@@ -8496,6 +8507,10 @@ components:
             $ref: '#/components/schemas/Edit'
         edited_at:
           type: [string, 'null']
+          description: >-
+            The last edit's date; null for a message never edited, and
+            for one whose edits the server hid (it has edits but no
+            edit time).
         deleted_at:
           type: [string, 'null']
         deleted_on_recheck:
