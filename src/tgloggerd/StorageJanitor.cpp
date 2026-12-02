@@ -213,6 +213,14 @@ StorageJanitor::Sweep StorageJanitor::sweep(bool dry_run)
 		s.bytes_before = tot.bytes;
 		/* The stored bytes, as the sweep has left them so far. */
 		uint64_t remaining = tot.bytes;
+		/*
+		 * Whether the sweep has paused between batches. Only then has
+		 * it run long enough for ingest to make the total read at the
+		 * start stale; a short sweep keeps to the arithmetic instead
+		 * of reading every stored row again (a covering read of the
+		 * whole on_disk index).
+		 */
+		bool paced = false;
 
 		/* Retention: everything stored and unused since the cutoff. */
 		std::string cutoff;
@@ -246,17 +254,20 @@ StorageJanitor::Sweep StorageJanitor::sweep(bool dry_run)
 				after_at = batch.back().accessed_at;
 				after_id = batch.back().id;
 				stopped = pace(dry_run);
+				paced = true;
 			}
 		}
 
 		/*
 		 * Cap: least recently accessed first, past what retention
 		 * took, until the total is down to the low watermark. A real
-		 * sweep re-reads the total: ingest keeps storing meanwhile.
+		 * sweep that paused re-reads the total, since ingest kept
+		 * storing meanwhile; a short one uses what it worked out (the
+		 * cap is soft by one interval of ingest anyway).
 		 */
 		if (cfg_.max_bytes > 0 && !stopped) {
 			uint64_t target = lowWatermark(cfg_.max_bytes);
-			if (!dry_run)
+			if (!dry_run && paced)
 				remaining = db_->storedTotals().bytes;
 			std::string after_at;
 			uint64_t after_id = 0;
@@ -296,11 +307,14 @@ StorageJanitor::Sweep StorageJanitor::sweep(bool dry_run)
 				after_at = batch.back().accessed_at;
 				after_id = batch.back().id;
 				stopped = pace(dry_run);
+				paced = true;
 			}
 		}
 
-		s.bytes_after = dry_run || stopped ? remaining
-						   : db_->storedTotals().bytes;
+		/* Re-read only after a long (paced) sweep, as above. */
+		s.bytes_after = dry_run || stopped || !paced
+					? remaining
+					: db_->storedTotals().bytes;
 		if (stopped)
 			s.error = "stopped at shutdown";
 		else

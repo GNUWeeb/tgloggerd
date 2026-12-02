@@ -1299,6 +1299,21 @@ int TgLoggerd::start(void)
 		}
 	}
 
+	/*
+	 * Polls: TDLib hides an open poll's per-option results from an
+	 * account that did not vote, and says nothing when a poll closes
+	 * unless the message is loaded. Reading open polls again at fixed
+	 * ages and just after they close stores what they show then.
+	 */
+	{
+		const long secs = strtol(
+			env("TG_POLL_REREAD_SECS", "600").c_str(), nullptr, 10);
+		if (secs > 0)
+			poll_thr_ = std::thread([this, secs] {
+				pollRereadLoop(secs);
+			});
+	}
+
 	pr_info(l_, "Listening for incoming messages...");
 	/* 1 s at most per call, so a stop is noticed within a second. */
 	while (!tdlib_->isStopped() && !g_tgld_stop)
@@ -1350,6 +1365,7 @@ int TgLoggerd::start(void)
 	ShutdownSteps steps;
 	steps.pump = [this] { tdlib_->loop(1); };
 	steps.stop_users = [this] {
+		stopPollReread();
 		if (contacts_)
 			contacts_->lookup().stop();
 		if (api_)
@@ -1402,6 +1418,44 @@ int TgLoggerd::start(void)
 			" %llu call(s) gave up", (unsigned long long)rs.retries,
 			(unsigned long long)rs.given_up);
 	return 0;
+}
+
+void TgLoggerd::pollRereadLoop(int64_t interval)
+{
+	int64_t from = (int64_t)time(nullptr) - interval;
+	std::unique_lock<std::mutex> lk(poll_mu_);
+	for (;;) {
+		lk.unlock();
+		const int64_t to = (int64_t)time(nullptr);
+		try {
+			auto due = db_->listPollRereads(from, to);
+			if (!due.empty()) {
+				pr_info(l_, "polls: reading %zu open poll(s) again",
+					due.size());
+				tdlib_->rereadPolls(std::move(due));
+			}
+			from = to;
+		} catch (const std::exception &e) {
+			/* The span is kept: the next run covers it too. */
+			pr_error(l_, "polls: cannot list the polls to read"
+				 " again: %s", e.what());
+		}
+		lk.lock();
+		if (poll_cv_.wait_for(lk, std::chrono::seconds(interval),
+				      [this] { return poll_stop_; }))
+			return;
+	}
+}
+
+void TgLoggerd::stopPollReread(void)
+{
+	{
+		std::lock_guard<std::mutex> lk(poll_mu_);
+		poll_stop_ = true;
+	}
+	poll_cv_.notify_all();
+	if (poll_thr_.joinable())
+		poll_thr_.join();
 }
 
 int TgLoggerd::stop(void)

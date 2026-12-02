@@ -92,9 +92,17 @@ MsgCountRefetch DB::upsertGroupMessage(const models::GroupMessage &msg)
 		 * so assigning it first would leave every guard below comparing
 		 * against the incoming date rather than the stored one.
 		 */
+		/* Before text, to compare with the stored text: an animated
+		 * emoji copy with no entity (TDLib does not have the custom
+		 * emoji's sticker yet) keeps the custom_emoji entity stored
+		 * for the same text. */
+		" entities = IF(new.edit_date >= telegram_group_messages.edit_date,"
+		" IF(new.entities IS NULL AND new.tdlib_type = 'messageAnimatedEmoji'"
+		" AND telegram_group_messages.tdlib_type = 'messageAnimatedEmoji'"
+		" AND CAST(new.text AS BINARY) = CAST(telegram_group_messages.text AS BINARY),"
+		" telegram_group_messages.entities, new.entities), telegram_group_messages.entities),"
 		" content_type = IF(new.edit_date >= telegram_group_messages.edit_date, new.content_type, telegram_group_messages.content_type),"
 		" text = IF(new.edit_date >= telegram_group_messages.edit_date, new.text, telegram_group_messages.text),"
-		" entities = IF(new.edit_date >= telegram_group_messages.edit_date, new.entities, telegram_group_messages.entities),"
 		" service_type = IF(new.edit_date >= telegram_group_messages.edit_date, new.service_type, telegram_group_messages.service_type),"
 		" tdlib_type = IF(new.edit_date >= telegram_group_messages.edit_date, new.tdlib_type, telegram_group_messages.tdlib_type),"
 		" content_extra = IF(new.edit_date >= telegram_group_messages.edit_date, new.content_extra, telegram_group_messages.content_extra),"
@@ -297,9 +305,9 @@ MsgCountRefetch DB::upsertGroupMessage(const models::GroupMessage &msg)
 		 */
 		if (old_deleted && old[11].value_or("0") == "1") {
 			tx.execute(
-				"UPDATE telegram_group_messages SET deleted_at = NULL,"
-				" meta = NULLIF(JSON_REMOVE(meta, '$.deleted_on_recheck'),"
-				" JSON_OBJECT())"
+				std::string("UPDATE telegram_group_messages SET"
+					    " deleted_at = NULL, meta = ") +
+				kMetaWithoutRecheckFlag +
 				" WHERE id = ? AND deleted_at IS NOT NULL",
 				{ (int64_t)gm_id });
 			refetch.restored = true;
@@ -339,12 +347,14 @@ MsgCountRefetch DB::upsertGroupMessage(const models::GroupMessage &msg)
 		if (msg.edit_date > old_edit_date)
 			refetch.change = MsgChange::Edited;
 
-		snapshotMessageEditIfChanged(tx, "telegram_group_message_edits",
+		if (snapshotMessageEditIfChanged(tx, "telegram_group_message_edits",
 					     "group_message_id", gm_id,
 					     old_content, old_edit_date,
 					     msg.content, msg.edit_date,
 					     old[7].value_or("0") == "1",
-					     old[10].value_or("0") == "1");
+					     old[10].value_or("0") == "1",
+					     msg.reread))
+			refetch.change = MsgChange::Edited;
 
 		tx.execute(upsert_sql, bind_all());
 

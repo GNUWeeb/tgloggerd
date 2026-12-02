@@ -19,7 +19,8 @@ namespace {
  * A connection idle in the pool at least this long is pinged before being
  * handed out, so one that went stale while parked (server restart, wait_timeout)
  * is caught and replaced. Connections reused sooner skip the check, so a hot
- * path -- backfill, a busy request -- pays nothing for it. The window only has
+ * path -- backfill, a busy request -- pays nothing for it, because acquire()
+ * hands out the connection returned last. The window only has
  * to be short relative to how long an outage lasts; a second is comfortably
  * both.
  */
@@ -96,8 +97,15 @@ std::unique_ptr<sql::Connection> ConnectionPool::acquire(void)
 
 	for (;;) {
 		if (!idle_.empty()) {
-			Idle slot = std::move(idle_.front());
-			idle_.pop_front();
+			/*
+			 * The most recently returned connection (LIFO): on a
+			 * busy path it is still warm, within the ping window
+			 * below, so it is handed out without a round trip. The
+			 * connections at the cold end idle until a quiet period
+			 * or the server's wait_timeout; the ping catches those.
+			 */
+			Idle slot = std::move(idle_.back());
+			idle_.pop_back();
 
 			const bool stale =
 				(std::chrono::steady_clock::now() - slot.since)

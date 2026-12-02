@@ -6,6 +6,7 @@
 
 #include <string>
 #include <cstdint>
+#include <iterator>
 #include <stdexcept>
 
 namespace tgloggerd {
@@ -57,17 +58,78 @@ std::vector<DiscordWebhook> DB::loadDiscordWebhooks(void)
 	return out;
 }
 
-std::vector<std::pair<int64_t, int64_t>> DB::listMediaMessagesWithoutFile(void)
+/*
+ * The relink selection. The rows come off the (content_type, date) index,
+ * forced: left to itself MySQL takes the deleted_at index (deleted_at IS NULL
+ * matches nearly every row) or intersects it with the file_id one, and reads
+ * almost the whole table through the primary key, where the media kinds are
+ * a small part of it.
+ */
+std::string DB::mediaWithoutFileSql(void)
 {
 	static const char *media =
 		"('photo','video','document','audio','voice','sticker','animation')";
-	auto rows = db_.query(
-		std::string("SELECT chat_id, message_id FROM telegram_group_messages"
-			    " WHERE file_id IS NULL AND deleted_at IS NULL"
-			    " AND content_type IN ") + media +
-		" UNION ALL SELECT chat_id, message_id FROM telegram_private_messages"
-		" WHERE file_id IS NULL AND deleted_at IS NULL"
-		" AND content_type IN " + media);
+	return std::string("SELECT chat_id, message_id FROM telegram_group_messages"
+			   " FORCE INDEX (idx_group_messages_ctype_date)"
+			   " WHERE file_id IS NULL AND deleted_at IS NULL"
+			   " AND content_type IN ") + media +
+	       " UNION ALL SELECT chat_id, message_id FROM telegram_private_messages"
+	       " FORCE INDEX (idx_private_messages_ctype_date)"
+	       " WHERE file_id IS NULL AND deleted_at IS NULL"
+	       " AND content_type IN " + media;
+}
+
+/*
+ * One message table's part of the poll re-read selection: poll messages off
+ * the (content_type, date) index (a few thousand rows), each joined to its
+ * poll by content_extra.poll_id. Its placeholders: the close window, then
+ * one date window per kPollRereadAges entry.
+ */
+static std::string poll_reread_part(const char *t)
+{
+	const std::string tt = t;
+	std::string s = "SELECT m.chat_id, m.message_id FROM " + tt +
+		" m FORCE INDEX (idx_" + tt.substr(sizeof("telegram_") - 1) +
+		"_ctype_date) JOIN telegram_polls p ON p.id = CAST("
+		"JSON_UNQUOTE(JSON_EXTRACT(m.content_extra, '$.poll_id'))"
+		" AS SIGNED)"
+		" WHERE m.content_type = 'poll' AND m.deleted_at IS NULL"
+		" AND p.is_closed = 0"
+		" AND ((p.close_date > ? AND p.close_date <= ?)";
+	for (size_t i = 0; i < std::size(DB::kPollRereadAges); i++)
+		s += " OR (m.date > ? AND m.date <= ?)";
+	return s + ")";
+}
+
+std::string DB::pollRereadsSql(void)
+{
+	return poll_reread_part("telegram_group_messages") + " UNION ALL " +
+	       poll_reread_part("telegram_private_messages");
+}
+
+std::vector<std::pair<int64_t, int64_t>> DB::listPollRereads(int64_t from,
+							      int64_t to)
+{
+	std::vector<mysql::Param> part = { from - kPollCloseMargin,
+					   to - kPollCloseMargin };
+	for (int64_t a : kPollRereadAges) {
+		part.emplace_back(from - a);
+		part.emplace_back(to - a);
+	}
+	std::vector<mysql::Param> params = part;
+	params.insert(params.end(), part.begin(), part.end());
+	auto rows = db_.query(pollRereadsSql(), params);
+
+	std::vector<std::pair<int64_t, int64_t>> out;
+	for (const auto &r : rows)
+		if (r[0].has_value() && r[1].has_value())
+			out.emplace_back(std::stoll(*r[0]), std::stoll(*r[1]));
+	return out;
+}
+
+std::vector<std::pair<int64_t, int64_t>> DB::listMediaMessagesWithoutFile(void)
+{
+	auto rows = db_.query(mediaWithoutFileSql());
 
 	std::vector<std::pair<int64_t, int64_t>> out;
 	out.reserve(rows.size());
@@ -87,6 +149,8 @@ std::vector<std::pair<int64_t, int64_t>> DB::listMediaMessagesWithoutFile(void)
  */
 static std::string repair_where(void)
 {
+	/* Each disjunct constrains content_type, so the (content_type, date)
+	 * index can serve the selection; keep it so when adding one. */
 	return " WHERE deleted_at IS NULL AND ((tdlib_type IS NULL"
 	       " AND content_type IN ('unknown','service'))"
 	       " OR (content_type = 'rich'"
@@ -239,8 +303,7 @@ std::vector<int64_t> DB::restoreRecheckDeleted(
 	int64_t chat_id, bool is_group, const std::vector<int64_t> &message_ids)
 {
 	const std::string sql = std::string("UPDATE ") + message_table(is_group) +
-		" SET deleted_at = NULL,"
-		" meta = JSON_REMOVE(meta, '$.deleted_on_recheck')"
+		" SET deleted_at = NULL, meta = " + kMetaWithoutRecheckFlag +
 		" WHERE chat_id = ? AND message_id = ? AND deleted_at IS NOT NULL"
 		" AND JSON_EXTRACT(meta, '$.deleted_on_recheck') ="
 		" CAST('true' AS JSON)";

@@ -45,7 +45,8 @@ namespace tgloggerd {
 enum class MsgChange {
 	None,		/* nothing visible: a re-ingest, a repeated deletion */
 	New,		/* the row was inserted */
-	Edited,		/* a copy with a later edit_date replaced the content */
+	Edited,		/* the content was replaced: a later edit_date, or an edit
+			 * the server hid (edit_date 0), or a recheck restore */
 	Deleted,	/* deleted_at was stamped */
 };
 
@@ -271,6 +272,28 @@ public:
 	 */
 	std::vector<std::pair<int64_t, int64_t>> listMediaMessagesWithoutFile(void);
 
+	/* The statement listMediaMessagesWithoutFile runs, for its plan. */
+	static std::string mediaWithoutFileSql(void);
+
+	/*
+	 * The poll messages due to be read again between unix times @from
+	 * (excluded) and @to (included), as (chat_id, server message id):
+	 * polls still stored open (is_closed = 0, whatever close_date says)
+	 * whose message reached one of kPollRereadAges in that span, or
+	 * whose close_date passed kPollCloseMargin before it. A poll read
+	 * just after it closes gets its final results (and a quiz its
+	 * answer), which TDLib hides from an account that did not vote while
+	 * it is open; one nobody closes is read at most once per age. No
+	 * state: a run covers the span since the last one.
+	 */
+	std::vector<std::pair<int64_t, int64_t>> listPollRereads(int64_t from,
+								  int64_t to);
+	static constexpr int64_t kPollRereadAges[] = { 3600, 86400, 604800,
+						       2592000 };
+	static constexpr int64_t kPollCloseMargin = 120;
+	/* The statement listPollRereads runs, for its plan. */
+	static std::string pollRereadsSql(void);
+
 	/*
 	 * The live messages stored before content classification whose kind
 	 * or detail is missing: content_type 'unknown', or a service message,
@@ -377,12 +400,6 @@ public:
 		const std::vector<int64_t> &message_ids);
 
 	/*
-	 * Undo markDeletedOnRecheck for those of @message_ids a later
-	 * recheck found again: deleted_at back to NULL and the flag removed,
-	 * for rows that carry the flag only (a deletion Telegram reported is
-	 * never undone). Returns the ids it restored.
-	 */
-	/*
 	 * The newest message id stored for each of @chat_ids (deleted ones
 	 * too), for the recheck catch-up's gap test; a chat with nothing
 	 * stored is left out. Groups have negative ids, private chats
@@ -404,6 +421,13 @@ public:
 	size_t countStoredMessages(int64_t chat_id, bool is_group,
 				   const std::vector<int64_t> &message_ids);
 
+	/*
+	 * Undo markDeletedOnRecheck for those of @message_ids a later
+	 * recheck found again: deleted_at back to NULL and the flag removed
+	 * (kMetaWithoutRecheckFlag), for rows that carry the flag only (a
+	 * deletion Telegram reported is never undone). Returns the ids it
+	 * restored.
+	 */
 	std::vector<int64_t> restoreRecheckDeleted(
 		int64_t chat_id, bool is_group,
 		const std::vector<int64_t> &message_ids);
@@ -752,8 +776,9 @@ public:
 
 	/*
 	 * Store the latest interaction totals of a message (coalesced
-	 * updateMessageInteractionInfo and updateMessageReactions); members
-	 * left out keep what is stored. Returns whether the row exists.
+	 * updateMessageInteractionInfo); members left out keep what is
+	 * stored, and reactions_none turns a stored set into '[]'. Returns
+	 * whether the row exists.
 	 */
 	bool setMessageInteraction(int64_t chat_id, int64_t message_id,
 				   bool is_group, const models::Interaction &ia);
@@ -870,6 +895,14 @@ private:
 	 * curated keys yet (none at all, or TDLib's JSON only) agrees with
 	 * everything: gaining detail is not an edit.
 	 */
+	/*
+	 * SQL for a message's meta without the recheck flag: the object
+	 * minus '$.deleted_on_recheck', or NULL when nothing else is left
+	 * ("NULL if none"). One expression for every restore path.
+	 */
+	static constexpr const char *kMetaWithoutRecheckFlag =
+		"NULLIF(JSON_REMOVE(meta, '$.deleted_on_recheck'), JSON_OBJECT())";
+
 	static constexpr const char *kCuratedExtraSame =
 		"(COALESCE(JSON_REMOVE(content_extra, '$.tdlib',"
 		" '$.tdlib_omitted_bytes'), JSON_OBJECT()) = JSON_OBJECT() OR"
@@ -904,7 +937,8 @@ private:
 					  const models::MessageContent &new_content,
 					  int64_t new_edit_date,
 					  bool entities_same,
-					  bool extra_same);
+					  bool extra_same,
+					  bool reread = false);
 	/*
 	 * Whether a version of a location message was recorded less than a
 	 * minute ago, so the next one is skipped: a live location moves

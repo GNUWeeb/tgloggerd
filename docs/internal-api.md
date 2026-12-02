@@ -367,7 +367,10 @@ section 9).
     dry run, that each would evict. Retention goes first; the cap
     phase counts only what is left after it.
   - `bytes_before`, `bytes_after`: the stored bytes when the sweep
-    started and when it ended (in a dry run, what would be left).
+    started and when it ended (in a dry run, what would be left). A
+    short sweep, one that did not pause between batches, works
+    `bytes_after` out from `bytes_before` and what it evicted, so it
+    leaves out files stored while it ran; a longer one reads it again.
   - `kept`: files the guard kept because they were accessed or stored
     again while the sweep ran (always 0 in a dry run).
   - `missing_blobs`: evicted files whose blob was already gone, which

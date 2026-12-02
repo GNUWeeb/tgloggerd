@@ -3,6 +3,7 @@
  * Copyright (C) 2026 Ammar Faizi <ammarfaizi2@gnuweeb.org>
  */
 #include <tgloggerd/TDLib.hpp>
+#include <tgloggerd/MessageIds.hpp>
 #include <tgloggerd/MessageExtract.hpp>
 #include <tgloggerd/EmojiExtract.hpp>
 #include <tgloggerd/CommunityExtract.hpp>
@@ -66,47 +67,6 @@ template <class... F>
 static auto overloaded(F... f)
 {
 	return overload<F...>(f...);
-}
-
-/*
- * Convert a TDLib message id to the server (Bot API / t.me) message id.
- *
- * TDLib cannot use the server identifier as its message_id (it also orders
- * local-only messages by it), so it packs the server id shifted left by 20
- * bits: a real server message id is divisible by 2^20 and the server id is
- * that value >> 20 (e.g. 1205367472128 = 1149528 << 20). Messages that exist
- * only locally are not divisible by 2^20 and have no server id, so they are
- * left unchanged. Apply this ONLY to ids stored in the database, never to an
- * id handed back to a TDLib API call (e.g. getMessage), which needs the raw
- * TDLib id.
- */
-constexpr int64_t kTdMsgIdShift = 1048576; /* 2^20 */
-
-inline int64_t to_server_msg_id(int64_t td_id)
-{
-	if (td_id != 0 && (td_id % kTdMsgIdShift) == 0)
-		return td_id / kTdMsgIdShift;
-	return td_id;
-}
-
-/*
- * Whether a TDLib message id names a message that exists on the server.
- *
- * The others exist only inside this TDLib instance: a message still being
- * sent, which gets its real id once the server accepts it, and a "local"
- * message TDLib makes up itself and shows in a chat (seen in practice as a
- * sticker authored by the group, appearing in groups the account has just
- * been let into). Neither has a server id, and neither is anything a member
- * of the chat sent, so they are not logged.
- *
- * Storing one is worse than noise. Its raw id is kept as it is, and such ids
- * are either huge, so the message sorts as the newest in the chat for ever,
- * or tiny (2, for the first local message of an empty chat), so it collides
- * with the real server message of that number and is merged into its row.
- */
-inline bool is_server_msg_id(int64_t td_id)
-{
-	return td_id != 0 && (td_id % kTdMsgIdShift) == 0;
 }
 
 models::User map_user(const td_api::user &u)
@@ -999,6 +959,9 @@ struct TDLib::Impl {
 	std::deque<std::pair<int64_t, int64_t>>	relink_pending_;
 	size_t						relink_total_ = 0;
 	size_t						relink_sent_ = 0;
+	/* Poll messages to read again (see rereadPolls), same lock and
+	 * budget, ahead of the repair: a handful a day. */
+	std::deque<std::pair<int64_t, int64_t>>	polls_pending_;
 	/* Old-row repair queue (see repairMessages), same lock and budget. */
 	std::deque<std::pair<int64_t, int64_t>>	repair_pending_;
 	size_t						repair_total_ = 0;
@@ -1064,8 +1027,10 @@ struct TDLib::Impl {
 	void handle_new_message(td_api::message &message);
 	void build_forward_message(const td_api::message &message,
 				   ForwardMessage &fm);
-	void handle_message_for_private_chat(td_api::message &message, int depth);
-	void handle_message_for_group_chat(td_api::message &message, int depth);
+	void handle_message_for_private_chat(td_api::message &message, int depth,
+					     bool reread = false);
+	void handle_message_for_group_chat(td_api::message &message, int depth,
+					   bool reread = false);
 	void resolve_reply_message(const td_api::message &message, bool is_group,
 				   int depth);
 	void ensure_message_entities(const td_api::message &message);
@@ -1083,13 +1048,15 @@ struct TDLib::Impl {
 	void ensure_user_saved(int64_t user_id);
 	void ensure_chat_saved(int64_t chat_id);
 	void refetch_edited_message(int64_t chat_id, int64_t message_id,
-				    bool mirror);
+				    bool mirror, bool reread = false);
 	void maybe_store_link_preview(int64_t chat_id, int64_t tdlib_msg_id,
 				      const td_api::MessageContent &content,
 				      bool is_group);
 	void maybe_download_message_file(const td_api::message &message,
 					 bool is_group);
-	void maybe_store_poll(const td_api::message &message);
+	void maybe_store_poll(const td_api::MessageContent *content);
+	void maybe_reread_poll(int64_t chat_id,
+			       const td_api::MessageContent *content);
 	void note_community_named(int64_t community_id);
 	void enqueue_community_full_info(int64_t community_id);
 	void drain_community_full_info(void);
@@ -1587,17 +1554,12 @@ void TDLib::Impl::process_update(td_api::object_ptr<td_api::Object> update)
 						       true);
 			},
 			[this](td_api::updateMessageInteractionInfo &u) {
-				auto ia = extract_interaction(u.interaction_info_.get());
-				if (ia)
-					note_interaction(u.chat_id_, u.message_id_,
-							 *ia, false);
-			},
-			[this](td_api::updateMessageReactions &u) {
-				models::Interaction ia;
-				ia.reactions = reactions_json(u.reactions_);
-				if (!ia.reactions)
-					ia.reactions = "[]";
-				note_interaction(u.chat_id_, u.message_id_, ia, true);
+				/* updateMessageReactions is for bots only; for
+				 * this (user) account every change comes here. */
+				auto up = interaction_update(
+					u.interaction_info_.get());
+				note_interaction(u.chat_id_, u.message_id_, up.ia,
+						 up.reactions_only);
 			},
 			[this](td_api::updateMessageIsPinned &u) {
 				if (!message_pinned_handler_ ||
@@ -1630,9 +1592,10 @@ void TDLib::Impl::process_update(td_api::object_ptr<td_api::Object> update)
 			},
 			[this](td_api::updatePoll &u) {
 				/*
-				 * Votes, a closed poll, an added option. Keyed by
-				 * the poll, not by a message, which is why polls
-				 * are rows of their own.
+				 * Sent to bots only: this account hears of votes,
+				 * a closed poll or an added option through
+				 * updateMessageContent (maybe_store_poll). Kept
+				 * for a bot session; keyed by the poll.
 				 */
 				if (poll_handler_ && u.poll_)
 					poll_handler_(extract_poll(*u.poll_));
@@ -1962,20 +1925,31 @@ void TDLib::Impl::build_forward_message(const td_api::message &message,
 }
 
 void TDLib::Impl::handle_message_for_private_chat(td_api::message &message,
-						  int depth)
+						  int depth, bool reread)
 {
 	if (!private_msg_handler_)
+		return;
+	/*
+	 * Every store path comes through here (updates, the recheck, the
+	 * history backfill, re-reads), so this is where a message that
+	 * exists only in this TDLib instance stays out (is_server_msg_id):
+	 * the backfill's getChatHistory pages include local messages too.
+	 * Nothing that follows (files, poll, preview, replies) runs for it.
+	 */
+	if (!is_server_msg_id(message.id_))
 		return;
 
 	models::PrivateMessage pm;
 	build_private_message(message, pm);
+	pm.reread = reread;
 	if (pm.forward_info.has_value())
 		resolve_forward_origin(*pm.forward_info);
 	private_msg_handler_(pm);
 
 	/* Row now exists; download and link any media attachment. */
 	maybe_download_message_file(message, false);
-	maybe_store_poll(message);
+	maybe_store_poll(message.content_.get());
+	maybe_reread_poll(message.chat_id_, message.content_.get());
 	note_community_named(message_community_id(message.content_.get()));
 	/* ...and record its link preview, whose row keys off that same row. */
 	if (message.content_)
@@ -1987,20 +1961,25 @@ void TDLib::Impl::handle_message_for_private_chat(td_api::message &message,
 }
 
 void TDLib::Impl::handle_message_for_group_chat(td_api::message &message,
-						int depth)
+						int depth, bool reread)
 {
 	if (!group_msg_handler_)
+		return;
+	/* See handle_message_for_private_chat. */
+	if (!is_server_msg_id(message.id_))
 		return;
 
 	models::GroupMessage gm;
 	build_group_message(message, gm);
+	gm.reread = reread;
 	if (gm.forward_info.has_value())
 		resolve_forward_origin(*gm.forward_info);
 	group_msg_handler_(gm);
 
 	/* Row now exists; download and link any media attachment. */
 	maybe_download_message_file(message, true);
-	maybe_store_poll(message);
+	maybe_store_poll(message.content_.get());
+	maybe_reread_poll(message.chat_id_, message.content_.get());
 	note_community_named(message_community_id(message.content_.get()));
 	if (forum_topic_handler_)
 		if (auto t = forum_topic_from_created(message))
@@ -2116,7 +2095,7 @@ void TDLib::Impl::resolve_reply_message(const td_api::message &message,
  * re-mirroring those would edit the Discord message for no reason.
  */
 void TDLib::Impl::refetch_edited_message(int64_t chat_id, int64_t message_id,
-					 bool mirror)
+					 bool mirror, bool reread)
 {
 	auto key = std::make_pair(chat_id, message_id);
 
@@ -2135,7 +2114,7 @@ void TDLib::Impl::refetch_edited_message(int64_t chat_id, int64_t message_id,
 	refetch_inflight_[key] = InflightRefetch{};
 
 	send_query(td_api::make_object<td_api::getMessage>(chat_id, message_id),
-		   [this, key, mirror](Object obj) {
+		   [this, key, mirror, reread](Object obj) {
 			   /*
 			    * Clear the slot before doing anything else, and on
 			    * every path including the error one -- a query that
@@ -2153,9 +2132,11 @@ void TDLib::Impl::refetch_edited_message(int64_t chat_id, int64_t message_id,
 			   if (obj->get_id() == td_api::message::ID) {
 				   auto msg = td::move_tl_object_as<td_api::message>(obj);
 				   if (is_private_chat(msg->chat_id_))
-					   handle_message_for_private_chat(*msg, 0);
+					   handle_message_for_private_chat(*msg, 0,
+									   reread);
 				   else
-					   handle_message_for_group_chat(*msg, 0);
+					   handle_message_for_group_chat(*msg, 0,
+									 reread);
 				   if (mirror && edit_forward_handler_) {
 					   ForwardMessage fm;
 					   build_forward_message(*msg, fm);
@@ -2260,8 +2241,10 @@ void TDLib::Impl::handle_update_message_content(int64_t chat_id,
 	 * inline cannot go stale that way, because it IS the version.
 	 *
 	 * Skipped for the kinds that churn without anyone editing them, where
-	 * this would append a version per vote.
+	 * this would append a version per vote. A poll's results are stored
+	 * first: this update is how they change for this account.
 	 */
+	maybe_store_poll(content);
 	if (is_server_churn_content(*content))
 		return;
 
@@ -2608,8 +2591,8 @@ void TDLib::Impl::sweep_forum_topics(int64_t chat_id, int32_t offset_date,
 
 /*
  * Remember the latest interaction totals of a message until the next flush.
- * updateMessageReactions carries the reactions alone and only replaces
- * those; updateMessageInteractionInfo carries everything.
+ * An update with all its totals replaces what is pending; one that reports
+ * only that the reactions are gone (interaction_update) replaces only those.
  */
 void TDLib::Impl::note_interaction(int64_t chat_id, int64_t td_message_id,
 				   const models::Interaction &ia,
@@ -2623,10 +2606,12 @@ void TDLib::Impl::note_interaction(int64_t chat_id, int64_t td_message_id,
 	interaction_seen_.insert(key);
 	auto &p = interaction_pending_[key];
 	p.is_group = !is_private_chat(chat_id);
-	if (reactions_only)
+	if (reactions_only) {
 		p.ia.reactions = ia.reactions;
-	else
+		p.ia.reactions_none = ia.reactions_none;
+	} else {
 		p.ia = ia;
+	}
 }
 
 /* Seconds between the reports of how busy interaction updates are. */
@@ -2689,15 +2674,49 @@ void TDLib::Impl::note_group_member_info(int64_t chat_id, int64_t count,
 		can_get_members);
 }
 
-/* Store the poll a message shows, as the message has it now. */
-void TDLib::Impl::maybe_store_poll(const td_api::message &message)
+/*
+ * Store the poll a message shows, as the message has it now: from a whole
+ * message, and from updateMessageContent, which is how this (user) account
+ * hears that a poll changed (updatePoll is sent to bots only). Loading a
+ * poll message makes TDLib fetch fresh results, and they arrive that way.
+ */
+void TDLib::Impl::maybe_store_poll(const td_api::MessageContent *content)
 {
-	if (!poll_handler_ || !message.content_ ||
-	    message.content_->get_id() != td_api::messagePoll::ID)
+	if (!poll_handler_ || !content ||
+	    content->get_id() != td_api::messagePoll::ID)
 		return;
-	auto &m = static_cast<const td_api::messagePoll &>(*message.content_);
+	auto &m = static_cast<const td_api::messagePoll &>(*content);
 	if (m.poll_)
 		poll_handler_(extract_poll(m));
+}
+
+/*
+ * An option added to or deleted from a poll comes as a service message
+ * naming the poll's message: read that again (paced, like the repair) so
+ * the poll's stored options follow, with the media of an added one.
+ */
+void TDLib::Impl::maybe_reread_poll(int64_t chat_id,
+				    const td_api::MessageContent *content)
+{
+	if (!content)
+		return;
+	int64_t poll_msg = 0;
+	switch (content->get_id()) {
+	case td_api::messagePollOptionAdded::ID:
+		poll_msg = static_cast<const td_api::messagePollOptionAdded &>(
+			*content).poll_message_id_;
+		break;
+	case td_api::messagePollOptionDeleted::ID:
+		poll_msg = static_cast<const td_api::messagePollOptionDeleted &>(
+			*content).poll_message_id_;
+		break;
+	default:
+		return;
+	}
+	if (!is_server_msg_id(poll_msg))
+		return;
+	std::lock_guard<std::mutex> lk(refetch_mtx_);
+	polls_pending_.emplace_back(chat_id, to_server_msg_id(poll_msg));
 }
 
 /*
@@ -2899,9 +2918,9 @@ void TDLib::Impl::drain_rich_full(void)
 						(*full)->is_full_ = true;
 						c.message_ = std::move(*full);
 						if (is_private_chat(msg->chat_id_))
-							handle_message_for_private_chat(*msg, 0);
+							handle_message_for_private_chat(*msg, 0, true);
 						else
-							handle_message_for_group_chat(*msg, 0);
+							handle_message_for_group_chat(*msg, 0, true);
 					});
 			});
 	}
@@ -3129,7 +3148,7 @@ void TDLib::Impl::drain_relink(void)
 			relink_pending_.pop_front();
 		}
 		/* TDLib addresses a server message as id << 20. */
-		refetch_edited_message(m.first, m.second << 20, false);
+		refetch_edited_message(m.first, m.second << 20, false, true);
 		relink_in_tick_++;
 		if (++relink_sent_ % 1000 == 0 || relink_sent_ == relink_total_)
 			std::cerr << "relink: re-fetched " << relink_sent_
@@ -3141,7 +3160,8 @@ void TDLib::Impl::drain_relink(void)
 	drain_recheck();
 	{
 		std::lock_guard<std::mutex> lk(refetch_mtx_);
-		if (repair_pending_.empty() && thumbs_pending_.empty())
+		if (polls_pending_.empty() && repair_pending_.empty() &&
+		    thumbs_pending_.empty())
 			return;
 		const auto now = recheck::Clock::now();
 		const bool may = recheck::repairMayRun(
@@ -3170,10 +3190,14 @@ void TDLib::Impl::drain_relink(void)
 	while (recheck::repairAllowance(kRelinkPerSecond, relink_in_tick_,
 					repair_in_tick_) > 0) {
 		std::pair<int64_t, int64_t> m;
-		bool thumb = false;
+		bool thumb = false, poll = false;
 		{
 			std::lock_guard<std::mutex> lk(refetch_mtx_);
-			if (!repair_pending_.empty()) {
+			if (!polls_pending_.empty()) {
+				m = polls_pending_.front();
+				polls_pending_.pop_front();
+				poll = true;
+			} else if (!repair_pending_.empty()) {
 				m = repair_pending_.front();
 				repair_pending_.pop_front();
 			} else if (!thumbs_pending_.empty()) {
@@ -3184,10 +3208,13 @@ void TDLib::Impl::drain_relink(void)
 				return;
 			}
 		}
-		refetch_edited_message(m.first, m.second << 20, false);
+		refetch_edited_message(m.first, m.second << 20, false, true);
 		relink_in_tick_++;
 		repair_in_tick_++;
-		if (thumb) {
+		if (poll) {
+			pr_debug(l_, "polls: re-read message %lld of chat %lld",
+				 (long long)m.second, (long long)m.first);
+		} else if (thumb) {
 			if (++thumbs_sent_ % 1000 == 0 ||
 			    thumbs_sent_ == thumbs_total_)
 				pr_info(l_, "thumbnails: re-fetched %zu of %zu"
@@ -4930,6 +4957,13 @@ void TDLib::repairMessages(std::vector<std::pair<int64_t, int64_t>> msgs)
 	impl_->repair_total_ += msgs.size();
 	for (auto &m : msgs)
 		impl_->repair_pending_.push_back(m);
+}
+
+void TDLib::rereadPolls(std::vector<std::pair<int64_t, int64_t>> msgs)
+{
+	std::lock_guard<std::mutex> lk(impl_->refetch_mtx_);
+	for (auto &m : msgs)
+		impl_->polls_pending_.push_back(m);
 }
 
 void TDLib::refetchThumbnails(std::vector<std::pair<int64_t, int64_t>> msgs)

@@ -23,6 +23,14 @@ struct PrivateMessage {
 	int64_t		chat_id = 0;
 	int64_t		message_id = 0;
 
+	/*
+	 * This copy comes from a deliberate re-read (the repair, thumbnail,
+	 * poll and relink passes, the rich completion), not from the server
+	 * telling of a change: a content difference at edit_date 0 is then
+	 * not taken for an edit the server hid (snapshotMessageEditIfChanged).
+	 */
+	bool		reread = false;
+
 	/* Sender user id; nullopt for messages sent by the own account. */
 	std::optional<int64_t>	sender_id;
 

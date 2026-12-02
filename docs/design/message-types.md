@@ -57,7 +57,10 @@ messages), one `file_id`, `deleted_at`, `is_forwarded`,
 `is_channel_post` and `author_signature`; private rows `is_outgoing`.
 
 Side tables: `*_message_edits` (snapshot of content_type, text,
-entities and file before each edit), `*_message_fwd_info` (forward
+entities and file before each edit; an edit the server hides, which
+TDLib reports with `edit_date` 0, is kept too, stamped 0, when a later
+copy at 0 changes the kind or the text of a message of the same class
+and is no deliberate re-read), `*_message_fwd_info` (forward
 origin: user, hidden user, chat or channel, origin date and message),
 `telegram_link_previews` (one card per text message: url, title,
 description as plain text, type, flags, image file), and
@@ -103,7 +106,7 @@ service messages keep `content_type = 'service'` and get the
 |---|---|---|---|
 | messageText | partly | link preview options (disabled, forced url, size, position); entities of the preview description | text |
 | messageRichMessage | fully | stored since msg-rich-store as its blocks' plain text, a curated summary beside TDLib's JSON (section 4.2) and its media (role `rich`, section 4.3); still lost: the layout of a message whose JSON is over 256 KiB; a message TDLib delivers without all of its blocks (`is_full` false) is stored as it came and again in full once `getFullRichMessage` answers | rich |
-| messageAnimatedEmoji | not | the emoji itself: this is a text message of one emoji that TDLib reports specially | text |
+| messageAnimatedEmoji | fully | a text message of one emoji that TDLib reports specially, stored as its text; for a custom emoji also a `custom_emoji` entity over it, as on the server (taken from the sticker; a copy that comes before TDLib has the sticker keeps a stored entity, and gaining it is not an edit) | text |
 | messagePhoto | partly | spoiler, caption above media, secret flag, size, live-photo video (`video`) | photo |
 | messageVideo | partly | cover, start timestamp, other qualities, size, duration, MIME, spoiler, caption above | video |
 | messageAnimation | partly | size, duration, MIME, spoiler, caption above, secret flag | animation |
@@ -660,9 +663,11 @@ at most 200 KB.
 
 ### 4.4 Polls
 
-A poll changes after it is sent (votes, added options, closing), and
-TDLib announces it with `updatePoll` keyed by the poll id, not the
-message. Two tables (migration 000037):
+A poll changes after it is sent (votes, added options, closing). For a
+user account like this one TDLib announces that with
+`updateMessageContent` carrying the poll, and only for a message it has
+loaded; `updatePoll` (keyed by the poll id) is sent to bots only. Two
+tables (migration 000037):
 
     telegram_polls
       id (TDLib poll id), question, question_entities JSON,
@@ -679,11 +684,22 @@ message. Two tables (migration 000037):
 
 The message row's `content_extra` is `{"poll_id": "<id>", "has_media":
 true}`, and its `text` is the poll's description. Each ingested poll
-message and every `updatePoll` store the poll as it stands; the results
-are not versioned (the edit history stays about what the message said).
-An option that disappears from the poll is kept with `deleted_at` set.
-`updatePoll` does not carry the poll's own media, so a stored one is
-kept.
+message and every `updateMessageContent` carrying a poll store the poll
+as it stands; the results are not versioned (the edit history stays about
+what the message said). An option that disappears from the poll is kept
+with `deleted_at` set. A poll without media keeps a stored one.
+
+TDLib hides an open poll's per-option counts (and a quiz's answer) from
+an account that has not voted, so an open poll is stored with every
+option at 0 beside a real `total_voter_count`. Loading a poll message
+makes TDLib fetch the current results, so the daemon reads open polls
+again (`TG_POLL_REREAD_SECS`, every 600 s; 0 turns it off): once just
+after a timed poll's `close_date`, which gives the final results, and
+at fixed ages from the message date (1 hour, 1 day, 7 and 30 days) for
+the others, then no more; `DB::listPollRereads` picks them from MySQL
+with no state of its own. An option added or deleted (the
+`poll_option_added` and `poll_option_deleted` service messages) also
+reads the poll's message again.
 
 Media (`media` columns) use the curated shape of section 4.2.1 plus a
 `kind` (`photo`, `video`, `animation`, `audio`, `document`, `sticker`,
@@ -771,11 +787,19 @@ changes constantly on busy channels. The columns `view_count`,
 000034) hold the latest totals. Every stored copy of a message sets
 them; a copy that reports none keeps the stored ones. `reactions` is an
 array of `{emoji | custom_emoji_id | paid: true, count}`; `[]` means
-the reactions were all withdrawn. Reactions that are Saved Messages
-tags are this account's own labels and are left out.
+the reactions were all withdrawn, and NULL that the message never had
+any. Reactions that are Saved Messages tags are this account's own
+labels and are left out.
 
-Between copies, `updateMessageInteractionInfo` (all totals) and
-`updateMessageReactions` (reactions only) are coalesced per message on
+TDLib never sends an empty reaction list. When the last reaction is
+withdrawn, `updateMessageInteractionInfo` carries no info at all
+(replies, private chats, basic groups) or info without reactions
+(other supergroup messages, channel posts); both are stored as `[]`
+over a stored set. A stored copy cannot tell "none" from "not
+reported", so only these updates clear reactions.
+(`updateMessageReactions` is sent to bots only and is not handled.)
+
+Between copies, `updateMessageInteractionInfo` updates are coalesced per message on
 the TDLib loop and written in one batch every `TG_INTERACTION_FLUSH_SECS`
 (default 60; 0 keeps only the totals a stored copy carries), so a
 message changes in the database at most once per interval however busy
