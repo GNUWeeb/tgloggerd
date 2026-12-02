@@ -173,6 +173,14 @@ const kindsTTL = 2 * time.Minute
 // kindsCache keeps each group's counts by kind for kindsTTL, so paging
 // through a group's files, or switching its sub tabs, counts them once.
 // Kept by database handle and group, as CountCache is.
+//
+// A group whose count runs out of kindsTimeLimit would only run out
+// again, so it is handled as CountCache handles a slow count: it is
+// remembered as slow for countSlowTTL and answered at once without
+// counts, while its count runs once in the background with
+// countSlowLimit, one such count at a time; that answer is kept for
+// countSlowTTL, and counted again in the background once it is older,
+// while requests keep getting it.
 var kindsCache = struct {
 	sync.Mutex
 	m map[kindsKey]kindsEntry
@@ -185,73 +193,134 @@ type kindsKey struct {
 
 type kindsEntry struct {
 	at    time.Time
+	keep  time.Duration
 	kinds []KindCount
+	// slow marks a group whose count ran out of kindsTimeLimit: it is
+	// counted in the background only; refreshing, that a background
+	// count of it is under way.
+	slow, refreshing bool
 }
 
 // kindsCacheMax bounds the groups kept; the expired ones go when it is
 // reached, every one when none has expired.
 const kindsCacheMax = 1024
 
+var (
+	// kindsBackground holds one slot per background count running.
+	kindsBackground = make(chan struct{}, countBackgroundMax)
+	// kindsWG counts the background counts, for the tests.
+	kindsWG sync.WaitGroup
+	// kindsCount counts a group's file messages by kind within limit:
+	// countKinds, but for the tests.
+	kindsCount = countKinds
+)
+
 // GroupFileKinds are the kinds among FileKinds that the group's
 // messages carry, in that order, with their counts: one query over the
 // group's messages, bounded by kindsTimeLimit. When it runs out of time
 // every kind is listed, without a count, as which are present is not
-// known then.
+// known then, and the group is counted in the background (kindsCache).
 func GroupFileKinds(ctx context.Context, db *sql.DB, chat int64) ([]KindCount, error) {
 	key := kindsKey{db, chat}
 	kindsCache.Lock()
-	if e, ok := kindsCache.m[key]; ok && time.Since(e.at) < kindsTTL {
-		kindsCache.Unlock()
-		return e.kinds, nil
+	if e, ok := kindsCache.m[key]; ok {
+		fresh := time.Since(e.at) < e.keep
+		if e.slow {
+			if !fresh && !e.refreshing {
+				e.refreshing = true
+				kindsCache.m[key] = e
+				kindsCountLater(key)
+			}
+			kindsCache.Unlock()
+			return e.kinds, nil
+		}
+		if fresh {
+			kindsCache.Unlock()
+			return e.kinds, nil
+		}
 	}
 	kindsCache.Unlock()
 
+	counts, err := kindsCount(ctx, db, chat, kindsTimeLimit)
+	switch {
+	case isTimeout(err):
+		out := unknownKinds()
+		kindsCache.Lock()
+		if e, ok := kindsCache.m[key]; ok && e.slow {
+			// Another request got here first.
+			kindsCache.Unlock()
+			return e.kinds, nil
+		}
+		kindsStore(key, kindsEntry{at: time.Now(), keep: countSlowTTL, kinds: out,
+			slow: true, refreshing: true})
+		kindsCountLater(key)
+		kindsCache.Unlock()
+		return out, nil
+	case err != nil:
+		return nil, err
+	}
+	out := presentKinds(counts)
+	kindsCache.Lock()
+	kindsStore(key, kindsEntry{at: time.Now(), keep: kindsTTL, kinds: out})
+	kindsCache.Unlock()
+	return out, nil
+}
+
+// countKinds counts a group's file messages by kind, within limit.
+func countKinds(ctx context.Context, db *sql.DB, chat int64, limit time.Duration) (map[string]int64, error) {
 	args := []any{chat}
 	for _, k := range FileKinds {
 		args = append(args, k)
 	}
 	rows, err := db.QueryContext(ctx, "SELECT /*+ MAX_EXECUTION_TIME("+
-		strconv.FormatInt(kindsTimeLimit.Milliseconds(), 10)+") */ m.content_type, COUNT(*) "+
+		strconv.FormatInt(limit.Milliseconds(), 10)+") */ m.content_type, COUNT(*) "+
 		"FROM telegram_group_messages m WHERE m.chat_id = ? AND m.file_id IS NOT NULL "+
 		"AND m.content_type IN ("+placeholders(len(FileKinds))+") GROUP BY m.content_type", args...)
-	counts := map[string]int64{}
-	if err == nil {
-		for rows.Next() {
-			var (
-				k string
-				n int64
-			)
-			if err = rows.Scan(&k, &n); err != nil {
-				break
-			}
-			counts[k] = n
-		}
-		if err == nil {
-			err = rows.Err()
-		}
-		rows.Close()
-	}
-	out := []KindCount{}
-	switch {
-	case isTimeout(err):
-		for _, k := range FileKinds {
-			out = append(out, KindCount{Kind: k})
-		}
-		// Not kept: the next request tries again.
-		return out, nil
-	case err != nil:
+	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
+	counts := map[string]int64{}
+	for rows.Next() {
+		var (
+			k string
+			n int64
+		)
+		if err := rows.Scan(&k, &n); err != nil {
+			return nil, err
+		}
+		counts[k] = n
+	}
+	return counts, rows.Err()
+}
+
+// presentKinds are the kinds counted, in FileKinds' order.
+func presentKinds(counts map[string]int64) []KindCount {
+	out := []KindCount{}
 	for _, k := range FileKinds {
 		if n, ok := counts[k]; ok {
 			out = append(out, KindCount{Kind: k, Count: &n})
 		}
 	}
-	kindsCache.Lock()
-	if len(kindsCache.m) >= kindsCacheMax {
+	return out
+}
+
+// unknownKinds is every kind, without a count.
+func unknownKinds() []KindCount {
+	out := []KindCount{}
+	for _, k := range FileKinds {
+		out = append(out, KindCount{Kind: k})
+	}
+	return out
+}
+
+// kindsStore keeps e for key, pruning first when the cache is full;
+// kindsCache is held.
+func kindsStore(key kindsKey, e kindsEntry) {
+	if _, ok := kindsCache.m[key]; !ok && len(kindsCache.m) >= kindsCacheMax {
 		pruned := false
-		for k, e := range kindsCache.m {
-			if time.Since(e.at) >= kindsTTL {
+		for k, old := range kindsCache.m {
+			if time.Since(old.at) >= old.keep && !old.refreshing {
 				delete(kindsCache.m, k)
 				pruned = true
 			}
@@ -260,7 +329,30 @@ func GroupFileKinds(ctx context.Context, db *sql.DB, chat int64) ([]KindCount, e
 			clear(kindsCache.m)
 		}
 	}
-	kindsCache.m[key] = kindsEntry{at: time.Now(), kinds: out}
-	kindsCache.Unlock()
-	return out, nil
+	kindsCache.m[key] = e
+}
+
+// kindsCountLater counts the slow group of key in the background, with
+// countSlowLimit, once a background slot is free, and keeps its answer
+// for countSlowTTL: the counts, or every kind without a count when the
+// count fails too. It does not block; kindsCache is held.
+func kindsCountLater(key kindsKey) {
+	kindsWG.Add(1)
+	go func() {
+		defer kindsWG.Done()
+		kindsBackground <- struct{}{}
+		defer func() { <-kindsBackground }()
+		ctx, cancel := context.WithTimeout(context.Background(), countSlowLimit+5*time.Second)
+		defer cancel()
+		e := kindsEntry{keep: countSlowTTL, slow: true}
+		if counts, err := kindsCount(ctx, key.db, key.chat, countSlowLimit); err == nil {
+			e.kinds = presentKinds(counts)
+		} else {
+			e.kinds = unknownKinds()
+		}
+		e.at = time.Now()
+		kindsCache.Lock()
+		kindsStore(key, e)
+		kindsCache.Unlock()
+	}()
 }

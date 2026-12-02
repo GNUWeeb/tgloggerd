@@ -9438,7 +9438,10 @@ components:
             enum, for the sub tabs; a kind it has none of is left out.
             When counting them takes too long (a large group), every
             kind is listed with a null count, as which are present is
-            not known then. Counts are kept about two minutes.
+            not known then, and the group is counted in the background:
+            for the next ten minutes it answers null counts at once,
+            then the background count's answer, kept ten minutes.
+            Counts are kept about two minutes otherwise.
           items:
             $ref: '#/components/schemas/FileKindCount'
         kind:
