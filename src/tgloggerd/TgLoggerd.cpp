@@ -1040,9 +1040,10 @@ int TgLoggerd::start(void)
 		[this](int32_t fid) { store_holds_.release(fid, false); });
 	/* Loop-thread predicate: is this file already recorded? */
 	tdlib_->setFileLookup([this](const std::string &tg_file_id,
-				     const std::string &tg_unique_id)
+				     const std::string &tg_unique_id,
+				     uint64_t size)
 			      -> std::optional<models::KnownFile> {
-		return known_files_.find(tg_file_id, tg_unique_id);
+		return known_files_.find(tg_file_id, tg_unique_id, size);
 	});
 	/* Point a user or group at an already-stored photo. */
 	tdlib_->setPhotoLinkHandler([this](const PhotoLink &pl) {
@@ -1734,6 +1735,7 @@ void TgLoggerd::onFileMeta(const FileMeta &m)
 		f.file_ext = ext;
 
 	models::KnownFile k = db_->upsertFileMeta(f);
+	k.file_size = f.file_size;
 	known_files_.put(m.tg_file_id, m.tg_unique_id, k);
 
 	pr_info(l_, "Recorded file without its bytes | tg_file_id=%s"
@@ -1765,6 +1767,7 @@ uint64_t TgLoggerd::recordCommunityPhoto(const std::optional<models::File> &f)
 	if (!f)
 		return 0;
 	models::KnownFile k = db_->upsertFileMeta(*f);
+	k.file_size = f->file_size;
 	known_files_.put(f->tg_file_id, f->tg_unique_id, k);
 	return k.id;
 }
@@ -1917,8 +1920,9 @@ TgLoggerd::storeDownloadedFile(const std::string &local_path,
 			matched.c_str(), (long long)file_size,
 			szec ? "(gone)" : std::to_string(bytes).c_str(),
 			local_path.c_str());
-		known_files_.put(tg_file_id, tg_unique_id,
-				 models::KnownFile{ id, row_sha256.empty() });
+		models::KnownFile k{ id, row_sha256.empty() };
+		k.file_size = f.file_size;
+		known_files_.put(tg_file_id, tg_unique_id, k);
 		return id;
 	}
 	/*
@@ -1947,8 +1951,9 @@ TgLoggerd::storeDownloadedFile(const std::string &local_path,
 				 ec.message().c_str());
 	}
 	/* Remember it so later references link instead of re-downloading. */
-	known_files_.put(tg_file_id, tg_unique_id,
-			 models::KnownFile{ id, false });
+	models::KnownFile k{ id, false };
+	k.file_size = f.file_size;
+	known_files_.put(tg_file_id, tg_unique_id, k);
 	return id;
 }
 

@@ -476,6 +476,14 @@ add_executable(file_ids_test EXCLUDE_FROM_ALL
 target_include_directories(file_ids_test PRIVATE src)
 target_compile_options(file_ids_test PRIVATE -Wall -Wextra)
 
+# Which recorded row the in-memory file index (FileIndex.hpp) links a
+# file to; not part of the default build:
+#   cmake --build build --target file_index_test && build/file_index_test
+add_executable(file_index_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/file_index_test.cpp)
+target_include_directories(file_index_test PRIVATE src)
+target_compile_options(file_index_test PRIVATE -Wall -Wextra)
+
 # The TDLib message id helpers (MessageIds.hpp); not part of the default
 # build:
 #   cmake --build build --target message_ids_test && build/message_ids_test

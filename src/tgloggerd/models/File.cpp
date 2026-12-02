@@ -3,6 +3,7 @@
  * Copyright (C) 2026 Ammar Faizi <ammarfaizi2@gnuweeb.org>
  */
 #include <tgloggerd/DB.hpp>
+#include <tgloggerd/FileIds.hpp>
 
 #include <string>
 #include <optional>
@@ -315,7 +316,8 @@ DB::loadUniqueIndex(void)
 	 * metadata-only row keeps the unique id, the target has the bytes. */
 	auto rows = db_.query(
 		"SELECT f.tg_unique_id, COALESCE(a.id, f.id),"
-		" IF(a.id IS NULL, f.sha256, a.sha256) IS NULL"
+		" IF(a.id IS NULL, f.sha256, a.sha256) IS NULL,"
+		" f.tg_file_id, f.file_size"
 		" FROM telegram_files f"
 		" LEFT JOIN telegram_files a ON a.id = f.alias_of"
 		" WHERE f.tg_unique_id IS NOT NULL");
@@ -328,6 +330,10 @@ DB::loadUniqueIndex(void)
 		models::KnownFile k;
 		k.id = (uint64_t)std::stoull(*r[1]);
 		k.meta_only = r[2].has_value() && *r[2] == "1";
+		if (r[3].has_value())
+			k.doc_id = remoteDocId(*r[3]);
+		if (r[4].has_value())
+			k.file_size = (uint64_t)std::stoull(*r[4]);
 		out.emplace(*r[0], k);
 	}
 	return out;
