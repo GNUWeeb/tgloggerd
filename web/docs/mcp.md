@@ -329,6 +329,15 @@ flagged edited with no captured version, `telegram_get_message_history` returns
 `previous_version_count: 0` **and a `note` saying why**, because silence there would read
 as "nothing changed" — the opposite of the truth.
 
+**An edit the server hides reads as not edited here.** Telegram can hide an edit (its
+edit_hide flag); TDLib then reports `edit_date` 0, the logger keeps it at 0 and records
+the content the edit replaced as a version stamped `0`. `is_edited`, `last_edit_date`,
+the `edited` filter and `order_by: edit_date` all read the message's `edit_date`, so such
+a message is `is_edited: false`, while its history lists the earlier versions:
+`previous_version_count` above 0 with `is_edited: false` is that case. The web's chat,
+message page and message lists count it as edited; the MCP answers keep reading
+`edit_date`, as the Drogon and Go servers must answer alike.
+
 **`edit_date` on a version means that version's own start**, not the moment it was
 replaced — `0` for the original text of a message that was later edited. It is the
 same quantity the live message reports, so a full history reads as the returned
