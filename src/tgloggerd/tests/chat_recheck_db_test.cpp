@@ -305,6 +305,11 @@ int main()
 	      "it can be marked again");
 	s = db.listRecheckStored(kGroup, true, { 10, 20 });
 	CHECK(ids(s.between) == "11,14,16,17,18,19", "marked ones are no longer live");
+	/* 13 was marked from a NULL meta: the flag was all it had. */
+	CHECK(ids(db.restoreRecheckDeleted(kGroup, true, { 13 })) == "13" &&
+	      one(raw, "SELECT meta IS NULL FROM telegram_group_messages"
+		  " WHERE chat_id = ? AND message_id = 13", { kGroup }) == "1",
+	      "a restore that removes the only key leaves meta NULL, not {}");
 
 	privateMessage(db, 7);
 	privateMessage(db, 8, R"({"a": 1})");

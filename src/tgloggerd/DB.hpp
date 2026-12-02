@@ -377,12 +377,6 @@ public:
 		const std::vector<int64_t> &message_ids);
 
 	/*
-	 * Undo markDeletedOnRecheck for those of @message_ids a later
-	 * recheck found again: deleted_at back to NULL and the flag removed,
-	 * for rows that carry the flag only (a deletion Telegram reported is
-	 * never undone). Returns the ids it restored.
-	 */
-	/*
 	 * The newest message id stored for each of @chat_ids (deleted ones
 	 * too), for the recheck catch-up's gap test; a chat with nothing
 	 * stored is left out. Groups have negative ids, private chats
@@ -404,6 +398,13 @@ public:
 	size_t countStoredMessages(int64_t chat_id, bool is_group,
 				   const std::vector<int64_t> &message_ids);
 
+	/*
+	 * Undo markDeletedOnRecheck for those of @message_ids a later
+	 * recheck found again: deleted_at back to NULL and the flag removed
+	 * (kMetaWithoutRecheckFlag), for rows that carry the flag only (a
+	 * deletion Telegram reported is never undone). Returns the ids it
+	 * restored.
+	 */
 	std::vector<int64_t> restoreRecheckDeleted(
 		int64_t chat_id, bool is_group,
 		const std::vector<int64_t> &message_ids);
@@ -870,6 +871,14 @@ private:
 	 * curated keys yet (none at all, or TDLib's JSON only) agrees with
 	 * everything: gaining detail is not an edit.
 	 */
+	/*
+	 * SQL for a message's meta without the recheck flag: the object
+	 * minus '$.deleted_on_recheck', or NULL when nothing else is left
+	 * ("NULL if none"). One expression for every restore path.
+	 */
+	static constexpr const char *kMetaWithoutRecheckFlag =
+		"NULLIF(JSON_REMOVE(meta, '$.deleted_on_recheck'), JSON_OBJECT())";
+
 	static constexpr const char *kCuratedExtraSame =
 		"(COALESCE(JSON_REMOVE(content_extra, '$.tdlib',"
 		" '$.tdlib_omitted_bytes'), JSON_OBJECT()) = JSON_OBJECT() OR"

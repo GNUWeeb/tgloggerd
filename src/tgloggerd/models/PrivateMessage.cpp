@@ -277,9 +277,9 @@ MsgCountRefetch DB::upsertPrivateMessage(const models::PrivateMessage &msg)
 		 */
 		if (old_deleted && old[11].value_or("0") == "1") {
 			tx.execute(
-				"UPDATE telegram_private_messages SET deleted_at = NULL,"
-				" meta = NULLIF(JSON_REMOVE(meta, '$.deleted_on_recheck'),"
-				" JSON_OBJECT())"
+				std::string("UPDATE telegram_private_messages SET"
+					    " deleted_at = NULL, meta = ") +
+				kMetaWithoutRecheckFlag +
 				" WHERE id = ? AND deleted_at IS NOT NULL",
 				{ (int64_t)pm_id });
 			refetch.restored = true;

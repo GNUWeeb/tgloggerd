@@ -239,8 +239,7 @@ std::vector<int64_t> DB::restoreRecheckDeleted(
 	int64_t chat_id, bool is_group, const std::vector<int64_t> &message_ids)
 {
 	const std::string sql = std::string("UPDATE ") + message_table(is_group) +
-		" SET deleted_at = NULL,"
-		" meta = JSON_REMOVE(meta, '$.deleted_on_recheck')"
+		" SET deleted_at = NULL, meta = " + kMetaWithoutRecheckFlag +
 		" WHERE chat_id = ? AND message_id = ? AND deleted_at IS NOT NULL"
 		" AND JSON_EXTRACT(meta, '$.deleted_on_recheck') ="
 		" CAST('true' AS JSON)";
