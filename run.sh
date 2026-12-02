@@ -8,6 +8,7 @@
 # the environment -- see env/README.
 #
 # Usage: run.sh <daemon|web|discord|webapi>
+#        run.sh migrate <daemon|web> <check|up|force V>
 #
 #   daemon  Build and run the logger daemon (src/, build/). On first login it
 #           prompts on stdin for the phone number, code and 2FA password, so
@@ -19,6 +20,11 @@
 #           the daemon so TDLib is compiled only once.
 #   webapi  Build and run the Go web service (webapi/, webapi/build/), which
 #           serves the JSON API under /api/ beside the web interface.
+#   migrate Repair the daemon's or the web's migration state by hand, with
+#           nothing else built or started: check it, apply the pending
+#           migrations, or force the recorded version. For a container
+#           that restarts because its migrations cannot run; see
+#           "Recovery" in migrations/README.
 #
 set -euo pipefail
 
@@ -522,8 +528,78 @@ webapi)
 	exec webapi/build/webapi
 	;;
 
+migrate)
+	# A one-off container of the daemon's or the web's service, with that
+	# service's environment, while the service itself is stopped
+	# (migrations/README, "Recovery"):
+	#   docker compose run --rm --no-deps tgloggerd migrate daemon check
+	#   docker compose run --rm --no-deps web migrate web force 19
+	# Nothing is built but the migration runner; when even that fails to
+	# build, the one from an earlier start is used.
+	target="${2:-}" cmd="${3:-}"
+	case "$target" in
+	daemon)
+		: "${TG_DB_HOST:?TG_DB_HOST is not set}" "${TG_DB_PORT:?TG_DB_PORT is not set}"
+		: "${TG_DB_USER:?}" "${TG_DB_PASSWORD:?}" "${TG_DB_NAME:?}"
+		db=("$TG_DB_USER" "$TG_DB_PASSWORD" "$TG_DB_HOST" "$TG_DB_PORT" "$TG_DB_NAME")
+		dir=migrations
+		unset WEB_DB_APP_PASSWORD
+		;;
+	web)
+		: "${WEB_DB_HOST:?WEB_DB_HOST is not set}" "${WEB_DB_PORT:?WEB_DB_PORT is not set}"
+		: "${WEB_DB_APP_USER:?}" "${WEB_DB_APP_PASSWORD:?}" "${WEB_DB_APP_NAME:?}"
+		db=("$WEB_DB_APP_USER" "$WEB_DB_APP_PASSWORD" "$WEB_DB_HOST" "$WEB_DB_PORT" "$WEB_DB_APP_NAME")
+		dir=web/migrations
+		unset TG_DB_PASSWORD
+		;;
+	*)
+		echo "Usage: run.sh migrate <daemon|web> <check|up|force V>" >&2
+		exit 2
+		;;
+	esac
+	unset MYSQL_ROOT_PASSWORD MYSQL_PASSWORD WEB_DB_RO_PASSWORD DISCORD_BOT_TOKEN
+
+	if ! build_dbmigrate; then
+		[ -x "$DBMIGRATE_BIN" ] || exit 1
+		echo "run.sh: WARNING: using the migration runner built before" >&2
+	fi
+	wait_for_mysql "${db[2]}" "${db[3]}"
+	case "$cmd" in
+	check)
+		run_migrate "${db[@]}" "$MIGRATE_QUERY" -path "$dir" check || {
+			rc=$?
+			recovery_hint "$target"
+			exit "$rc"
+		}
+		;;
+	up)
+		apply_migrations "$target" "${db[@]}" "$dir"
+		;;
+	force)
+		v="${4:-}"
+		# Only -1 (no version) or a version that has a file here: a
+		# version with none is exactly the state that stops the
+		# service.
+		if ! [[ "$v" =~ ^(-1|[0-9]+)$ ]] || { [ "$v" != -1 ] &&
+			! compgen -G "${dir}/$(printf '%06d' "$((10#$v))")_*.up.sql" >/dev/null; }; then
+			echo "run.sh: force needs -1 or a version that has a migration in ${dir}/" >&2
+			exit 2
+		fi
+		log "Forcing the ${target} migration version to ${v}"
+		run_migrate "${db[@]}" "$MIGRATE_QUERY" -path "$dir" force -- "$v"
+		run_migrate "${db[@]}" "$MIGRATE_QUERY" -path "$dir" check || true
+		;;
+	*)
+		echo "Usage: run.sh migrate <daemon|web> <check|up|force V>" >&2
+		exit 2
+		;;
+	esac
+	exit 0
+	;;
+
 *)
 	echo "Usage: run.sh <daemon|web|discord|webapi>" >&2
+	echo "       run.sh migrate <daemon|web> <check|up|force V>" >&2
 	exit 2
 	;;
 esac
