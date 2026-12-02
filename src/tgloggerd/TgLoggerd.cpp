@@ -31,6 +31,8 @@
 #include <filesystem>
 #include <future>
 #include <chrono>
+#include <condition_variable>
+#include <thread>
 
 #include <openssl/evp.h>
 #include <csignal>
@@ -220,6 +222,29 @@ int TgLoggerd::start(void)
 	} catch (const std::exception &e) {
 		pr_error(l_, "Failed to connect to the database: %s", e.what());
 		return -1;
+	}
+	/*
+	 * Once running, a database that goes away (a MySQL restart, a deploy)
+	 * holds the work instead of dropping it: the writer threads wait and
+	 * retry, in order, until the server is back (mysql::RetryPolicy). The
+	 * first check above stays fail-fast, so a wrong setting is seen at
+	 * once. TG_DB_RETRY=0 restores the old drop-on-error behaviour.
+	 */
+	if (env("TG_DB_RETRY", "1") != "0") {
+		mysql::RetryPolicy rp;
+		rp.enabled = true;
+		rp.give_up = [this] { return db_give_up_.load(); };
+		rp.on_retry = [this](const mysql::Error &e, unsigned attempt,
+				     std::chrono::milliseconds waited) {
+			/* The first wait, then about every 30 s of one. */
+			if (attempt != 1 && attempt % 6 != 0)
+				return;
+			pr_warn(l_, "db: the database is unavailable (%d: %s);"
+				" holding the work and retrying (attempt %u,"
+				" waited %lld s)", e.code(), e.what(), attempt,
+				(long long)(waited.count() / 1000));
+		};
+		db_->setRetryPolicy(std::move(rp));
 	}
 
 	storage_dir_ = env("TG_STORAGE_DIR", "./data/storage/files");
@@ -1272,6 +1297,27 @@ int TgLoggerd::start(void)
 		pr_info(l_, "Shutdown requested; draining pending writes...");
 
 	/*
+	 * The drain must end even if the database is down: after
+	 * TG_STOP_DB_WAIT_SECS, DB calls that wait for the server give up and
+	 * their jobs are dropped (and logged) as before the retry existed.
+	 */
+	const long stop_db_wait = strtol(
+		env("TG_STOP_DB_WAIT_SECS", "20").c_str(), nullptr, 10);
+	std::mutex dl_mu;
+	std::condition_variable dl_cv;
+	bool drained = false;
+	std::thread deadline([&] {
+		std::unique_lock<std::mutex> lk(dl_mu);
+		if (dl_cv.wait_for(lk, std::chrono::seconds(stop_db_wait),
+				   [&] { return drained; }))
+			return;
+		db_give_up_ = true;
+		pr_warn(l_, "Shutdown: still draining after %ld s; database"
+			" calls that wait for the server now give up",
+			stop_db_wait);
+	});
+
+	/*
 	 * Drain before returning, in this order rather than the members'
 	 * destruction order. files_ first so its pending link jobs land in
 	 * serial_, then serial_ drains fully.
@@ -1302,6 +1348,17 @@ int TgLoggerd::start(void)
 	if (discord_)
 		discord_->stop();
 
+	{
+		std::lock_guard<std::mutex> lk(dl_mu);
+		drained = true;
+	}
+	dl_cv.notify_all();
+	deadline.join();
+	const auto rs = db_->retryStats();
+	if (rs.retries || rs.given_up)
+		pr_info(l_, "db: %llu wait(s) for the database since start,"
+			" %llu call(s) gave up", (unsigned long long)rs.retries,
+			(unsigned long long)rs.given_up);
 	return 0;
 }
 

@@ -5,6 +5,7 @@
 #ifndef TGLOGGERD__TGLOGGERD_HPP
 #define TGLOGGERD__TGLOGGERD_HPP
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -112,6 +113,11 @@ private:
 	} };
 	std::unique_ptr<TDLib> tdlib_;
 	std::unique_ptr<DB> db_;
+	/*
+	 * Set while stopping once the drain has run long enough: a DB call
+	 * that waits for the server then gives up (see TG_STOP_DB_WAIT_SECS).
+	 */
+	std::atomic<bool> db_give_up_{ false };
 
 	/*
 	 * What the workers change in the archive, published after each write
