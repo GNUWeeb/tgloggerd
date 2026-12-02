@@ -259,10 +259,37 @@ type kinds struct {
 }
 
 // pollClosed is whether a poll is closed: stored as closed, or past its
-// close date, as Telegram does not always send the update that closes
-// a poll whose time ran out, and the stored flag then stays open.
+// close date. TDLib tells a user account of a poll's close only when
+// the daemon reads the poll's message again (it reads each timed poll
+// once just after its close date), so the stored flag can still say
+// open for a while, or for good when that read failed; such a poll's
+// final results were not recorded (pollResultsMissing).
 func pollClosed(closed bool, closeDate, now int64) bool {
 	return closed || (closeDate != 0 && closeDate <= now)
+}
+
+// pollResultsMissing is whether a poll shown closed by its date alone
+// (pollClosed) is still stored open: its final results were not
+// recorded (yet), and the stored ones are from before the close.
+func pollResultsMissing(closed bool, closeDate, now int64) bool {
+	return !closed && pollClosed(closed, closeDate, now)
+}
+
+// pollCountsHidden is whether the per-option results of p were hidden
+// from the logging account: TDLib gives an account that has not voted
+// 0 voters on every option of an open poll, so voters counted overall
+// with none on any option still in the poll means the option counts
+// (and percentages) are not known, not that nobody chose them.
+func pollCountsHidden(p *logdb.Poll) bool {
+	if p.TotalVoters <= 0 || len(p.Options) == 0 {
+		return false
+	}
+	for _, o := range p.Options {
+		if o.Voters != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // loadKinds parses the content_extra of the messages that have a
@@ -569,6 +596,13 @@ type pollJSON struct {
 	ExplanationEntities []textEntityJSON `json:"explanation_entities"`
 	Options             []pollOptionJSON `json:"options"`
 	OptionsTotal        int              `json:"options_total"`
+	// CountsHidden: the options' voters and percent are 0 because
+	// they were hidden from the logging account (pollCountsHidden),
+	// not because nobody chose them.
+	CountsHidden bool `json:"counts_hidden"`
+	// ResultsMissing: closed by its date, but the final results were
+	// not recorded (pollResultsMissing).
+	ResultsMissing bool `json:"results_missing"`
 }
 
 type taskJSON struct {
@@ -848,10 +882,12 @@ func (v view) kindDetail(k kinds, m logdb.Message, ctype string, x *kindExtra, u
 		if p == nil {
 			return nil
 		}
+		now := v.s.clock().Unix()
 		j := pollJSON{Kind: ctype, Question: p.Question, Type: p.Type, Anonymous: p.Anonymous,
-			Multiple: p.Multiple, Closed: pollClosed(p.Closed, p.CloseDate, v.s.clock().Unix()),
+			Multiple: p.Multiple, Closed: pollClosed(p.Closed, p.CloseDate, now),
 			TotalVoters: p.TotalVoters, CloseDate: isoPtr(p.CloseDate), Options: []pollOptionJSON{},
-			OptionsTotal:        len(p.Options),
+			OptionsTotal: len(p.Options), CountsHidden: pollCountsHidden(p),
+			ResultsMissing:      pollResultsMissing(p.Closed, p.CloseDate, now),
 			QuestionEntities:    v.entities(k, p.Question, p.QuestionEntities, "poll question"),
 			ExplanationEntities: v.entities(k, p.Explanation, p.ExplanationEntities, "poll explanation")}
 		if p.Explanation != "" {

@@ -1345,7 +1345,7 @@ func loadMessages(ctx context.Context, pr *pageRequest, l *listSpec, msgScope st
 			Date: unixTime(r.Int("date_unix")), ContentType: r.Str("content_type"),
 			Snippet: v.listSnippet(k, r.Uint("id"), r.Str("text"), r.Str("content_type"),
 				r.Str("kind_file")),
-			Edited: r.Int("edit_date") != 0, DeletedAt: dbTimePtr(r, "deleted_at"),
+			Edited: r.Bool("is_edited"), DeletedAt: dbTimePtr(r, "deleted_at"),
 			DeletedOnRecheck: !r.Null("deleted_at") && r.Bool("deleted_on_recheck")}
 		if st := r.Str("service_type"); st != "" && m.ContentType == "service" {
 			m.ServiceType = &st

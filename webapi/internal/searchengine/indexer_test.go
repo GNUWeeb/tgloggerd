@@ -312,6 +312,38 @@ func TestIndexerReconcileLateEdit(t *testing.T) {
 	}
 }
 
+// An edit the server hid (edit_hide) leaves edit_date at 0, which no
+// window of edit dates finds; the version the daemon records for it,
+// stamped 0, still brings the reconcile to it when its event was lost.
+func TestIndexerReconcileHiddenEdit(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t, testdb.Logger, "sample")
+	x := testIndex(t)
+	ctx := context.Background()
+	ix := NewIndexer(db.DB, x, nil, IndexerOptions{Log: quiet, Pause: time.Millisecond})
+	if err := ix.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// As the daemon stores a hidden edit (Message.cpp): the replaced
+	// content as a version stamped 0, the new one at edit_date 0.
+	exec(t, db, "INSERT INTO telegram_group_message_edits (group_message_id, content_type, "+
+		"text, edit_date) SELECT id, content_type, text, 0 FROM telegram_group_messages "+
+		"WHERE id = 2")
+	exec(t, db, "UPDATE telegram_group_messages SET text = 'edited out of sight' WHERE id = 2")
+	exec(t, db, "INSERT INTO telegram_private_message_edits (private_message_id, "+
+		"content_type, text, edit_date) SELECT id, content_type, text, 0 FROM "+
+		"telegram_private_messages WHERE id = 3")
+	exec(t, db, "UPDATE telegram_private_messages SET text = 'hidden too' WHERE id = 3")
+	if err := ix.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{"g-2": "edited out of sight", "p-3": "hidden too"} {
+		if d, _ := getDoc(t, x, id); d.Text != want || d.EditDate != 0 {
+			t.Errorf("%s: %q at %d, want %q at 0", id, d.Text, d.EditDate, want)
+		}
+	}
+}
+
 // A message a recheck marked deleted and a later copy brought back has
 // its deleted_at cleared without a version row or a newer edit date;
 // the reconcile still rewrites its document when the event was lost,

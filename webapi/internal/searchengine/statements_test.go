@@ -172,3 +172,81 @@ func TestIndexerEditProbes(t *testing.T) {
 		t.Errorf("%d edit date probes, want 2", len(probes))
 	}
 }
+
+// More rows deleted on a recheck than a statement should name at once:
+// the reconcile watches every one of them (well past the old bound of
+// 1000) and reads them back a batch at a time, so each brought back is
+// written again when its event was lost.
+func TestIndexerReconcileManyRestored(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t, testdb.Logger, "sample")
+	cfg, err := mysql.ParseDSN(db.DSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := mysql.NewConnector(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := &recorder{Connector: conn}
+	pool := sql.OpenDB(rec)
+	t.Cleanup(func() { pool.Close() })
+	ctx := context.Background()
+	const rows, batch = 1200, 500
+	// Rows 5000 - 6199, each marked deleted by a recheck.
+	exec(t, db, "INSERT INTO telegram_group_messages (id, chat_id, message_id, "+
+		"sender_user_id, date, content_type, text, deleted_at, meta) "+
+		"WITH d (n) AS (VALUES ROW(0), ROW(1), ROW(2), ROW(3), ROW(4), ROW(5), ROW(6), "+
+		"ROW(7), ROW(8), ROW(9)), s (n) AS (SELECT a.n * 1000 + b.n * 100 + c.n * 10 + e.n "+
+		"FROM d a, d b, d c, d e WHERE a.n < 2) "+
+		"SELECT 5000 + n, -1001000000001, (600000 + n) << 20, 9299000001, 1794931200 - n, "+
+		"'text', CONCAT('gone for a while ', n), NOW(), "+
+		"JSON_OBJECT('deleted_on_recheck', CAST('true' AS JSON)) FROM s WHERE n < ?", rows)
+
+	x := testIndex(t)
+	ix := NewIndexer(pool, x, nil, IndexerOptions{Log: quiet, Pause: time.Millisecond,
+		Batch: batch})
+	if err := ix.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(ix.st.Group.Rechecked); n != rows {
+		t.Fatalf("%d rows watched, want %d", n, rows)
+	}
+	// All back (as the daemon undoes a recheck's deletion), no event.
+	exec(t, db, "UPDATE telegram_group_messages SET deleted_at = NULL, "+
+		"meta = NULLIF(JSON_REMOVE(meta, '$.deleted_on_recheck'), JSON_OBJECT()) "+
+		"WHERE id >= 5000")
+	rec.mu.Lock()
+	rec.sent = nil
+	rec.mu.Unlock()
+	if err := ix.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, x, map[string]any{"bool": map[string]any{"filter": []any{
+		map[string]any{"term": map[string]any{"scope": ScopeGroup}},
+		map[string]any{"term": map[string]any{"deleted": true}},
+		map[string]any{"range": map[string]any{"message_id": map[string]any{
+			"gte": int64(600000) << 20}}}}}}); n != 0 {
+		t.Errorf("%d rows still deleted in the index", n)
+	}
+	if n := len(ix.st.Group.Rechecked); n != 0 {
+		t.Errorf("%d rows still watched", n)
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	reads := 0
+	for _, q := range rec.sent {
+		if i := strings.Index(q, "m.id IN ("); i >= 0 {
+			reads++
+			if n := strings.Count(q[i:], ",") + 1; n > batch {
+				t.Errorf("one read names %d rows, more than a batch", n)
+			}
+		}
+	}
+	if reads < (rows+batch-1)/batch {
+		t.Errorf("%d reads by id", reads)
+	}
+}

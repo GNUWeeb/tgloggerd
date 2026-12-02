@@ -778,6 +778,23 @@ func nameCols(r Row, first, last string) string {
 
 func sentAt(r Row) string { return r.Str("sent_at") }
 
+// editedFilter and editedCol say whether a message row m was edited:
+// it has an edit date, or earlier versions in versions (whose column
+// fk names the row). An edit the server hides (edit_hide) leaves
+// edit_date 0, and the daemon records the content it replaced as a
+// version stamped 0. The filter reads the version table once into a
+// lookup (it is small) rather than probing it for every row scanned;
+// the column, read for a page's rows only, probes it.
+func editedFilter(versions, fk string) string {
+	return "(m.edit_date <> 0 OR m.id IN (SELECT /*+ SUBQUERY(MATERIALIZATION) */ ev." + fk +
+		" FROM " + versions + " ev))"
+}
+
+func editedCol(versions, fk string) string {
+	return "(m.edit_date <> 0 OR EXISTS (SELECT 1 FROM " + versions + " ev WHERE ev." + fk +
+		" = m.id)) AS is_edited"
+}
+
 // kindSummaryCols are what the message lists summarise a row without
 // text by: its content_extra (kind_extra) and its file's name
 // (kind_file), read only for such a row.
@@ -801,7 +818,9 @@ var PrivateMessages = &Entity{
 		"(SELECT un.username FROM telegram_user_usernames un " +
 		"WHERE un.user_id = m.chat_id AND un.kind='active' " +
 		"ORDER BY un.position LIMIT 1) AS peer_username",
-	pageSel: "m.date AS date_unix, m.edit_date, u.type AS peer_type, m.service_type, " +
+	pageSel: "m.date AS date_unix, " +
+		editedCol("telegram_private_message_edits", "private_message_id") +
+		", u.type AS peer_type, m.service_type, " +
 		deletedOnRecheck + " AS deleted_on_recheck, " + kindSummaryCols,
 	idCol:    "m.id",
 	defSort:  "m.date",
@@ -822,7 +841,8 @@ var PrivateMessages = &Entity{
 		col("deleted", "m.deleted_at", Bool, "Deleted", nullOps, false),
 		col("date", "m.date", Int, "Sent", intOps, true),
 		col("created_at", "m.created_at", Datetime, "Logged", dtOps, true),
-		internal(col("is_edited", "(m.edit_date <> 0)", Bool, "Edited", boolOps, false)),
+		internal(col("is_edited", editedFilter("telegram_private_message_edits",
+			"private_message_id"), Bool, "Edited", boolOps, false)),
 	},
 	cols: []Col{
 		{"user", "User", "party", ""},
@@ -889,7 +909,8 @@ var GroupMessages = &Entity{
 		"WHERE un.user_id = m.sender_user_id AND un.kind='active' " +
 		"ORDER BY un.position LIMIT 1) AS su_username, " +
 		"sg.title AS sg_title, sg.photo_file_id AS sg_photo",
-	pageSel: "m.date AS date_unix, m.edit_date, m.service_type, " +
+	pageSel: "m.date AS date_unix, " +
+		editedCol("telegram_group_message_edits", "group_message_id") + ", m.service_type, " +
 		deletedOnRecheck + " AS deleted_on_recheck, " +
 		"(SELECT gu.username FROM telegram_group_usernames gu " +
 		"WHERE gu.group_id = m.sender_chat_id AND gu.kind='active' " +
@@ -913,7 +934,8 @@ var GroupMessages = &Entity{
 		// The messages page's flags; not indexed, so the statement
 		// time limit bounds a search by them alone.
 		internal(col("is_forwarded", "m.is_forwarded", Bool, "Forwarded", boolOps, false)),
-		internal(col("is_edited", "(m.edit_date <> 0)", Bool, "Edited", boolOps, false)),
+		internal(col("is_edited", editedFilter("telegram_group_message_edits",
+			"group_message_id"), Bool, "Edited", boolOps, false)),
 	},
 	cols: []Col{
 		{"group", "Group", "party", ""},

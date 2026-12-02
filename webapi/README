@@ -854,9 +854,12 @@ idempotent:
     whose ids follow the order the daemon logged them in (it writes
     them from one thread). The reconcile follows those tables by id
     from a cursor in the state (edit_id), a batch at a time, and reads
-    those messages again. A new index starts the cursor at the tables'
-    end, as its backfill reads every message as it is; a state from
-    before the cursor existed reads every version once. What changes
+    those messages again. This also finds an edit the server hid
+    (edit_hide), which has no edit date at all (edit_date stays 0):
+    the daemon records its version, stamped 0, all the same. A new
+    index starts the cursor at the tables' end, as its backfill reads
+    every message as it is; a state from before the cursor existed
+    reads every version once. What changes
     a message's text without a version row and loses its event is not
     found this way: deleting the index and its -state index (curl -X
     DELETE http://opensearch:9200/<name>,<name>-state from a container
@@ -865,9 +868,10 @@ idempotent:
     marks it deleted (meta.deleted_on_recheck), and a later copy of it
     clears deleted_at again, without a version row or a newer edit
     date. So the indexer keeps, in the state, the rows whose documents
-    it wrote as deleted on a recheck (rechecked, at most 1000 per
+    it wrote as deleted on a recheck (rechecked, at most 10000 per
     table, the oldest let go first), and every reconcile reads them
-    again, writes the ones back and drops them from the list. A state
+    again, a batch at a time, writes the ones back and drops them
+    from the list. A state
     from before the list fills it once from the table, through
     deleted_at's index; a message brought back before that is not
     found this way.

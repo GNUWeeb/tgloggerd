@@ -52,7 +52,9 @@ import (
 // logged in: the daemon writes them from one thread only. So the
 // reconcile also follows the version tables by id, from a cursor in
 // the state (TableState.EditID), and reads again the messages of the
-// versions past it. Should versions ever be written from several
+// versions past it. That covers an edit the server hid (edit_hide) as
+// well: it has no edit date (0), but its version, stamped 0, is
+// recorded like any other. Should versions ever be written from several
 // threads at once, an id could become visible after a higher one, and
 // the cursor would have to re-read an overlap.
 //
@@ -223,8 +225,13 @@ func (ix *Indexer) query(ctx context.Context, t *table, where string, args ...an
 }
 
 // recheckedMax bounds the rows a table's state watches for a return
-// (TableState.Rechecked); past it the oldest are let go.
-const recheckedMax = 1000
+// (TableState.Rechecked); past it the oldest are let go. The reconcile
+// reads the list back a batch at a time (repairRestored), so the bound
+// is for the state document only, where a row takes about 10 bytes:
+// the list keeps every row a recheck marked deleted that stayed so,
+// which pile up slowly, and the oldest of them are the least likely to
+// come back.
+const recheckedMax = 10000
 
 // noteRechecked adds the rows of docs whose documents say deleted on a
 // recheck to their table's watch list.
@@ -951,30 +958,39 @@ func (ix *Indexer) repairRestored(ctx context.Context, t *table, ts *TableState)
 		ts.Rechecked = ts.Rechecked[max(len(ts.Rechecked)-recheckedMax, 0):]
 		ts.RecheckedSeeded = true
 	}
-	if len(ts.Rechecked) == 0 {
-		return nil
-	}
-	in := make([]string, len(ts.Rechecked))
-	for i, id := range ts.Rechecked {
-		// Ids read from the database itself, as numbers.
-		in[i] = strconv.FormatInt(id, 10)
-	}
-	docs, err := ix.query(ctx, t, "m.id IN ("+strings.Join(in, ", ")+")")
-	if err != nil {
-		return err
-	}
+	// A batch at a time, each a primary key lookup well within the
+	// statement time limit, with the usual pause between two.
+	watched := slices.Clone(ts.Rechecked)
 	var keep []int64
-	var back []Doc
-	for _, d := range docs {
-		switch {
-		case d.Deleted && d.Rechecked:
-			keep = append(keep, d.RowID)
-		case !d.Deleted:
-			back = append(back, d)
+	for len(watched) > 0 {
+		n := min(len(watched), ix.o.Batch)
+		in := make([]string, n)
+		for i, id := range watched[:n] {
+			// Ids read from the database itself, as numbers.
+			in[i] = strconv.FormatInt(id, 10)
 		}
-	}
-	if err := ix.x.Bulk(ctx, ops(back)); err != nil {
-		return err
+		watched = watched[n:]
+		docs, err := ix.query(ctx, t, "m.id IN ("+strings.Join(in, ", ")+")")
+		if err != nil {
+			return err
+		}
+		var back []Doc
+		for _, d := range docs {
+			switch {
+			case d.Deleted && d.Rechecked:
+				keep = append(keep, d.RowID)
+			case !d.Deleted:
+				back = append(back, d)
+			}
+		}
+		if err := ix.x.Bulk(ctx, ops(back)); err != nil {
+			return err
+		}
+		if len(watched) > 0 {
+			if err := ix.pause(ctx); err != nil {
+				return err
+			}
+		}
 	}
 	slices.Sort(keep)
 	ts.Rechecked = keep
