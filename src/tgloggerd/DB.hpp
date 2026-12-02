@@ -356,6 +356,23 @@ public:
 	/* The statement listPollMessages runs on one table, for its plan. */
 	static std::string pollMessagesSql(bool is_group);
 
+	/*
+	 * The live one-emoji messages (tdlib_type messageAnimatedEmoji)
+	 * without entities that were stored before @before (a DATETIME in
+	 * the server's time zone, as created_at), in (chat, message) order.
+	 * A custom emoji stored that way lost its id; re-reading it through
+	 * the normal path (TDLib::repairMessages) records the id. A regular
+	 * emoji has no entity and stays as it is, which is why the selection
+	 * is bounded by @before: without it every regular emoji would be
+	 * listed again on every start. @groups and @privates as for
+	 * listPollMessages.
+	 */
+	std::vector<std::pair<int64_t, int64_t>>
+	listEmojiToRepair(const std::string &before, size_t *groups = nullptr,
+			  size_t *privates = nullptr);
+	/* The statement listEmojiToRepair runs on one table, for its plan. */
+	static std::string emojiRepairSql(bool is_group);
+
 	/* How many rows listMessagesToRepair would return, per table and
 	 * content_type, for the dry run: ("group", "unknown") -> n, ... */
 	std::vector<std::tuple<std::string, std::string, uint64_t>>
