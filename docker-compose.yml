@@ -74,6 +74,10 @@ services:
     restart: unless-stopped
     depends_on: [mysql]
     command: [daemon]
+    # A stop during a migration lets the running file finish (run.sh), so
+    # the stop must be allowed to last longer than the longest migration
+    # file; a normal stop takes seconds, as the daemon handles SIGTERM.
+    stop_grace_period: 30m
     env_file:
       - env/settings.env
       - env/mysql-root.env
@@ -113,6 +117,8 @@ services:
     restart: unless-stopped
     depends_on: [mysql]
     command: [web]
+    # As for the daemon: room for the running web migration to finish.
+    stop_grace_period: 10m
     env_file:
       - env/settings.env
       - env/web-db-ro.env
