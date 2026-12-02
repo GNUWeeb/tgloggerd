@@ -149,6 +149,7 @@ add_executable(tgloggerd
 	src/tgloggerd/StatusApi.hpp
 	src/tgloggerd/Shutdown.cpp
 	src/tgloggerd/Shutdown.hpp
+	src/tgloggerd/MessageIds.hpp
 	src/tgloggerd/StoreHolds.hpp
 	src/tgloggerd/tgloggerd_extern.cpp
 	src/tgloggerd/tgloggerd_extern.h
@@ -465,6 +466,14 @@ target_include_directories(janitor_db_test PRIVATE src)
 target_compile_options(janitor_db_test PRIVATE -Wall -Wextra)
 target_link_libraries(janitor_db_test PRIVATE connector-jdbc
 	OpenSSL::Crypto nlohmann_json::nlohmann_json Threads::Threads)
+
+# The TDLib message id helpers (MessageIds.hpp); not part of the default
+# build:
+#   cmake --build build --target message_ids_test && build/message_ids_test
+add_executable(message_ids_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/message_ids_test.cpp)
+target_include_directories(message_ids_test PRIVATE src)
+target_compile_options(message_ids_test PRIVATE -Wall -Wextra)
 
 # The order and bounds of the daemon's stop over a fake TDLib; not part
 # of the default build:

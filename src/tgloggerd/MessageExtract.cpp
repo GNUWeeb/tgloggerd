@@ -1428,7 +1428,7 @@ media_extra_json(const td_api::MessageContent &c, bool &is_media)
 
 
 /* A TDLib message id as the server id stored in the database, or 0 for an
- * id that is not a server message's (see to_server_msg_id in TDLib.cpp). */
+ * id that is not a server message's (see to_server_msg_id in MessageIds.hpp). */
 int64_t server_msg_id(int64_t td_id)
 {
 	constexpr int64_t kShift = 1048576; /* 2^20 */
