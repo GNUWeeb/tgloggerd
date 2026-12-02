@@ -713,6 +713,14 @@ public:
 	void repairMessages(std::vector<std::pair<int64_t, int64_t>> msgs);
 
 	/*
+	 * Queue users whose contact state was never reported to be looked up
+	 * again (getUser, answered from TDLib's own database, at a fixed pace)
+	 * and stored as an updateUser would be; see
+	 * DB::listContactBackfillUsers. Thread-safe.
+	 */
+	void backfillContacts(std::vector<int64_t> user_ids);
+
+	/*
 	 * Queue (chat_id, server message id) pairs of poll messages to be
 	 * read again, ahead of the repair and on its budget: loading a poll
 	 * makes TDLib fetch its current results, which are then stored (see

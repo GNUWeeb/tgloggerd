@@ -392,6 +392,37 @@ int TgLoggerd::start(void)
 	 * TDLib can no longer return are tried again on every start while
 	 * this is on, which is why it is off by default.
 	 */
+	/*
+	 * Opt-in, one-off: users never seen since migration 000033 have no
+	 * contact state (is_contact NULL), so the web shows a stand-in for
+	 * their name. Look them up in TDLib's own database (no Telegram
+	 * request), exposed-group senders first; "dry" only counts them. A
+	 * user TDLib knows gets its state and is not listed again, so a pass
+	 * a restart cuts short resumes; the rest stay NULL.
+	 */
+	const std::string backfill = env("TG_CONTACT_BACKFILL_ON_START", "0");
+	if (backfill != "0") {
+		try {
+			size_t exposed = 0;
+			auto users = db_->listContactBackfillUsers(&exposed);
+			if (backfill == "dry") {
+				pr_info(l_, "contacts (dry run): %zu user(s)"
+					" without a contact state, %zu of them"
+					" senders in exposed groups",
+					users.size(), exposed);
+			} else {
+				pr_info(l_, "contacts: looking up %zu user(s)"
+					" without a contact state (%zu exposed"
+					" senders first)", users.size(),
+					exposed);
+				tdlib_->backfillContacts(std::move(users));
+			}
+		} catch (const std::exception &e) {
+			pr_error(l_, "contacts: could not list the users to look"
+				 " up: %s", e.what());
+		}
+	}
+
 	const std::string repair = env("TG_REPAIR_MESSAGES_ON_START", "0");
 	if (repair == "dry") {
 		try {

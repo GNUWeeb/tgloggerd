@@ -272,6 +272,15 @@ public:
 	 */
 	std::vector<std::pair<int64_t, int64_t>> listMediaMessagesWithoutFile(void);
 
+	/*
+	 * The users whose contact state was never reported (is_contact NULL:
+	 * not seen by TDLib since migration 000033), to be looked up again
+	 * (TDLib::backfillContacts): first those who sent messages in an
+	 * exposed group (telegram_public_groups), whose name the web shows a
+	 * stand-in for until then, then the rest by id. Each once.
+	 */
+	std::vector<int64_t> listContactBackfillUsers(size_t *exposed = nullptr);
+
 	/* The statement listMediaMessagesWithoutFile runs, for its plan. */
 	static std::string mediaWithoutFileSql(void);
 

@@ -7,6 +7,7 @@
 #include <string>
 #include <cstdint>
 #include <iterator>
+#include <unordered_set>
 #include <stdexcept>
 
 namespace tgloggerd {
@@ -124,6 +125,35 @@ std::vector<std::pair<int64_t, int64_t>> DB::listPollRereads(int64_t from,
 	for (const auto &r : rows)
 		if (r[0].has_value() && r[1].has_value())
 			out.emplace_back(std::stoll(*r[0]), std::stoll(*r[1]));
+	return out;
+}
+
+std::vector<int64_t> DB::listContactBackfillUsers(size_t *exposed)
+{
+	/* Exposed senders: an index-only read of each exposed chat's
+	 * (chat_id, sender) entries, then a primary-key read per sender. */
+	auto first = db_.query(
+		"SELECT u.id FROM (SELECT DISTINCT m.sender_user_id AS uid"
+		" FROM telegram_public_groups p STRAIGHT_JOIN"
+		" telegram_group_messages m FORCE INDEX"
+		" (idx_group_messages_chat_sender) ON m.chat_id = p.group_id"
+		" WHERE m.sender_user_id IS NOT NULL) s"
+		" STRAIGHT_JOIN telegram_users u ON u.id = s.uid"
+		" WHERE u.is_contact IS NULL ORDER BY u.id");
+	auto rest = db_.query("SELECT id FROM telegram_users"
+			      " WHERE is_contact IS NULL ORDER BY id");
+
+	std::vector<int64_t> out;
+	std::unordered_set<int64_t> seen;
+	for (const auto *rows : { &first, &rest })
+		for (const auto &r : *rows)
+			if (r[0].has_value()) {
+				int64_t id = std::stoll(*r[0]);
+				if (seen.insert(id).second)
+					out.push_back(id);
+			}
+	if (exposed)
+		*exposed = first.size();
 	return out;
 }
 

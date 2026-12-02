@@ -959,6 +959,18 @@ struct TDLib::Impl {
 	std::deque<std::pair<int64_t, int64_t>>	relink_pending_;
 	size_t						relink_total_ = 0;
 	size_t						relink_sent_ = 0;
+	/*
+	 * Users to look up again for their contact state (backfillContacts),
+	 * under refetch_mtx_; drained on the loop at kContactPerSecond, apart
+	 * from the repair: getUser is answered from TDLib's own database.
+	 */
+	std::deque<int64_t>				contacts_pending_;
+	size_t						contacts_total_ = 0;
+	size_t						contacts_sent_ = 0;
+	size_t						contacts_known_ = 0;
+	size_t						contacts_unknown_ = 0;
+	time_t						contacts_tick_ = 0;
+	int						contacts_in_tick_ = 0;
 	/* Poll messages to read again (see rereadPolls), same lock and
 	 * budget, ahead of the repair: a handful a day. */
 	std::deque<std::pair<int64_t, int64_t>>	polls_pending_;
@@ -1083,6 +1095,7 @@ struct TDLib::Impl {
 	void enqueue_refetch_group(int64_t group_id);
 	void drain_refetch(void);
 	void drain_relink(void);
+	void drain_contact_backfill(void);
 	void drain_recheck(void);
 	void on_recheck_page(const recheck::Item &it, Object obj);
 	void note_chat_last_message(int64_t chat_id, const td_api::message *m);
@@ -3099,6 +3112,58 @@ void TDLib::Impl::request_user_full_info(int64_t user_id)
 }
 
 /* Thread-safe: called from the serial DB worker (see the message handlers). */
+/* getUser calls a second for the contact backfill: TDLib answers them from
+ * its own database, without asking Telegram. */
+constexpr int kContactPerSecond = 50;
+
+void TDLib::Impl::drain_contact_backfill(void)
+{
+	const time_t now = time(nullptr);
+	if (now != contacts_tick_) {
+		contacts_tick_ = now;
+		contacts_in_tick_ = 0;
+	}
+	while (contacts_in_tick_ < kContactPerSecond && !closing_) {
+		int64_t uid;
+		{
+			std::lock_guard<std::mutex> lk(refetch_mtx_);
+			if (contacts_pending_.empty())
+				return;
+			uid = contacts_pending_.front();
+			contacts_pending_.pop_front();
+		}
+		contacts_in_tick_++;
+		/*
+		 * The answer goes the way an updateUser does (user_handler_),
+		 * which sets is_contact and, for one who is no contact, keeps
+		 * the name as the user's own (models/ContactName.cpp). No
+		 * profile photo is downloaded and nothing is cached: this only
+		 * settles the contact state. A user TDLib no longer knows
+		 * stays as it is.
+		 */
+		send_query(td_api::make_object<td_api::getUser>(uid),
+			[this](Object obj) {
+				if (obj && obj->get_id() == td_api::user::ID) {
+					contacts_known_++;
+					if (user_handler_)
+						user_handler_(map_user(
+							static_cast<const td_api::user &>(
+								*obj)));
+				} else {
+					contacts_unknown_++;
+				}
+				const size_t done = contacts_known_ +
+						    contacts_unknown_;
+				if (done % 5000 == 0 || done == contacts_total_)
+					pr_info(l_, "contacts: checked %zu of %zu"
+						" user(s): %zu known to TDLib,"
+						" %zu not", done, contacts_total_,
+						contacts_known_,
+						contacts_unknown_);
+			});
+	}
+}
+
 void TDLib::Impl::enqueue_refetch_user(int64_t user_id)
 {
 	if (user_id == 0)
@@ -4813,6 +4878,7 @@ void TDLib::loop(int timeout)
 	 * thread where send_query and the TDLib caches live. */
 	impl_->drain_refetch();
 	impl_->drain_interaction();
+	impl_->drain_contact_backfill();
 	impl_->process_response(impl_->client_manager_->receive(timeout));
 }
 
@@ -4957,6 +5023,14 @@ void TDLib::repairMessages(std::vector<std::pair<int64_t, int64_t>> msgs)
 	impl_->repair_total_ += msgs.size();
 	for (auto &m : msgs)
 		impl_->repair_pending_.push_back(m);
+}
+
+void TDLib::backfillContacts(std::vector<int64_t> user_ids)
+{
+	std::lock_guard<std::mutex> lk(impl_->refetch_mtx_);
+	impl_->contacts_total_ += user_ids.size();
+	for (int64_t u : user_ids)
+		impl_->contacts_pending_.push_back(u);
 }
 
 void TDLib::rereadPolls(std::vector<std::pair<int64_t, int64_t>> msgs)
