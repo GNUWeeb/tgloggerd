@@ -1729,6 +1729,13 @@ void add_telegram_list_groups(gwmcp::ToolRegistry &registry,
 Json run_telegram_get_group_one(const drogon::orm::DbClientPtr &db,
 				const Json &args, int64_t gidArg);
 
+/* run_telegram_get_group_one's answer for a group that is not readable,
+ * told apart from a query that failed. */
+class GroupNotFound : public ToolError {
+public:
+	using ToolError::ToolError;
+};
+
 Json run_telegram_get_group(const drogon::orm::DbClientPtr &db, const Json &args)
 {
 	/*
@@ -1747,24 +1754,36 @@ Json run_telegram_get_group(const drogon::orm::DbClientPtr &db, const Json &args
 			throw ToolError("group_ids accepts at most " +
 					std::to_string(MAX_BATCH_IDS) +
 					" ids per call");
-		Json out;
-		out["groups"] = Json::array();
-		out["missing_ids"] = Json::array();
+		/*
+		 * Each id once, in the order first given: a repeated id would
+		 * repeat every statement of the group.
+		 */
+		std::vector<int64_t> ids;
+		std::unordered_set<int64_t> seen;
 		for (const auto &v : args["group_ids"]) {
 			if (!v.is_number_integer())
 				throw ToolError("group_ids must contain "
 						"integers");
 			const int64_t g = v.get<long long>();
+			if (seen.insert(g).second)
+				ids.push_back(g);
+		}
+		Json out;
+		out["groups"] = Json::array();
+		out["missing_ids"] = Json::array();
+		for (const int64_t g : ids) {
 			/*
 			 * One unreadable id must not sink the batch, for the
 			 * same reason telegram_get_messages reports missing
 			 * ids: the caller would otherwise have to bisect to
-			 * find which id was the problem.
+			 * find which id was the problem. A query that fails
+			 * (a timeout) does, rather than call a readable group
+			 * missing.
 			 */
 			try {
 				out["groups"].push_back(
 					run_telegram_get_group_one(db, args, g));
-			} catch (const ToolError &) {
+			} catch (const GroupNotFound &) {
 				out["missing_ids"].push_back(g);
 			}
 		}
@@ -1799,7 +1818,7 @@ Json run_telegram_get_group_one(const drogon::orm::DbClientPtr &db,
 		"               FROM telegram_public_groups)",
 		{ bind });
 	if (rows.empty())
-		throw ToolError(
+		throw GroupNotFound(
 			"no readable group with id " +
 			bind + "; see "
 			"telegram_list_groups for what "
@@ -1939,7 +1958,8 @@ void add_telegram_get_group(gwmcp::ToolRegistry &registry,
 					  "). Returns {groups, missing_ids} "
 				  "instead of a single group object; "
 				  "unreadable ids are reported rather than "
-				  "failing the batch." } } } } },
+				  "failing the batch. A repeated id is looked "
+				  "up once." } } } } },
 	};
 	t.handler = [db](const Json &args) {
 		return run_telegram_get_group(db, args);

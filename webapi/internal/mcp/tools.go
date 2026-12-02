@@ -8,6 +8,7 @@ package mcp
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"slices"
 	"sort"
 	"strconv"
@@ -353,19 +354,36 @@ func (t *telegram) getGroup(ctx context.Context, args map[string]any) (any, erro
 			return nil, toolErr("group_ids accepts at most " + strconv.Itoa(maxBatchIDs) +
 				" ids per call")
 		}
-		groups, missing := []any{}, []any{}
+		// Each id once, in the order first given: a repeated id
+		// would repeat every statement of the group.
+		var ids []int64
+		seen := map[int64]bool{}
 		for _, e := range a {
 			g, ok := intValue(e)
 			if !ok {
 				return nil, toolErr("group_ids must contain integers")
 			}
-			// One unreadable id must not sink the batch.
-			one, err := t.getGroupOne(ctx, g)
+			if !seen[g] {
+				seen[g] = true
+				ids = append(ids, g)
+			}
+		}
+		rd, err := t.readable(ctx)
+		if err != nil {
+			return nil, err
+		}
+		groups, missing := []any{}, []any{}
+		for _, g := range ids {
+			// One unreadable id must not sink the batch; a query
+			// that fails (a timeout) does, rather than call a
+			// readable group missing.
+			one, err := t.getGroupOne(ctx, g, rd)
+			var nf *groupNotFound
+			if errors.As(err, &nf) {
+				missing = append(missing, g)
+				continue
+			}
 			if err != nil {
-				if _, isTool := err.(*ToolError); isTool {
-					missing = append(missing, g)
-					continue
-				}
 				return nil, err
 			}
 			groups = append(groups, one)
@@ -381,15 +399,21 @@ func (t *telegram) getGroup(ctx context.Context, args map[string]any) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	return t.getGroupOne(ctx, gid)
-}
-
-func (t *telegram) getGroupOne(ctx context.Context, gid int64) (map[string]any, error) {
-	bind := strconv.FormatInt(gid, 10)
 	rd, err := t.readable(ctx)
 	if err != nil {
 		return nil, err
 	}
+	return t.getGroupOne(ctx, gid, rd)
+}
+
+// groupNotFound is getGroupOne's answer for a group that is not
+// readable, told apart from a query that failed.
+type groupNotFound struct{ ToolError }
+
+func (e *groupNotFound) Unwrap() error { return &e.ToolError }
+
+func (t *telegram) getGroupOne(ctx context.Context, gid int64, rd readable) (map[string]any, error) {
+	bind := strconv.FormatInt(gid, 10)
 	cond, cbinds := rd.groupCond("g.id")
 	rows, err := execTool(ctx, t.db,
 		"SELECT /*+ MAX_EXECUTION_TIME(5000) */ "+
@@ -406,8 +430,8 @@ func (t *telegram) getGroupOne(ctx context.Context, gid int64) (map[string]any, 
 		return nil, err
 	}
 	if len(rows) == 0 {
-		return nil, toolErr("no readable group with id " + bind + "; see " +
-			"telegram_list_groups for what is available")
+		return nil, &groupNotFound{ToolError{"no readable group with id " + bind + "; see " +
+			"telegram_list_groups for what is available"}}
 	}
 	r := rows[0]
 	out := map[string]any{
@@ -525,7 +549,8 @@ func (t *telegram) getGroupTool() Tool {
 					"). Returns {groups, missing_ids} " +
 					"instead of a single group object; " +
 					"unreadable ids are reported rather than " +
-					"failing the batch.",
+					"failing the batch. A repeated id is looked " +
+					"up once.",
 			},
 		}),
 		Handler: t.getGroup,

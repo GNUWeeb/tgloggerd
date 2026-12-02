@@ -461,6 +461,17 @@
   "compare": "exact"
  },
  {
+  "name": "get-group-batch-repeated",
+  "method": "POST",
+  "query": "",
+  "headers": {
+   "Authorization": "Bearer tgmcp_1111111111111111111111111111111111111111111111111111111111111111",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":3101,\"method\":\"tools/call\",\"params\":{\"name\":\"telegram_get_group\",\"arguments\":{\"group_ids\":[-1002000000002,-1002000000001,-1002000000002,-1002000000003,-1002000000001,-1002000000003]}}}",
+  "compare": "exact"
+ },
+ {
   "name": "group-history",
   "method": "POST",
   "query": "",
