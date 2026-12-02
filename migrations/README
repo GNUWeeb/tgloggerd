@@ -1,0 +1,246 @@
+Migrations
+==========
+
+This directory holds the logger's schema migrations, web/migrations/
+the web's own (web/README.web). Both are golang-migrate SQL files,
+NNNNNN_name.up.sql and NNNNNN_name.down.sql, applied by run.sh through
+the migration runner (webapi/cmd/dbmigrate) at every start of the
+daemon's container (this directory) and the web's (web/migrations/).
+golang-migrate records one number per database, the newest version
+applied, in schema_migrations, with a dirty flag set while a file runs.
+
+The rules below hold for both directories; the checks named in them
+run on both.
+
+
+Numbering
+---------
+
+golang-migrate applies only the files numbered ABOVE the version a
+database records. A migration that arrives with a lower number after a
+higher one was applied is skipped on that database, silently: `up`
+says "no change" and exits 0. Fresh databases and the tests apply
+every file, so they pass while production lacks the change. Two
+branches that take adjacent numbers, with the higher one deployed
+first, are enough.
+
+- Take the number when the branch is merged: the newest one on dev,
+  plus one. Never reserve numbers in advance; renumber a branch whose
+  number was taken in the meantime.
+- Before merging, run `scripts/check-migrations.sh dev <branch>`. It
+  fails when the branch adds a migration at or below dev's newest, or
+  deletes or renames one dev has.
+- `go test ./...` in webapi/ (scripts/test-web.sh --go-only) checks
+  each directory: one up and one down file for every number from 1 to
+  the newest, under one name, and a statement in every file.
+- 000035 and 000038 are retired: they were reserved for migrations
+  that went out under higher numbers, and no database ever applied
+  them. Their files do nothing (`DO 0;`) and only close the gap. A
+  number retired the same way gets the same kind of file.
+- A file that is to do nothing holds a statement that does nothing,
+  `DO 0;`, never nothing at all: an empty file fails with "Query was
+  empty" and leaves the version dirty.
+
+
+Writing a migration
+-------------------
+
+The databases hold real data, so a migration changes the schema in
+place (ADD COLUMN, ADD KEY, ...), never by rewriting an applied
+migration: a database that applied a file never sees a later change
+to it. Every up file has a down file that undoes it.
+
+Each file runs as one multi-statement batch on one connection, in
+autocommit. MySQL stops the batch at the first statement that fails;
+the statements before it stay applied, the failing one is rolled back
+(a DDL statement is atomic), and the version stays dirty. So a failure
+half-way through a file leaves a state that someone has to work out by
+hand (Recovery, below). Write files so that this state is easy to read:
+
+Table changes (ALTER TABLE, CREATE INDEX, DROP INDEX)
+
+- A table change waits for the table's metadata lock behind every open
+  transaction and running query on the table, and every later query on
+  the table waits behind it. The migration sessions set
+  lock_wait_timeout to 10 seconds (run.sh), so a blocked change fails
+  with "Lock wait timeout exceeded" (Error 1205) instead of stalling
+  the table for as long as the blocker lasts.
+- The runner retries a file whose FIRST statement timed out, after any
+  SETs of session variables before it: such a file changed nothing.
+  It sets the version back, waits a few seconds and runs the file
+  again, up to ten times. A timeout in a later statement fails the
+  file and leaves it dirty, as any other error does. So put the change
+  of a busy table first in its file, or in a file of its own.
+- From 000053 on, every table change names its ALGORITHM, checked by
+  the Go tests (webapi/internal/testdb):
+  - ALGORITHM=INSTANT, without a LOCK clause (MySQL refuses the pair);
+  - ALGORITHM=INPLACE with LOCK=NONE, or LOCK=SHARED where MySQL needs
+    it (ADD FULLTEXT);
+  - ALGORITHM=COPY, or INPLACE with LOCK=EXCLUSIVE, only with a comment
+    before the statement that says why: the table takes no writes
+    while it is copied.
+  With the clause written, MySQL refuses a change it cannot make that
+  way instead of falling back to a copy, and the test databases, which
+  apply every migration on the production MySQL version, fail the same
+  way.
+- A foreign key added with foreign_key_checks on makes MySQL copy the
+  table. Add it with the check off for that statement, as 000052 does,
+  but only on a new column that is NULL in every row. On a column that
+  holds data, count the rows the key would refuse first. The change
+  also takes an exclusive lock on the referenced table, for a moment.
+- An ADD COLUMN on a table with a FULLTEXT index can only copy the
+  table; 000034 and 000044 drop the index, change the table in place
+  and build the index again.
+- Backfill a whole table in batches, or outside the migration: one
+  UPDATE of every row is one long transaction and one large binary log
+  event.
+- Deploy outside the time of the daily backup (docs/backup.md): the
+  dump holds each table's metadata lock while it reads that table, so a
+  migration of a table being dumped waits for it, and times out.
+
+Data changes (INSERT, UPDATE, DELETE)
+
+Each data statement commits on its own. After a partial failure the
+only way to know which ran is to look at the data, and running a file
+that is not written to be run twice ("force N-1, up") applies its first
+statements again.
+
+- One data statement per file, where possible. Then the dirty version
+  alone says what happened: the statement failed and was rolled back,
+  and "force N-1, up" is safe.
+- Data statements that must land together go between START TRANSACTION
+  and COMMIT, with COMMIT as the file's last statement. On a failure
+  the runner closes the connection, MySQL rolls the transaction back,
+  and "force N-1, up" is safe again.
+- DDL commits on its own and cannot be in a transaction. In a file
+  that mixes both, put the DDL first and the data statements last, and
+  make those last ones safe to run twice (a WHERE that skips rows
+  already changed, NOT EXISTS) or wrap them as above. A file that must
+  interleave them cannot be made atomic.
+- Give every file with data statements a header that says how to tell,
+  after a partial failure, which of its statements ran, for example:
+
+    -- After a partial failure: the ALTER is in when
+    -- information_schema.COLUMNS has web_users.role_v2; the UPDATE is
+    -- in when no row has role_v2 NULL. Complete what is missing by
+    -- hand, then force this version.
+
+The migrations already applied stay as they are, without such headers.
+
+
+Stopping during a migration
+---------------------------
+
+A stop of the container (docker stop, a deploy that recreates it)
+while migrations run waits for the running file: run.sh tells the
+runner to stop after it, and exits without starting the service; the
+remaining files run at the next start. That needs a stop timeout
+(stop_grace_period in docker-compose.yml) longer than the longest
+single file. With a shorter one Docker kills the file half-way, the
+version stays dirty, and MySQL usually goes on to finish the statement
+that was running without its client.
+
+Before applying, run.sh prints the versions it is about to apply. Do
+not stop or restart the container until "Starting" follows.
+
+
+Recovery
+--------
+
+Symptoms: `docker ps` shows the tgloggerd (or tgloggerd-web) container
+as `Restarting`, and its log (`docker logs tgloggerd`) ends with
+
+    error: Dirty database version N. Fix and force version.
+    error: no migration found for version N ...
+    error: can't acquire lock ...
+
+followed by a pointer to this section. The container exits before its
+build, so Docker retries it about once a minute. The daemon logs
+nothing while it is down; webapi and discordd keep running.
+
+1. Stop the service, so that it stops restarting and the one-off
+   container below can take its network address:
+
+       docker compose stop tgloggerd
+
+2. Look at the state with the service's own environment; this builds
+   nothing but the migration runner and never puts the password on a
+   command line:
+
+       docker compose run --rm --no-deps tgloggerd migrate daemon check
+
+   For the web's migrations: `docker compose stop web`, then
+   `docker compose run --rm --no-deps web migrate web check`, and
+   `web` in place of `tgloggerd` below.
+
+3. Repair, by case (below), then record the version:
+
+       docker compose run --rm --no-deps tgloggerd migrate daemon force N
+
+   force takes only -1 or a version that has a file in the checkout.
+   Then `migrate daemon up` applies the rest, or simply start the
+   service again:
+
+       docker compose up -d tgloggerd
+
+The cases:
+
+- A lock is held ("can't acquire lock"). A migration is still running,
+  usually one whose container was stopped or killed: MySQL runs the
+  statement to its end without its client. Find it with SHOW
+  PROCESSLIST in the mysql container and wait until it is gone; then
+  check again, which will most likely show the case below.
+
+- The run was interrupted (dirty, and the log shows the container was
+  stopped or killed while it migrated). Wait until no migration
+  statement runs any more (SHOW PROCESSLIST). Then check whether the
+  file's last statement took effect (information_schema.COLUMNS,
+  STATISTICS, TABLE_CONSTRAINTS for DDL; the data for the rest). If
+  it did, `force N`. If not, complete the file's remaining statements
+  by hand, then `force N`.
+
+- A statement failed (dirty, and the log shows "migration failed"
+  with the MySQL error). The statements before the failing one are
+  applied; the failing one was rolled back as a unit; the later ones
+  never ran. The log says "line 0" and prints the whole file, so find
+  the failing statement from the MySQL error, and check each statement
+  of the file against information_schema and, for data statements,
+  the data (the file's header says how, Writing a migration). Then
+  either undo the applied statements and `force N-1` (the previous
+  version: the highest file number below N), fix the cause and let
+  the start apply the file again; or complete the file by hand and
+  `force N`. Never run a blind `force N-1`: a file that is not safe to
+  run twice applies its first statements again.
+
+  000034 and 000044 drop a FULLTEXT index, alter the table and build
+  the index again. Stopped in between, the index may be missing, and
+  full-text search fails until it is back: re-run the file's ADD
+  FULLTEXT statement by hand before forcing the version.
+
+- The database is newer than the files ("no migration found for
+  version N", the newest file below N). The checkout lacks a migration
+  the database has applied, usually after a revert or a rollback to
+  older code. Restore the missing files from the commit that has them
+  (Rolling back, below) and start again. Never `force` a lower version
+  to get past it: the version recorded would be false, and the next
+  deploy runs the newer migration again on a schema that has it, and
+  goes dirty.
+
+
+Rolling back
+------------
+
+- Revert code, never applied migrations. When a revert would delete a
+  migration file that a database has applied, restore the file in the
+  same commit:
+
+      git checkout <commit that has it> -- migrations/0000NN_*
+
+  scripts/check-migrations.sh fails on a branch that deletes or
+  renames a migration dev has.
+- Older code on a newer schema is not always safe: several migrations
+  renamed or changed columns (000015 to 000017, 000020, 000029, 000032,
+  000034), which code from before them does not know. Prefer rolling
+  forward with a fix. Undoing a migration (its down file, run by hand)
+  drops what it added, data included; it is a decision of its own, not
+  part of a rollback.

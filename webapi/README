@@ -1395,7 +1395,12 @@ The migrations are applied once per change of the files, into a
 template database (test_tpl_<schema>_<hash>) built under a MySQL
 named lock, so test binaries running at once, from `go test ./...` or
 from separate runs, share it; each test's database is made from the
-template's table definitions. A new migration needs nothing more.
+template's table definitions. A new migration needs no change here,
+but it must follow migrations/README: the tests check that each
+directory is numbered without gaps and, from 000053 on, that the
+daemon's table changes name their ALGORITHM; scripts/check-migrations.sh
+checks before a merge that a new migration is numbered above dev's
+newest, which no test can see.
 
 A schema change whose migration is still being written elsewhere (a
 daemon migration the web already reads) goes in

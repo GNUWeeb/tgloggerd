@@ -83,7 +83,12 @@ render service runs the React application's build, and the stills
 service has an image of its own (`docker/stills/`: Debian's ffmpeg and
 a small Python socket server), which `docker compose up` builds once. The daemon and
 web modes apply their migrations on every start, which is idempotent
-(`migrate ... up` is a no-op once applied).
+(`up` is a no-op once applied). Before building, they check that the
+migrations can run at all; when they cannot (a dirty version after a
+failed or interrupted migration, a database newer than the checkout),
+the container exits at once and keeps restarting until the state is
+repaired by hand. How to write migrations, how to repair that state
+(`run.sh migrate`) and how to roll back are in `migrations/README`.
 
 # Configuration
 
@@ -116,7 +121,8 @@ everything in one `.env` splits it once with `scripts/split-env.py`.
         helpers/                  C helpers (logging, filesystem).
         models/                   Data models (.hpp) and their SQL query
                                   implementations (.cpp) (User, File, ...).
-    migrations/                golang-migrate SQL migrations for the schema.
+    migrations/                golang-migrate SQL migrations for the schema;
+                               README: rules, recovery, rollback.
                                Tables that store a messaging platform's data are
                                prefixed per platform (telegram_*, discord_*), and
                                tables that RELATE two platforms carry both names,

@@ -69,7 +69,10 @@ web_app) are created automatically on MySQL's first start, from the env/
 credentials, by docker/mysql/init/10-web-users.sh. There is no manual SQL
 step. The web migrations, which create the web-only tables, are applied by
 the container on every start (web_app owns tgloggerd_web, so it can run
-them; at run time it performs only DML).
+them; at run time it performs only DML). They follow the rules of
+migrations/README: numbered at merge time, dev's newest plus one, since a
+lower number merged after a higher one is skipped silently; and the same
+recovery when the container restarts because they cannot run.
 
 Change the WEB_DB_RO_PASSWORD / WEB_DB_APP_PASSWORD values (env/web-db-ro.env,
 env/web-db-app.env) before the first `docker compose up -d mysql`; they are
