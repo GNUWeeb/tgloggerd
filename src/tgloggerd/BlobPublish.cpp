@@ -257,8 +257,26 @@ Result publishOnce(const fs::path &src, const fs::path &dest,
 		   const Options &opt)
 {
 	Fd in(::open(src.c_str(), O_RDONLY | O_CLOEXEC));
-	if (in.fd < 0)
-		return fail("open source", errno);
+	if (in.fd < 0) {
+		const int e = errno;
+		/*
+		 * The source went away (TDLib's copy pruned once stored), but
+		 * the bytes are already in the store at the size they have:
+		 * nothing is lost. An unknown size cannot rule out a short
+		 * blob, so that stays an error.
+		 */
+		struct stat dst;
+		if (e == ENOENT && opt.expected_size > 0 &&
+		    ::lstat(dest.c_str(), &dst) == 0 && S_ISREG(dst.st_mode) &&
+		    (uint64_t)dst.st_size == opt.expected_size) {
+			Result r;
+			r.ok = true;
+			r.how = How::Skipped;
+			r.source_missing = true;
+			return r;
+		}
+		return fail("open source", e);
+	}
 	struct stat sst;
 	if (::fstat(in.fd, &sst) != 0)
 		return fail("stat source", errno);

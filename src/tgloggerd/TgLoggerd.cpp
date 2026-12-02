@@ -1837,16 +1837,20 @@ TgLoggerd::putInStore(const std::string &local_path, int64_t file_size,
 		 * TDLib's own file stays where it is: its file database and
 		 * the store holds still use it.
 		 */
-		auto r = blob::publish(local_path, dest);
+		blob::Options po;
+		po.expected_size = size_for_policy;
+		auto r = blob::publish(local_path, dest, po);
 		if (!r.ok) {
 			pr_error(l_, "Failed to store file at %s (%s): %s",
 				 dest.c_str(), r.step.c_str(),
 				 r.ec.message().c_str());
 			return std::nullopt;
 		}
-		pr_debug(l_, "store: %s%s %s (%llu bytes) | %s",
+		pr_debug(l_, "store: %s%s%s %s (%llu bytes) | %s",
 			 blob::howName(r.how), r.replaced ? ", replacing a"
-			 " blob of another size," : "", dest.filename().c_str(),
+			 " blob of another size," : "",
+			 r.source_missing ? " (TDLib's copy already gone)" : "",
+			 dest.filename().c_str(),
 			 (unsigned long long)size_for_policy, what.c_str());
 	} else {
 		pr_info(l_, "File too large to store (%llu bytes >= %llu limit);"

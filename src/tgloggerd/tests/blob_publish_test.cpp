@@ -187,6 +187,30 @@ int main(void)
 		CHECK(temps(leaf) == 0, "no temporary file is left");
 	}
 
+	printf("a source that is gone:\n");
+	{
+		const fs::path gone = base / "gone.jpg"; /* never written */
+		const fs::path d = store / "6a" / "6a.jpg";
+		writeFile(d, bytes(4096, 6));
+		blob::Options o;
+		o.expected_size = 4096;
+		const blob::Counters c0 = blob::counters();
+		auto r = blob::publish(gone, d, o);
+		CHECK(r.ok && r.how == blob::How::Skipped && r.source_missing,
+		      "the blob is there at its size: skipped, not failed");
+		CHECK(moved(since(c0), 0, 0, 1, 0, 0), "and counted as skipped");
+		o.expected_size = 4097;
+		r = blob::publish(gone, d, o);
+		CHECK(!r.ok && r.step == "open source",
+		      "a blob of another size is still an error");
+		o.expected_size = 0;
+		r = blob::publish(gone, d, o);
+		CHECK(!r.ok, "so is an unknown size");
+		o.expected_size = 4096;
+		r = blob::publish(gone, store / "6b" / "6b.jpg", o);
+		CHECK(!r.ok, "and no blob at all");
+	}
+
 	printf("an existing blob of the source's size is kept:\n");
 	{
 		const fs::path src = base / "src2.jpg";

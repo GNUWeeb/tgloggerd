@@ -27,6 +27,14 @@ struct Options {
 	bool clone = true;
 	/* The write step of the copy; write(2) when empty. */
 	WriteFn write;
+	/*
+	 * The size the source is known to have, 0 if unknown. When the
+	 * source is gone (TDLib's copy pruned after it was hashed) but the
+	 * destination is already a regular file of this size, there is
+	 * nothing to do: the publish is Skipped, with source_missing set,
+	 * not failed.
+	 */
+	uint64_t expected_size = 0;
 };
 
 enum class How {
@@ -40,6 +48,9 @@ struct Result {
 	How how = How::Skipped;
 	/* A blob of another size was there and this one replaced it. */
 	bool replaced = false;
+	/* Skipped because the source was gone and the blob was already
+	 * there at Options::expected_size. */
+	bool source_missing = false;
 	/* Why it failed, and in which step ("open source", "rename", ...). */
 	std::error_code ec;
 	std::string step;
