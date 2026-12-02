@@ -1099,7 +1099,7 @@ struct TDLib::Impl {
 				      const td_api::communityFullInfo &fi);
 	void note_interaction(int64_t chat_id, int64_t td_message_id,
 			      const models::Interaction &ia, bool reactions_only);
-	void drain_interaction(void);
+	void drain_interaction(bool force = false);
 	void sweep_forum_topics(int64_t chat_id, int32_t offset_date,
 				int64_t offset_message_id,
 				int32_t offset_topic_id, int pages);
@@ -2632,7 +2632,7 @@ void TDLib::Impl::note_interaction(int64_t chat_id, int64_t td_message_id,
 /* Seconds between the reports of how busy interaction updates are. */
 constexpr int kInteractionReportSecs = 600;
 
-void TDLib::Impl::drain_interaction(void)
+void TDLib::Impl::drain_interaction(bool force)
 {
 	const time_t now = std::time(nullptr);
 	if (interaction_report_at_ == 0)
@@ -2651,7 +2651,7 @@ void TDLib::Impl::drain_interaction(void)
 	}
 
 	if (interaction_pending_.empty() ||
-	    now - interaction_last_flush_ < interaction_flush_secs_)
+	    (!force && now - interaction_last_flush_ < interaction_flush_secs_))
 		return;
 	interaction_last_flush_ = now;
 
@@ -4808,6 +4808,11 @@ void TDLib::close(void)
 	impl_->set_requests_open(false);
 	impl_->set_state(State::Closing);
 	impl_->send_query(td_api::make_object<td_api::close>(), {});
+}
+
+void TDLib::flushInteractions(void)
+{
+	impl_->drain_interaction(true);
 }
 
 void TDLib::deleteLocalFile(int32_t file_id)

@@ -147,6 +147,8 @@ add_executable(tgloggerd
 	src/tgloggerd/StillsWorker.hpp
 	src/tgloggerd/StatusApi.cpp
 	src/tgloggerd/StatusApi.hpp
+	src/tgloggerd/Shutdown.cpp
+	src/tgloggerd/Shutdown.hpp
 	src/tgloggerd/StoreHolds.hpp
 	src/tgloggerd/tgloggerd_extern.cpp
 	src/tgloggerd/tgloggerd_extern.h
@@ -434,6 +436,16 @@ target_include_directories(file_ext_db_test PRIVATE src)
 target_compile_options(file_ext_db_test PRIVATE -Wall -Wextra)
 target_link_libraries(file_ext_db_test PRIVATE connector-jdbc
 	nlohmann_json::nlohmann_json Threads::Threads)
+
+# The order and bounds of the daemon's stop over a fake TDLib; not part
+# of the default build:
+#   cmake --build build --target shutdown_test && build/shutdown_test
+add_executable(shutdown_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/shutdown_test.cpp
+	src/tgloggerd/Shutdown.cpp)
+target_include_directories(shutdown_test PRIVATE src)
+target_compile_options(shutdown_test PRIVATE -Wall -Wextra)
+target_link_libraries(shutdown_test PRIVATE Threads::Threads)
 
 # The MySQL wrapper's error classes (and later its retry) against a
 # throwaway MySQL (TGL_TEST_MYSQL_*); not part of the default build:

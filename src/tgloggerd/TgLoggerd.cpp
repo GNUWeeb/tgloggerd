@@ -11,6 +11,7 @@
 #include <tgloggerd/StorageJanitor.hpp>
 #include <tgloggerd/StillsWorker.hpp>
 #include <tgloggerd/StorageApi.hpp>
+#include <tgloggerd/Shutdown.hpp>
 #include <tgloggerd/StatusApi.hpp>
 #include <tgloggerd/FileFetcher.hpp>
 #include <tgloggerd/ChatApi.hpp>
@@ -1299,8 +1300,9 @@ int TgLoggerd::start(void)
 	}
 
 	pr_info(l_, "Listening for incoming messages...");
+	/* 1 s at most per call, so a stop is noticed within a second. */
 	while (!tdlib_->isStopped() && !g_tgld_stop)
-		tdlib_->loop(10);
+		tdlib_->loop(1);
 	if (g_tgld_stop)
 		pr_info(l_, "Shutdown requested; draining pending writes...");
 
@@ -1326,35 +1328,67 @@ int TgLoggerd::start(void)
 	});
 
 	/*
-	 * Drain before returning, in this order rather than the members'
-	 * destruction order. files_ first so its pending link jobs land in
-	 * serial_, then serial_ drains fully.
-	 * The API goes first: its handlers post to those pools and call
-	 * TDLib. Then the fetcher's reaper, which calls TDLib, and the
-	 * janitor, which may be mid-batch on db_.
+	 * Stop in the order runShutdown() takes (Shutdown.hpp), rather than
+	 * the members' destruction order, pumping TDLib throughout so nothing
+	 * that waits for it is cut off:
+	 *
+	 *  - first everything that calls TDLib, on a helper thread, while
+	 *    this thread keeps calling loop(): the contact lookup (no new one
+	 *    starts; a running one gets its answers and re-adds its contact),
+	 *    the API, whose handlers post to the pools and call TDLib, the
+	 *    fetcher's reaper, the janitor, which may be mid-batch on db_, and
+	 *    the stills worker;
+	 *  - then TDLib is closed and pumped until it is, so the updates it
+	 *    delivers while closing are stored, not discarded;
+	 *  - then the interaction counts still held are written, and the
+	 *    pools drain: files_ first so its link jobs land in serial_, then
+	 *    serial_, then the event, bot-watch and Discord workers.
+	 *
+	 * Every phase is bounded (TG_STOP_USERS_SECS, TG_STOP_CLOSE_SECS,
+	 * and TG_STOP_DB_WAIT_SECS for a database that is down).
 	 */
-	/*
-	 * The contact lookup before the API, so stopping the API does not
-	 * wait out a whole remove/re-add cycle: no new lookup starts, and a
-	 * running one cuts its waits short but still re-adds its contact.
-	 */
-	if (contacts_)
-		contacts_->lookup().stop();
-	if (api_)
-		api_->stop();
-	if (fetcher_)
-		fetcher_->stop();
-	janitor_->stop();
-	if (stills_)
-		stills_->stop();
-	files_->shutdown();
-	serial_->shutdown();
-	bot_watch_->stop();
-	events_->stop();
-	/* The event loop has exited, so no more forward() calls arrive; stop the
-	 * refresh thread and drain in-flight webhook POSTs. */
-	if (discord_)
-		discord_->stop();
+	ShutdownSteps steps;
+	steps.pump = [this] { tdlib_->loop(1); };
+	steps.stop_users = [this] {
+		if (contacts_)
+			contacts_->lookup().stop();
+		if (api_)
+			api_->stop();
+		if (fetcher_)
+			fetcher_->stop();
+		janitor_->stop();
+		if (stills_)
+			stills_->stop();
+	};
+	steps.close = [this] {
+		tdlib_->close();
+		tdlib_closed_ = true;
+	};
+	steps.closed = [this] { return tdlib_->isStopped(); };
+	steps.flush = [this] { tdlib_->flushInteractions(); };
+	steps.drain = [this] {
+		files_->shutdown();
+		serial_->shutdown();
+		bot_watch_->stop();
+		events_->stop();
+		/* No more forward() calls arrive: stop the refresh thread and
+		 * drain the webhook POSTs in flight. */
+		if (discord_)
+			discord_->stop();
+	};
+	ShutdownBounds bounds;
+	bounds.users = std::chrono::seconds(strtol(
+		env("TG_STOP_USERS_SECS", "20").c_str(), nullptr, 10));
+	bounds.close = std::chrono::seconds(strtol(
+		env("TG_STOP_CLOSE_SECS", "15").c_str(), nullptr, 10));
+	const ShutdownReport rep = runShutdown(steps, bounds);
+	pr_info(l_, "Shutdown: TDLib users stopped in %lld ms%s; TDLib closed"
+		" in %lld ms%s; interactions and queues drained in %lld ms",
+		(long long)rep.users.count(),
+		rep.users_cut ? " (cut short: TDLib closed under them)" : "",
+		(long long)rep.close.count(),
+		rep.close_timed_out ? " (not confirmed closed in time)" : "",
+		(long long)rep.flush_drain.count());
 
 	{
 		std::lock_guard<std::mutex> lk(dl_mu);
@@ -1373,7 +1407,7 @@ int TgLoggerd::start(void)
 int TgLoggerd::stop(void)
 {
 	pr_info(l_, "Stopping tgloggerd...");
-	if (tdlib_)
+	if (tdlib_ && !tdlib_closed_)
 		tdlib_->close();
 	return 0;
 }

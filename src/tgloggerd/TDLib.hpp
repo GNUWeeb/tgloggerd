@@ -578,6 +578,13 @@ public:
 	void close(void);
 
 	/*
+	 * Hand the coalesced interaction counts (views, reactions) held for
+	 * the next periodic flush to the interaction handler now, as the last
+	 * step before the writers drain at a stop. Loop thread only.
+	 */
+	void flushInteractions(void);
+
+	/*
 	 * Delete TDLib's own cached copy of a downloaded file (by its local
 	 * file id) once tgloggerd has secured its own copy, so the file is not
 	 * stored twice. Fire-and-forget and thread-safe: callable from a file

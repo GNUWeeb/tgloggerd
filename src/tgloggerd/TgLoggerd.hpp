@@ -118,6 +118,8 @@ private:
 	 * that waits for the server then gives up (see TG_STOP_DB_WAIT_SECS).
 	 */
 	std::atomic<bool> db_give_up_{ false };
+	/* The stop has closed TDLib already; stop() need not again. */
+	bool tdlib_closed_ = false;
 
 	/*
 	 * What the workers change in the archive, published after each write
