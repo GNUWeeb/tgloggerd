@@ -449,6 +449,23 @@ target_include_directories(contact_lookup_test PRIVATE src)
 target_compile_options(contact_lookup_test PRIVATE -Wall -Wextra)
 target_link_libraries(contact_lookup_test PRIVATE Threads::Threads)
 
+# One real StorageJanitor sweep against a throwaway MySQL with every
+# migration applied (TGL_TEST_MYSQL_*); not part of the default build:
+#   cmake --build build --target janitor_db_test && build/janitor_db_test
+add_executable(janitor_db_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/janitor_db_test.cpp
+	src/tgloggerd/StorageJanitor.cpp
+	src/tgloggerd/BlobPublish.cpp
+	src/tgloggerd/DB.cpp
+	${TGLOGGERD_MODEL_SOURCES}
+	src/mysql/ConnectionPool.cpp
+	src/mysql/Database.cpp
+	src/tgloggerd/helpers/log.c)
+target_include_directories(janitor_db_test PRIVATE src)
+target_compile_options(janitor_db_test PRIVATE -Wall -Wextra)
+target_link_libraries(janitor_db_test PRIVATE connector-jdbc
+	OpenSSL::Crypto nlohmann_json::nlohmann_json Threads::Threads)
+
 # The order and bounds of the daemon's stop over a fake TDLib; not part
 # of the default build:
 #   cmake --build build --target shutdown_test && build/shutdown_test
