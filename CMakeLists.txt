@@ -147,6 +147,8 @@ add_executable(tgloggerd
 	src/tgloggerd/StillsWorker.hpp
 	src/tgloggerd/StatusApi.cpp
 	src/tgloggerd/StatusApi.hpp
+	src/tgloggerd/Shutdown.cpp
+	src/tgloggerd/Shutdown.hpp
 	src/tgloggerd/StoreHolds.hpp
 	src/tgloggerd/tgloggerd_extern.cpp
 	src/tgloggerd/tgloggerd_extern.h
@@ -434,6 +436,39 @@ target_include_directories(file_ext_db_test PRIVATE src)
 target_compile_options(file_ext_db_test PRIVATE -Wall -Wextra)
 target_link_libraries(file_ext_db_test PRIVATE connector-jdbc
 	nlohmann_json::nlohmann_json Threads::Threads)
+
+# ContactLookup over a fake Telegram and journal; not part of the
+# default build:
+#   cmake --build build --target contact_lookup_test && build/contact_lookup_test
+add_executable(contact_lookup_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/contact_lookup_test.cpp
+	src/tgloggerd/ContactLookup.cpp
+	src/tgloggerd/models/ContactName.cpp
+	src/tgloggerd/helpers/log.c)
+target_include_directories(contact_lookup_test PRIVATE src)
+target_compile_options(contact_lookup_test PRIVATE -Wall -Wextra)
+target_link_libraries(contact_lookup_test PRIVATE Threads::Threads)
+
+# The order and bounds of the daemon's stop over a fake TDLib; not part
+# of the default build:
+#   cmake --build build --target shutdown_test && build/shutdown_test
+add_executable(shutdown_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/shutdown_test.cpp
+	src/tgloggerd/Shutdown.cpp)
+target_include_directories(shutdown_test PRIVATE src)
+target_compile_options(shutdown_test PRIVATE -Wall -Wextra)
+target_link_libraries(shutdown_test PRIVATE Threads::Threads)
+
+# The MySQL wrapper's error classes (and later its retry) against a
+# throwaway MySQL (TGL_TEST_MYSQL_*); not part of the default build:
+#   cmake --build build --target mysql_db_test && build/mysql_db_test
+add_executable(mysql_db_test EXCLUDE_FROM_ALL
+	src/mysql/tests/mysql_db_test.cpp
+	src/mysql/ConnectionPool.cpp
+	src/mysql/Database.cpp)
+target_include_directories(mysql_db_test PRIVATE src)
+target_compile_options(mysql_db_test PRIVATE -Wall -Wextra)
+target_link_libraries(mysql_db_test PRIVATE connector-jdbc Threads::Threads)
 
 # The daemon's side of the stills service's protocol, against a stand-in
 # service on a Unix socket; not part of the default build:

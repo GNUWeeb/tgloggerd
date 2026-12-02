@@ -8,13 +8,15 @@ namespace tgloggerd {
 
 void registerStatusApi(InternalApi &api,
 		       std::function<TDLib::Status()> status,
-		       std::function<blob::Counters()> store)
+		       std::function<blob::Counters()> store,
+		       std::function<DbStatus()> db)
 {
 	api.route("GET", "/v1/status",
-		  [status = std::move(status), store = std::move(store)](
-			  const InternalApi::Request &) {
+		  [status = std::move(status), store = std::move(store),
+		   db = std::move(db)](const InternalApi::Request &) {
 		TDLib::Status st = status();
 		const blob::Counters pub = store();
+		const DbStatus d = db();
 
 		InternalApi::Response r;
 		r.body = {
@@ -27,6 +29,12 @@ void registerStatusApi(InternalApi &api,
 				{ "skipped", pub.skipped },
 				{ "replaced", pub.replaced },
 				{ "failed", pub.failed },
+			} },
+			{ "db", {
+				{ "retries", d.retries },
+				{ "given_up", d.given_up },
+				{ "failing_since", d.failing_since },
+				{ "serial_queue", d.serial_queue },
 			} },
 		};
 		if (st.account_user_id != 0)

@@ -11,6 +11,7 @@
 #include <tgloggerd/StorageJanitor.hpp>
 #include <tgloggerd/StillsWorker.hpp>
 #include <tgloggerd/StorageApi.hpp>
+#include <tgloggerd/Shutdown.hpp>
 #include <tgloggerd/StatusApi.hpp>
 #include <tgloggerd/FileFetcher.hpp>
 #include <tgloggerd/ChatApi.hpp>
@@ -31,6 +32,8 @@
 #include <filesystem>
 #include <future>
 #include <chrono>
+#include <condition_variable>
+#include <thread>
 
 #include <openssl/evp.h>
 #include <csignal>
@@ -220,6 +223,29 @@ int TgLoggerd::start(void)
 	} catch (const std::exception &e) {
 		pr_error(l_, "Failed to connect to the database: %s", e.what());
 		return -1;
+	}
+	/*
+	 * Once running, a database that goes away (a MySQL restart, a deploy)
+	 * holds the work instead of dropping it: the writer threads wait and
+	 * retry, in order, until the server is back (mysql::RetryPolicy). The
+	 * first check above stays fail-fast, so a wrong setting is seen at
+	 * once. TG_DB_RETRY=0 restores the old drop-on-error behaviour.
+	 */
+	if (env("TG_DB_RETRY", "1") != "0") {
+		mysql::RetryPolicy rp;
+		rp.enabled = true;
+		rp.give_up = [this] { return db_give_up_.load(); };
+		rp.on_retry = [this](const mysql::Error &e, unsigned attempt,
+				     std::chrono::milliseconds waited) {
+			/* The first wait, then about every 30 s of one. */
+			if (attempt != 1 && attempt % 6 != 0)
+				return;
+			pr_warn(l_, "db: the database is unavailable (%d: %s);"
+				" holding the work and retrying (attempt %u,"
+				" waited %lld s)", e.code(), e.what(), attempt,
+				(long long)(waited.count() / 1000));
+		};
+		db_->setRetryPolicy(std::move(rp));
 	}
 
 	storage_dir_ = env("TG_STORAGE_DIR", "./data/storage/files");
@@ -1252,7 +1278,15 @@ int TgLoggerd::start(void)
 		registerEventApi(*api_, *events_);
 		registerStatusApi(*api_, [t = tdlib_.get()] {
 			return t->status();
-		}, [] { return blob::counters(); });
+		}, [] { return blob::counters(); }, [this] {
+			const auto rs = db_->retryStats();
+			DbStatus d;
+			d.retries = rs.retries;
+			d.given_up = rs.given_up;
+			d.failing_since = rs.failing_since;
+			d.serial_queue = serial_->size();
+			return d;
+		});
 		InternalApi::Config api_cfg;
 		api_cfg.listen = api_listen;
 		api_cfg.threads = api_threads;
@@ -1266,49 +1300,114 @@ int TgLoggerd::start(void)
 	}
 
 	pr_info(l_, "Listening for incoming messages...");
+	/* 1 s at most per call, so a stop is noticed within a second. */
 	while (!tdlib_->isStopped() && !g_tgld_stop)
-		tdlib_->loop(10);
+		tdlib_->loop(1);
 	if (g_tgld_stop)
 		pr_info(l_, "Shutdown requested; draining pending writes...");
 
 	/*
-	 * Drain before returning, in this order rather than the members'
-	 * destruction order. files_ first so its pending link jobs land in
-	 * serial_, then serial_ drains fully.
-	 * The API goes first: its handlers post to those pools and call
-	 * TDLib. Then the fetcher's reaper, which calls TDLib, and the
-	 * janitor, which may be mid-batch on db_.
+	 * The drain must end even if the database is down: after
+	 * TG_STOP_DB_WAIT_SECS, DB calls that wait for the server give up and
+	 * their jobs are dropped (and logged) as before the retry existed.
 	 */
-	/*
-	 * The contact lookup before the API, so stopping the API does not
-	 * wait out a whole remove/re-add cycle: no new lookup starts, and a
-	 * running one cuts its waits short but still re-adds its contact.
-	 */
-	if (contacts_)
-		contacts_->lookup().stop();
-	if (api_)
-		api_->stop();
-	if (fetcher_)
-		fetcher_->stop();
-	janitor_->stop();
-	if (stills_)
-		stills_->stop();
-	files_->shutdown();
-	serial_->shutdown();
-	bot_watch_->stop();
-	events_->stop();
-	/* The event loop has exited, so no more forward() calls arrive; stop the
-	 * refresh thread and drain in-flight webhook POSTs. */
-	if (discord_)
-		discord_->stop();
+	const long stop_db_wait = strtol(
+		env("TG_STOP_DB_WAIT_SECS", "20").c_str(), nullptr, 10);
+	std::mutex dl_mu;
+	std::condition_variable dl_cv;
+	bool drained = false;
+	std::thread deadline([&] {
+		std::unique_lock<std::mutex> lk(dl_mu);
+		if (dl_cv.wait_for(lk, std::chrono::seconds(stop_db_wait),
+				   [&] { return drained; }))
+			return;
+		db_give_up_ = true;
+		pr_warn(l_, "Shutdown: still draining after %ld s; database"
+			" calls that wait for the server now give up",
+			stop_db_wait);
+	});
 
+	/*
+	 * Stop in the order runShutdown() takes (Shutdown.hpp), rather than
+	 * the members' destruction order, pumping TDLib throughout so nothing
+	 * that waits for it is cut off:
+	 *
+	 *  - first everything that calls TDLib, on a helper thread, while
+	 *    this thread keeps calling loop(): the contact lookup (no new one
+	 *    starts; a running one gets its answers and re-adds its contact),
+	 *    the API, whose handlers post to the pools and call TDLib, the
+	 *    fetcher's reaper, the janitor, which may be mid-batch on db_, and
+	 *    the stills worker;
+	 *  - then TDLib is closed and pumped until it is, so the updates it
+	 *    delivers while closing are stored, not discarded;
+	 *  - then the interaction counts still held are written, and the
+	 *    pools drain: files_ first so its link jobs land in serial_, then
+	 *    serial_, then the event, bot-watch and Discord workers.
+	 *
+	 * Every phase is bounded (TG_STOP_USERS_SECS, TG_STOP_CLOSE_SECS,
+	 * and TG_STOP_DB_WAIT_SECS for a database that is down).
+	 */
+	ShutdownSteps steps;
+	steps.pump = [this] { tdlib_->loop(1); };
+	steps.stop_users = [this] {
+		if (contacts_)
+			contacts_->lookup().stop();
+		if (api_)
+			api_->stop();
+		if (fetcher_)
+			fetcher_->stop();
+		janitor_->stop();
+		if (stills_)
+			stills_->stop();
+	};
+	steps.close = [this] {
+		tdlib_->close();
+		tdlib_closed_ = true;
+	};
+	steps.closed = [this] { return tdlib_->isStopped(); };
+	steps.flush = [this] { tdlib_->flushInteractions(); };
+	steps.drain = [this] {
+		files_->shutdown();
+		serial_->shutdown();
+		bot_watch_->stop();
+		events_->stop();
+		/* No more forward() calls arrive: stop the refresh thread and
+		 * drain the webhook POSTs in flight. */
+		if (discord_)
+			discord_->stop();
+	};
+	ShutdownBounds bounds;
+	bounds.users = std::chrono::seconds(strtol(
+		env("TG_STOP_USERS_SECS", "20").c_str(), nullptr, 10));
+	bounds.close = std::chrono::seconds(strtol(
+		env("TG_STOP_CLOSE_SECS", "15").c_str(), nullptr, 10));
+	const ShutdownReport rep = runShutdown(steps, bounds);
+	pr_info(l_, "Shutdown: TDLib users stopped in %lld ms%s; TDLib closed"
+		" in %lld ms%s; interactions and queues drained in %lld ms",
+		(long long)rep.users.count(),
+		rep.users_cut ? " (cut short: TDLib closed under them)" : "",
+		(long long)rep.close.count(),
+		rep.close_timed_out ? " (not confirmed closed in time)" : "",
+		(long long)rep.flush_drain.count());
+
+	{
+		std::lock_guard<std::mutex> lk(dl_mu);
+		drained = true;
+	}
+	dl_cv.notify_all();
+	deadline.join();
+	const auto rs = db_->retryStats();
+	if (rs.retries || rs.given_up)
+		pr_info(l_, "db: %llu wait(s) for the database since start,"
+			" %llu call(s) gave up", (unsigned long long)rs.retries,
+			(unsigned long long)rs.given_up);
 	return 0;
 }
 
 int TgLoggerd::stop(void)
 {
 	pr_info(l_, "Stopping tgloggerd...");
-	if (tdlib_)
+	if (tdlib_ && !tdlib_closed_)
 		tdlib_->close();
 	return 0;
 }

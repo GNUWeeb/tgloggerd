@@ -89,6 +89,7 @@ int main(void)
 	std::mutex mtx;
 	TDLib::Status cur{ TDLib::State::Waiting, 1700000000 };
 	blob::Counters pub;
+	DbStatus dbs;
 
 	InternalApi api(nullptr);
 	registerStatusApi(api, [&] {
@@ -97,6 +98,9 @@ int main(void)
 	}, [&] {
 		std::lock_guard<std::mutex> lk(mtx);
 		return pub;
+	}, [&] {
+		std::lock_guard<std::mutex> lk(mtx);
+		return dbs;
 	});
 
 	/* A random high port; retry a few on a clash with another test. */
@@ -147,12 +151,16 @@ int main(void)
 			pub.skipped = (uint64_t)c.since + 3;
 			pub.replaced = (uint64_t)c.since + 4;
 			pub.failed = (uint64_t)c.since + 5;
+			dbs.retries = (uint64_t)c.since + 6;
+			dbs.given_up = (uint64_t)c.since + 7;
+			dbs.failing_since = c.since + 8;
+			dbs.serial_queue = (size_t)c.since + 9;
 		}
 		printf("GET /v1/status while %s\n", c.name);
 		r = get(port, "/v1/status", bearer);
 		CHECK(r.status == 200, "answers 200");
 		nlohmann::json j = nlohmann::json::parse(r.body, nullptr, false);
-		CHECK(j.is_object() && j.size() == 4, "an object of four fields");
+		CHECK(j.is_object() && j.size() == 5, "an object of five fields");
 		CHECK(j.is_object() && j.value("tdlib", "") == c.name,
 		      "tdlib names the state");
 		CHECK(j.is_object() && j.contains("since") &&
@@ -180,6 +188,14 @@ int main(void)
 		      j["store"].value("replaced", (uint64_t)0) == b + 4 &&
 		      j["store"].value("failed", (uint64_t)0) == b + 5,
 		      "store has the five publish counters");
+		CHECK(j.is_object() && j.contains("db") &&
+		      j["db"].is_object() && j["db"].size() == 4 &&
+		      j["db"].value("retries", (uint64_t)0) == b + 6 &&
+		      j["db"].value("given_up", (uint64_t)0) == b + 7 &&
+		      j["db"].value("failing_since", (int64_t)0) ==
+			      c.since + 8 &&
+		      j["db"].value("serial_queue", (uint64_t)0) == b + 9,
+		      "db has the retry counters and the queue depth");
 	}
 
 	api.stop();

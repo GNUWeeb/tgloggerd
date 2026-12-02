@@ -224,6 +224,19 @@ public:
 	/* Verify connectivity; throws std::runtime_error on failure. */
 	void ping(void);
 
+	/*
+	 * How the connection pool rides out a server restart
+	 * (mysql::RetryPolicy); set before the DB is shared.
+	 */
+	void setRetryPolicy(mysql::RetryPolicy p)
+	{
+		db_.setRetryPolicy(std::move(p));
+	}
+	mysql::Database::RetryStats retryStats(void) const
+	{
+		return db_.retryStats();
+	}
+
 	/* Load all enabled Discord webhook integrations (telegram_discord_webhooks). */
 	std::vector<DiscordWebhook> loadDiscordWebhooks(void);
 
