@@ -124,8 +124,12 @@ type Forward struct {
 
 // Edit is a version of a message before an edit.
 type Edit struct {
-	At   int64 // when the version began (unix)
-	Text string
+	At int64 // when the version began (unix)
+	// Observed is whether At is when the logger saw the version (one
+	// an edit the server hid brought in) rather than a date Telegram
+	// gave.
+	Observed bool
+	Text     string
 	// Entities are the version's text entities as stored (a JSON
 	// array, UTF-16 offsets), nil for plain text.
 	Entities    []byte
@@ -677,6 +681,7 @@ func completeMessages(ctx context.Context, db *sql.DB, group bool, ms []Message)
 					e.At = m.Date
 					if len(m.Edits) > 0 {
 						e.At = replaced[mid]
+						e.Observed = true
 					}
 				}
 				replaced[mid] = written

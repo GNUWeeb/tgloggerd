@@ -6499,6 +6499,12 @@ components:
             for one an edit the server hid brought in (no date given)
             when the logger saw it: when the version before it was
             replaced.
+        observed:
+          type: boolean
+          description: >-
+            True when `at` is when the logger saw the version (an edit
+            the server hid brought it in) rather than a date Telegram
+            gave; absent otherwise.
         text:
           type: string
         entities:

@@ -35,6 +35,16 @@ func editAts(m map[string]any) []string {
 	return out
 }
 
+// editObserved is the observed flag of each of a message's versions.
+func editObserved(m map[string]any) []bool {
+	out := []bool{}
+	for _, ed := range asList(m["edits"]) {
+		o, _ := ed.(map[string]any)["observed"].(bool)
+		out = append(out, o)
+	}
+	return out
+}
+
 func TestHiddenEditsInTheChat(t *testing.T) {
 	t.Parallel()
 	e := hiddenEditsEnv(t)
@@ -53,6 +63,14 @@ func TestHiddenEditsInTheChat(t *testing.T) {
 	if m := ms[2]; fmt.Sprint(editAts(m)) != want || m["edited_at"] != nil ||
 		m["text"] != "anyone tried the new kernel rc yet?" {
 		t.Errorf("group message 2: edits %v, edited_at %v", editAts(m), m["edited_at"])
+	}
+	// Only the version a hidden edit brought in is dated when it was
+	// seen.
+	if got := fmt.Sprint(editObserved(ms[2])); got != "[false true]" {
+		t.Errorf("group message 2: observed %s, want [false true]", got)
+	}
+	if got := fmt.Sprint(editObserved(ms[3])); got != "[false]" {
+		t.Errorf("group message 3: observed %s, want [false]", got)
 	}
 	// A visible edit is as before; an unedited message has none.
 	if m := ms[3]; len(asList(m["edits"])) != 1 || m["edited_at"] != iso(1794931200-6900) {

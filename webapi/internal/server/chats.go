@@ -241,7 +241,10 @@ type chatReplyJSON struct {
 }
 
 type editJSON struct {
-	At          string           `json:"at"`
+	At string `json:"at"`
+	// Observed: At is when the logger saw this version, not an edit
+	// date (an edit the server hid brought it in).
+	Observed    bool             `json:"observed,omitempty"`
 	Text        string           `json:"text"`
 	Entities    []textEntityJSON `json:"entities"`
 	ContentType string           `json:"content_type,omitempty"`
@@ -575,7 +578,7 @@ func (v view) reply(n names, k kinds, chatID int64, m logdb.Message) *chatReplyJ
 func (v view) edits(k kinds, m logdb.Message) []editJSON {
 	out := []editJSON{}
 	for i, e := range m.Edits {
-		out = append(out, editJSON{At: iso(e.At), Text: e.Text,
+		out = append(out, editJSON{At: iso(e.At), Observed: e.Observed, Text: e.Text,
 			Entities:    v.messageEntities(k, m, e.Text, e.Entities),
 			ContentType: chatType(e.ContentType), Media: v.media(e.ContentType, e.File, e.Extra),
 			Detail: v.editDetail(k, m, i)})

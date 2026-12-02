@@ -96,7 +96,9 @@ the content it replaced as a version stamped 0. Such a message has
 `edits[]` with `edited_at` null, and the message page's `edited` is
 true: it was edited, at a time nobody was told. A version stamped 0 is
 dated with the message's date when it is the first, and otherwise with
-when the logger saw it: when the version before it was replaced.
+when the logger saw it: when the version before it was replaced. Such
+a version has `observed: true`, so a client can say "seen" instead of
+"edited" for its time, also on a message whose other edits are dated.
 
 Each earlier version of an edited message (`edits[]`, the Edit
 schema) carries its own `detail`, built the same way from the edit
