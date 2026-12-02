@@ -454,6 +454,7 @@ def send(cfg, text):
 
 
 def main():
+    os.umask(0o077)  # cron's umask may be looser
     dry = "--dry-run" in sys.argv[1:]
     raw = load_settings()
     cfg = Settings(raw)
