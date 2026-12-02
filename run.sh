@@ -61,6 +61,48 @@ fi
 
 log() { printf '\n\033[1;32m=== %s ===\033[0m\n' "$*"; }
 
+# A stop (docker stop, a deploy recreating the container) sends SIGTERM to
+# this script, which runs as PID 1 until it execs the service. Without a
+# trap PID 1 ignores the signal, so a migration ran on until Docker killed
+# the container at the end of its stop timeout, leaving the version dirty
+# although MySQL usually finished the statement without its client. With
+# the trap the long steps run in the background (run_stoppable,
+# run_migrate) so the signal is seen at once: a build is abandoned, and a
+# running migration is told to stop after the file it is on (the runner
+# finishes the file, records a clean version and exits). Either way the
+# script then exits instead of starting the service. A stop timeout
+# shorter than that file still kills it half-way; the next start then
+# finds the version dirty and says so (check_migrations).
+STOP_REQUESTED=0
+MIGRATE_PID=
+on_stop() {
+	STOP_REQUESTED=1
+	if [ -n "$MIGRATE_PID" ]; then
+		echo "run.sh: stop requested: finishing the migration that is running, then stopping" >&2
+		kill -INT "$MIGRATE_PID" 2>/dev/null || true
+	fi
+}
+trap on_stop TERM INT
+
+# Exit if a stop was asked for while a step ran in the foreground.
+stop_if_requested() {
+	if [ "$STOP_REQUESTED" = 1 ]; then
+		echo "run.sh: stopped before starting ${MODE}" >&2
+		exit 143
+	fi
+}
+
+# Run a step that a stop may cut short, such as a build, in the
+# background and wait for it; on a stop, exit at once. What the step
+# started ends with the container (this script is its PID 1).
+run_stoppable() {
+	"$@" &
+	local pid=$! rc=0
+	wait "$pid" || rc=$?
+	stop_if_requested
+	return "$rc"
+}
+
 NPROC="$(nproc)"
 
 # Compile without starving the rest of the host. nice needs no privileges;
@@ -144,6 +186,7 @@ wait_for_mysql() {
 	local host="$1" port="$2" i
 	log "Waiting for MySQL at ${host}:${port}"
 	for i in $(seq 1 60); do
+		stop_if_requested
 		if (exec 3<>"/dev/tcp/${host}/${port}") 2>/dev/null; then
 			exec 3>&- 3<&-
 			return 0
@@ -198,13 +241,43 @@ build_dbmigrate() {
 # its environment only by its own user and root. The runner never prints
 # the password; it is masked in its output anyway, as a second line of
 # defence. Returns the runner's exit status.
+#
+# The runner runs in the background, its output through a FIFO into
+# mask, so that a stop reaches this script while it waits and on_stop
+# can tell the runner (MIGRATE_PID) to stop after its current file.
 run_migrate() {
 	local user="$1" pw="$2" host="$3" port="$4" db="$5" query="$6"
 	shift 6
+	local fifo rc=0 mpid
+	fifo="$(mktemp -d)"
+	mkfifo "${fifo}/out"
+	mask "$pw" <"${fifo}/out" &
+	mpid=$!
 	DBMIGRATE_USER="$user" DBMIGRATE_PASSWORD="$pw" \
 		DBMIGRATE_HOST="$host" DBMIGRATE_PORT="$port" \
 		DBMIGRATE_DB="$db" DBMIGRATE_QUERY="$query" \
-		"$DBMIGRATE_BIN" "$@" 2>&1 | mask "$pw"
+		"$DBMIGRATE_BIN" "$@" >"${fifo}/out" 2>&1 &
+	MIGRATE_PID=$!
+	wait_child "$MIGRATE_PID" || rc=$?
+	MIGRATE_PID=
+	wait_child "$mpid" || true
+	rm -rf "${fifo:?}"
+	return "$rc"
+}
+
+# wait_child <pid>: wait for a child to end and return its status. A
+# trapped signal interrupts wait (status above 128) while the child
+# still runs; wait again then.
+wait_child() {
+	local rc
+	while :; do
+		rc=0
+		wait "$1" || rc=$?
+		if [ "$rc" -gt 128 ] && kill -0 "$1" 2>/dev/null; then
+			continue
+		fi
+		return "$rc"
+	done
 }
 
 # A migration's DDL waits for its table's metadata lock behind any open
@@ -239,10 +312,12 @@ check_migrations() {
 		recovery_hint "$what"
 		exit 1
 	fi
+	stop_if_requested
 }
 
 # apply_migrations <what> <user> <password> <host> <port> <database>
-# <dir>: apply the pending migrations, saying which first.
+# <dir>: apply the pending migrations, saying which first. A stop while
+# they run lets the running file finish (on_stop), then exits.
 apply_migrations() {
 	local what="$1" out rc=0
 	shift
@@ -259,6 +334,10 @@ apply_migrations() {
 	fi
 	rc=0
 	run_migrate "${@:1:5}" "$MIGRATE_QUERY" -path "$6" up || rc=$?
+	if [ "$STOP_REQUESTED" = 1 ]; then
+		echo "run.sh: stopped after the running migration; the others are applied at the next start" >&2
+		exit 143
+	fi
 	if [ "$rc" -ne 0 ]; then
 		recovery_hint "$what"
 		exit "$rc"
@@ -360,7 +439,7 @@ daemon)
 	# --target tgloggerd, not everything: build/ also holds discordd, which
 	# this container neither runs nor needs, and building it here would
 	# make the daemon depend on discordd's own dependencies.
-	build_locked build "cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --target tgloggerd -j${NPROC}"
+	run_stoppable build_locked build "cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --target tgloggerd -j${NPROC}"
 
 	apply_migrations daemon "${tg_db[@]}" migrations
 	apply_web_grants
@@ -387,7 +466,7 @@ web)
 
 	log "Building tgloggerd_web (this compiles Drogon on the first run and is slow)"
 	prepare_build_dir web/build
-	build_cmd "cmake -S web -B web/build -DCMAKE_BUILD_TYPE=Release && cmake --build web/build -j${NPROC}"
+	run_stoppable build_cmd "cmake -S web -B web/build -DCMAKE_BUILD_TYPE=Release && cmake --build web/build -j${NPROC}"
 
 	apply_migrations web "${web_db[@]}" web/migrations
 
