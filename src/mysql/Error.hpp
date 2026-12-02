@@ -57,6 +57,8 @@ public:
 	 */
 	bool transient(void) const
 	{
+		if (in_doubt_)
+			return false;
 		if (connectionLost())
 			return true;
 		switch (code_) {
@@ -73,9 +75,31 @@ public:
 		}
 	}
 
+	/* See CommitInDoubt. */
+	bool inDoubt(void) const { return in_doubt_; }
+
+protected:
+	bool		in_doubt_ = false;
+
 private:
 	int		code_;
 	std::string	sqlstate_;
+};
+
+/*
+ * The connection was lost while a COMMIT was on its way: the server may
+ * have made the transaction durable and gone before its answer arrived.
+ * Running the transaction again could apply it twice, so this is never
+ * transient() and no retry policy re-runs it; the caller learns that one
+ * write may be lost, never that it may be doubled.
+ */
+class CommitInDoubt : public Error {
+public:
+	CommitInDoubt(const std::string &msg, int code, std::string sqlstate)
+		: Error(msg, code, std::move(sqlstate))
+	{
+		in_doubt_ = true;
+	}
 };
 
 /*

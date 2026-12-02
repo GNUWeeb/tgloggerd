@@ -11,7 +11,9 @@
 #include <cppconn/resultset_metadata.h>
 #include <cppconn/exception.h>
 
+#include <ctime>
 #include <stdexcept>
+#include <thread>
 
 namespace mysql {
 
@@ -39,9 +41,10 @@ void bind_param(sql::PreparedStatement *ps, unsigned idx, const Param &p)
  */
 class ScopedConnection {
 public:
-	ScopedConnection(ConnectionPool &pool)
+	ScopedConnection(ConnectionPool &pool,
+			 std::unique_ptr<sql::Connection> conn)
 		: pool_(pool)
-		, conn_(pool.acquire())
+		, conn_(std::move(conn))
 	{
 	}
 
@@ -157,6 +160,124 @@ Database::Database(const Config &cfg)
 
 Database::~Database(void) = default;
 
+void Database::setRetryPolicy(RetryPolicy policy)
+{
+	policy_ = std::move(policy);
+}
+
+Database::RetryStats Database::retryStats(void) const
+{
+	RetryStats s;
+	s.retries = retries_.load();
+	s.given_up = given_up_.load();
+	s.failing_since = failing_since_.load();
+	return s;
+}
+
+/*
+ * A call's retries nest (a whole transaction re-run around a connection that
+ * waits to open): count a call that gave up once, at whichever level gave up
+ * first.
+ */
+namespace {
+thread_local bool t_gave_up = false;
+thread_local int t_depth = 0;
+
+struct CallDepth {
+	CallDepth(void)
+	{
+		if (t_depth++ == 0)
+			t_gave_up = false;
+	}
+	~CallDepth(void) { t_depth--; }
+};
+} /* namespace */
+
+/*
+ * Before a retry: count it, report it, and sleep the backoff, in 100 ms steps
+ * so give_up can end the wait. False when give_up says to stop, in which
+ * case the caller throws the error it has.
+ */
+bool Database::waitBeforeRetry(const Error &e, unsigned attempt,
+			       std::chrono::steady_clock::time_point start,
+			       std::chrono::milliseconds &backoff)
+{
+	using namespace std::chrono;
+	if (policy_.give_up && policy_.give_up()) {
+		if (!t_gave_up)
+			given_up_++;
+		t_gave_up = true;
+		return false;
+	}
+	retries_++;
+	int64_t none = 0;
+	failing_since_.compare_exchange_strong(none, (int64_t)time(nullptr));
+	if (policy_.on_retry)
+		policy_.on_retry(e, attempt, duration_cast<milliseconds>(
+						     steady_clock::now() - start));
+	const auto until = steady_clock::now() + backoff;
+	while (steady_clock::now() < until) {
+		if (policy_.give_up && policy_.give_up()) {
+			if (!t_gave_up)
+				given_up_++;
+			t_gave_up = true;
+			return false;
+		}
+		std::this_thread::sleep_for(std::min<milliseconds>(
+			milliseconds(100), duration_cast<milliseconds>(
+				until - steady_clock::now()) + milliseconds(1)));
+	}
+	backoff = std::min(backoff * 2, policy_.max_backoff);
+	return true;
+}
+
+/*
+ * Borrow a connection. With a retry policy, a failure to open one is
+ * retried: nothing was sent, so nothing can apply twice.
+ */
+std::unique_ptr<sql::Connection> Database::acquire(void)
+{
+	CallDepth depth;
+	const auto start = std::chrono::steady_clock::now();
+	auto backoff = policy_.first_backoff;
+	for (unsigned attempt = 1;; attempt++) {
+		try {
+			auto c = pool_.acquire();
+			if (attempt > 1)
+				failing_since_ = 0;
+			return c;
+		} catch (const Error &e) {
+			if (!policy_.enabled || !e.transient() ||
+			    !waitBeforeRetry(e, attempt, start, backoff))
+				throw;
+		}
+	}
+}
+
+/*
+ * Run @fn, re-running all of it on a transient error when the policy is on.
+ * For reads and whole transactions only (see RetryPolicy).
+ */
+template <class F>
+auto Database::retrying(bool whole, F &&fn) -> decltype(fn())
+{
+	CallDepth depth;
+	const auto start = std::chrono::steady_clock::now();
+	auto backoff = policy_.first_backoff;
+	for (unsigned attempt = 1;; attempt++) {
+		try {
+			auto r = fn();
+			if (attempt > 1)
+				failing_since_ = 0;
+			return r;
+		} catch (const Error &e) {
+			if (!whole || !policy_.enabled || !e.transient() ||
+			    !waitBeforeRetry(e, attempt, start, backoff))
+				throw;
+		}
+	}
+}
+
 uint64_t Database::execute(const std::string &sql,
 			   const std::vector<Param> &params)
 {
@@ -168,7 +289,7 @@ uint64_t Database::execute(const std::string &sql,
 	 * the pool -- and the error surfaced; the caller's next write runs on a
 	 * healthy connection acquire() has validated.
 	 */
-	ScopedConnection conn(pool_);
+	ScopedConnection conn(pool_, acquire());
 	try {
 		return do_execute(conn.get(), sql, params);
 	} catch (const Error &e) {
@@ -182,7 +303,7 @@ uint64_t Database::insert(const std::string &sql,
 			  const std::vector<Param> &params)
 {
 	/* Same reasoning as execute(): discard on loss, do not re-run a write. */
-	ScopedConnection conn(pool_);
+	ScopedConnection conn(pool_, acquire());
 	try {
 		return do_insert(conn.get(), sql, params);
 	} catch (const Error &e) {
@@ -202,61 +323,38 @@ std::vector<Row> Database::query(const std::string &sql,
 	 * itself; the retry gets a healthy connection, and a second loss is
 	 * surfaced rather than looped on.
 	 */
-	for (int attempt = 0; ; attempt++) {
-		ScopedConnection conn(pool_);
-		try {
-			return do_query(conn.get(), sql, params);
-		} catch (const Error &e) {
-			if (!e.connectionLost())
-				throw;
-			conn.discard();
-			if (attempt >= 1)
-				throw;
+	return retrying(true, [&] {
+		for (int attempt = 0; ; attempt++) {
+			ScopedConnection conn(pool_, acquire());
+			try {
+				return do_query(conn.get(), sql, params);
+			} catch (const Error &e) {
+				if (!e.connectionLost())
+					throw;
+				conn.discard();
+				if (attempt >= 1)
+					throw;
+			}
 		}
-	}
+	});
 }
 
 void Database::transaction(const std::function<void(Transaction &)> &fn)
 {
-	ScopedConnection conn(pool_);
+	/* Re-run as a whole on a transient error, with a retry policy. */
+	retrying(true, [&] {
+		transactionOnce(fn);
+		return 0;
+	});
+}
+
+void Database::transactionOnce(const std::function<void(Transaction &)> &fn)
+{
+	ScopedConnection conn(pool_, acquire());
 	sql::Connection *c = conn.get();
 
-	try {
-		c->setAutoCommit(false);
-		Transaction txn(c);
-		fn(txn);
-		c->commit();
-		c->setAutoCommit(true);
-	} catch (const Error &e) {
-		if (e.connectionLost()) {
-			/*
-			 * The connection dropped mid-transaction; the server
-			 * has already rolled the transaction back, and
-			 * rollback() here would only fail again. Discard the
-			 * dead connection rather than pool it, and do not
-			 * retry -- replaying a multi-statement unit is the
-			 * caller's decision, not ours.
-			 */
-			conn.discard();
-			throw;
-		}
-		try {
-			c->rollback();
-			c->setAutoCommit(true);
-		} catch (...) {
-			/* See below: unknown state, never pool it. */
-			conn.discard();
-		}
-		throw;
-	} catch (sql::SQLException &e) {
-		/* From setAutoCommit() or commit() themselves. */
-		const Error err(std::string("MySQL transaction failed: ") +
-				e.what(), e.getErrorCode(), e.getSQLState());
-		if (err.connectionLost()) {
-			/* Lost during commit/setAutoCommit: same handling. */
-			conn.discard();
-			throw err;
-		}
+	/* Roll back after a failure; a connection in an unknown state goes. */
+	auto rollback = [&] {
 		try {
 			c->rollback();
 			c->setAutoCommit(true);
@@ -272,16 +370,72 @@ void Database::transaction(const std::function<void(Transaction &)> &fn)
 			 */
 			conn.discard();
 		}
+	};
+
+	/* 1. The statements. Nothing is committed if this fails. */
+	try {
+		c->setAutoCommit(false);
+		Transaction txn(c);
+		fn(txn);
+	} catch (const Error &e) {
+		if (e.connectionLost()) {
+			/*
+			 * The connection dropped mid-transaction; the server
+			 * has already rolled the transaction back, and
+			 * rollback() here would only fail again. Discard the
+			 * dead connection rather than pool it.
+			 */
+			conn.discard();
+			throw;
+		}
+		rollback();
+		throw;
+	} catch (sql::SQLException &e) {
+		/* From setAutoCommit(false) itself. */
+		const Error err(std::string("MySQL transaction failed: ") +
+				e.what(), e.getErrorCode(), e.getSQLState());
+		if (err.connectionLost())
+			conn.discard();
+		else
+			rollback();
 		throw err;
 	} catch (...) {
-		try {
-			c->rollback();
-			c->setAutoCommit(true);
-		} catch (...) {
-			/* Same as above: unknown state, never pool it. */
-			conn.discard();
-		}
+		rollback();
 		throw;
+	}
+
+	/*
+	 * 2. The commit. A refusal (the server rolled it back) is an ordinary
+	 * error. A lost connection is in doubt: the commit may have become
+	 * durable before the answer was lost, so it is never retried.
+	 */
+	try {
+		c->commit();
+	} catch (sql::SQLException &e) {
+		const std::string msg = std::string("MySQL commit failed: ") +
+					e.what();
+		const Error err(msg, e.getErrorCode(), e.getSQLState());
+		if (err.connectionLost()) {
+			conn.discard();
+			throw CommitInDoubt("MySQL commit outcome unknown (the"
+					    " connection was lost during COMMIT;"
+					    " not retried): " +
+					    std::string(e.what()),
+					    e.getErrorCode(), e.getSQLState());
+		}
+		rollback();
+		throw err;
+	}
+
+	/*
+	 * 3. Committed. A failure to restore autocommit changes nothing about
+	 * that, so it is not an error to the caller; the connection, in an
+	 * unknown state, is not pooled.
+	 */
+	try {
+		c->setAutoCommit(true);
+	} catch (...) {
+		conn.discard();
 	}
 }
 
