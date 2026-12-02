@@ -868,9 +868,10 @@ idempotent:
     marks it deleted (meta.deleted_on_recheck), and a later copy of it
     clears deleted_at again, without a version row or a newer edit
     date. So the indexer keeps, in the state, the rows whose documents
-    it wrote as deleted on a recheck (rechecked, at most 1000 per
+    it wrote as deleted on a recheck (rechecked, at most 10000 per
     table, the oldest let go first), and every reconcile reads them
-    again, writes the ones back and drops them from the list. A state
+    again, a batch at a time, writes the ones back and drops them
+    from the list. A state
     from before the list fills it once from the table, through
     deleted_at's index; a message brought back before that is not
     found this way.
