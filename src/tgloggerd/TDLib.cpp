@@ -3,6 +3,7 @@
  * Copyright (C) 2026 Ammar Faizi <ammarfaizi2@gnuweeb.org>
  */
 #include <tgloggerd/TDLib.hpp>
+#include <tgloggerd/FileIds.hpp>
 #include <tgloggerd/MessageIds.hpp>
 #include <tgloggerd/MessageExtract.hpp>
 #include <tgloggerd/EmojiExtract.hpp>
@@ -742,7 +743,8 @@ struct TDLib::Impl {
 	std::function<void(int32_t)>	file_batch_begin_;
 	std::function<void(int32_t)>	file_batch_end_;
 	std::function<std::optional<models::KnownFile>(const std::string &,
-						       const std::string &)>
+						       const std::string &,
+						       uint64_t)>
 						file_lookup_;
 	std::function<void(const MessageFileLink &)>	message_file_link_handler_;
 	std::function<void(const FileMeta &)>		file_meta_handler_;
@@ -1083,6 +1085,7 @@ struct TDLib::Impl {
 				int64_t offset_message_id,
 				int32_t offset_topic_id, int pages);
 	void ingest_message_file(PendingMsgFile ref, const td_api::file &file);
+	std::optional<models::KnownFile> lookup_known_file(const td_api::file &f);
 	void emit_message_file(const PendingMsgFile &ref, const td_api::file &f);
 	bool record_without_download(int64_t chat_id, const td_api::file &f);
 	void emit_file_meta(const PendingMsgFile &ref, const td_api::file &f,
@@ -2540,8 +2543,7 @@ void TDLib::Impl::maybe_store_link_preview(int64_t chat_id,
 	 * unless only its metadata is known and this chat stores bytes. */
 	if (file_lookup_ && message_file_link_handler_ && img->remote_ &&
 	    (!img->remote_->id_.empty() || !img->remote_->unique_id_.empty())) {
-		auto fid = file_lookup_(img->remote_->id_,
-					img->remote_->unique_id_);
+		auto fid = lookup_known_file(*img);
 		if (fid.has_value() && (!fid->meta_only || no_download)) {
 			message_file_link_handler_(MessageFileLink{
 				ref.chat_id, ref.message_id, ref.is_group,
@@ -3000,7 +3002,7 @@ void TDLib::Impl::ingest_message_file(PendingMsgFile ref,
 	const bool no_download = record_without_download(ref.chat_id, *f);
 	if (file_lookup_ && message_file_link_handler_ && f->remote_ &&
 	    (!f->remote_->id_.empty() || !f->remote_->unique_id_.empty())) {
-		auto fid = file_lookup_(f->remote_->id_, f->remote_->unique_id_);
+		auto fid = lookup_known_file(*f);
 		if (fid.has_value() && (!fid->meta_only || no_download)) {
 			MessageFileLink lk{ ref.chat_id, ref.message_id,
 					    ref.is_group, ref.is_link_preview,
@@ -3560,6 +3562,24 @@ void TDLib::Impl::refetch_group_info(int64_t chat_id)
 }
 
 /*
+ * The recorded row for file @f (file_lookup_), by its remote id, unique id
+ * and size. A file object whose unique id names another document than its
+ * remote id is logged: TDLib has handed over such objects, and the unique
+ * id then is another file's (FileIndex::find does not match by it).
+ */
+std::optional<models::KnownFile>
+TDLib::Impl::lookup_known_file(const td_api::file &f)
+{
+	const std::string &rid = f.remote_->id_, &uid = f.remote_->unique_id_;
+	if (fileIdsDisagree(rid, uid))
+		pr_debug(l_, "file %d: unique id %s names document %lld, remote"
+			 " id %s names %lld", f.id_, uid.c_str(),
+			 (long long)*uniqueDocId(uid), rid.c_str(),
+			 (long long)*remoteDocId(rid));
+	return file_lookup_(rid, uid, f.size_ > 0 ? (uint64_t)f.size_ : 0);
+}
+
+/*
  * Point @owner_id at the files row already recorded for photo @f, if there is
  * one, and return true; the caller then does not download it. A row recorded
  * without its bytes counts only with @meta_ok (the photo is not to be
@@ -3574,7 +3594,7 @@ bool TDLib::Impl::link_known_photo(int64_t owner_id, bool is_group,
 	if (f.remote_->id_.empty() && f.remote_->unique_id_.empty())
 		return false;
 
-	auto known = file_lookup_(f.remote_->id_, f.remote_->unique_id_);
+	auto known = lookup_known_file(f);
 	if (!known.has_value() || (known->meta_only && !meta_ok))
 		return false;
 
@@ -4735,7 +4755,7 @@ void TDLib::setFileEmitBatchHandlers(std::function<void(int32_t)> begin,
 
 void TDLib::setFileLookup(
 	std::function<std::optional<models::KnownFile>(
-		const std::string &, const std::string &)> cb)
+		const std::string &, const std::string &, uint64_t)> cb)
 {
 	impl_->file_lookup_ = std::move(cb);
 }

@@ -116,6 +116,7 @@ add_executable(tgloggerd
 	src/tgloggerd/FetchState.hpp
 	src/tgloggerd/FileFetcher.cpp
 	src/tgloggerd/FileFetcher.hpp
+	src/tgloggerd/FileIds.hpp
 	src/tgloggerd/FileIndex.hpp
 	src/tgloggerd/ChatRef.cpp
 	src/tgloggerd/ChatRef.hpp
@@ -438,6 +439,37 @@ target_compile_options(file_ext_db_test PRIVATE -Wall -Wextra)
 target_link_libraries(file_ext_db_test PRIVATE connector-jdbc
 	nlohmann_json::nlohmann_json Threads::Threads)
 
+# Which row a file goes to when a row with its unique id exists
+# (models/File.cpp), against a throwaway MySQL with every migration
+# applied (TGL_TEST_MYSQL_* as community_db_test); not part of the
+# default build:
+#   cmake --build build --target file_unique_db_test && build/file_unique_db_test
+add_executable(file_unique_db_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/file_unique_db_test.cpp
+	src/tgloggerd/DB.cpp
+	${TGLOGGERD_MODEL_SOURCES}
+	src/mysql/ConnectionPool.cpp
+	src/mysql/Database.cpp)
+target_include_directories(file_unique_db_test PRIVATE src)
+target_compile_options(file_unique_db_test PRIVATE -Wall -Wextra)
+target_link_libraries(file_unique_db_test PRIVATE connector-jdbc
+	nlohmann_json::nlohmann_json Threads::Threads)
+
+# Which messages are linked to another message's file (DB.cpp), against
+# a throwaway MySQL with every migration applied (TGL_TEST_MYSQL_* as
+# community_db_test); not part of the default build:
+#   cmake --build build --target shared_file_db_test && build/shared_file_db_test
+add_executable(shared_file_db_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/shared_file_db_test.cpp
+	src/tgloggerd/DB.cpp
+	${TGLOGGERD_MODEL_SOURCES}
+	src/mysql/ConnectionPool.cpp
+	src/mysql/Database.cpp)
+target_include_directories(shared_file_db_test PRIVATE src)
+target_compile_options(shared_file_db_test PRIVATE -Wall -Wextra)
+target_link_libraries(shared_file_db_test PRIVATE connector-jdbc
+	nlohmann_json::nlohmann_json Threads::Threads)
+
 # ContactLookup over a fake Telegram and journal; not part of the
 # default build:
 #   cmake --build build --target contact_lookup_test && build/contact_lookup_test
@@ -466,6 +498,22 @@ target_include_directories(janitor_db_test PRIVATE src)
 target_compile_options(janitor_db_test PRIVATE -Wall -Wextra)
 target_link_libraries(janitor_db_test PRIVATE connector-jdbc
 	OpenSSL::Crypto nlohmann_json::nlohmann_json Threads::Threads)
+
+# The document a TDLib file id names (FileIds.hpp); not part of the
+# default build:
+#   cmake --build build --target file_ids_test && build/file_ids_test
+add_executable(file_ids_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/file_ids_test.cpp)
+target_include_directories(file_ids_test PRIVATE src)
+target_compile_options(file_ids_test PRIVATE -Wall -Wextra)
+
+# Which recorded row the in-memory file index (FileIndex.hpp) links a
+# file to; not part of the default build:
+#   cmake --build build --target file_index_test && build/file_index_test
+add_executable(file_index_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/file_index_test.cpp)
+target_include_directories(file_index_test PRIVATE src)
+target_compile_options(file_index_test PRIVATE -Wall -Wextra)
 
 # The TDLib message id helpers (MessageIds.hpp); not part of the default
 # build:

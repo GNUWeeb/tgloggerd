@@ -224,6 +224,51 @@ static const char *message_table(bool is_group)
 	return is_group ? "telegram_group_messages" : "telegram_private_messages";
 }
 
+std::string DB::sharedFileSql(bool is_group)
+{
+	const std::string t = message_table(is_group);
+	const std::string p = is_group ? "group" : "private";
+	/*
+	 * The files whose messages disagree are found first, through the
+	 * (content_type, date) index, then the later messages of each
+	 * through the file_id key (STRAIGHT_JOIN: on a small table the
+	 * optimizer would rather scan the messages). A missing key gives
+	 * NULL, which COUNT(DISTINCT) leaves out, so a message without the
+	 * detail is not compared.
+	 */
+	return "SELECT m.chat_id, m.message_id, m.content_type"
+	       " FROM (SELECT file_id, MIN(id) AS first_id"
+	       " FROM " + t + " FORCE INDEX (idx_" + p + "_messages_ctype_date)"
+	       " WHERE content_type IN ('photo', 'video', 'animation',"
+	       " 'video_note', 'voice', 'audio') AND file_id IS NOT NULL"
+	       " GROUP BY file_id"
+	       " HAVING COUNT(DISTINCT JSON_EXTRACT(content_extra,"
+	       " '$.duration')) > 1"
+	       " OR COUNT(DISTINCT JSON_EXTRACT(content_extra, '$.width'),"
+	       " JSON_EXTRACT(content_extra, '$.height')) > 1) b"
+	       " STRAIGHT_JOIN " + t + " m FORCE INDEX (fk_" + p +
+	       "_messages_file)"
+	       " ON m.file_id = b.file_id AND m.id > b.first_id"
+	       " WHERE m.deleted_at IS NULL"
+	       " ORDER BY m.chat_id, m.message_id";
+}
+
+std::vector<DB::SharedFileMessage> DB::listMessagesSharingAnotherFile(void)
+{
+	std::vector<SharedFileMessage> out;
+	for (bool is_group : { true, false }) {
+		auto rows = db_.query(sharedFileSql(is_group));
+		for (const auto &r : rows) {
+			if (!r[0].has_value() || !r[1].has_value())
+				continue;
+			out.push_back({ std::stoll(*r[0]), std::stoll(*r[1]),
+					is_group ? "group" : "private",
+					r[2].value_or("") });
+		}
+	}
+	return out;
+}
+
 /*
  * The recheck's reads name the (chat_id, message_id) unique key: left to
  * itself the optimizer can take the deleted_at key (a ref on NULL, which

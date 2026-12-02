@@ -52,6 +52,14 @@ struct KnownFile {
 	 * stored should still download it, which fills the row in.
 	 */
 	bool		meta_only = false;
+	/*
+	 * The document the row's remote id names (remoteDocId), if it could
+	 * be read, and the row's file size (0: unknown). A row found only by
+	 * unique id is taken as a file only when these agree with it
+	 * (uniqueMatchHolds).
+	 */
+	std::optional<int64_t>	doc_id{};
+	uint64_t	file_size = 0;
 };
 
 /*

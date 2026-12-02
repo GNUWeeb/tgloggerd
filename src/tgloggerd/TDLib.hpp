@@ -391,15 +391,16 @@ public:
 	/*
 	 * Predicate used before downloading a file (message media, a link
 	 * preview image, a user's or group's photo): given the file's remote
-	 * id and unique id (either may be empty), return the existing
-	 * telegram_files row if it is already recorded, so the file can be
-	 * linked without a re-download. The unique id matters: the same file
-	 * often comes back under a different remote id, in another message or
-	 * in a later updateUser or getChat. Runs on the loop thread.
+	 * id, unique id (either may be empty) and size (0: unknown), return
+	 * the existing telegram_files row if it is already recorded, so the
+	 * file can be linked without a re-download. The unique id matters:
+	 * the same file often comes back under a different remote id, in
+	 * another message or in a later updateUser or getChat. Runs on the
+	 * loop thread.
 	 */
 	void setFileLookup(
 		std::function<std::optional<models::KnownFile>(
-			const std::string &, const std::string &)> cb);
+			const std::string &, const std::string &, uint64_t)> cb);
 
 	/*
 	 * Set the callback invoked to link a message to a file that is already

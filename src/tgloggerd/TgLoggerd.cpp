@@ -382,6 +382,46 @@ int TgLoggerd::start(void)
 		}
 	}
 	/*
+	 * Opt-in, one-off repair of messages linked to another message's
+	 * file (DB::listMessagesSharingAnotherFile): each is re-fetched
+	 * through the relink queue, which links its own file. "dry" only
+	 * counts them. A repaired message is not listed again, so a pass a
+	 * restart cuts short resumes; one TDLib can no longer return is
+	 * tried again on every start while this is on.
+	 */
+	const std::string shared = env("TG_RELINK_SHARED_FILES_ON_START", "0");
+	if (shared != "0") {
+		try {
+			auto list = db_->listMessagesSharingAnotherFile();
+			std::map<std::string, size_t> by;
+			for (const auto &m : list)
+				by[std::string(m.table) + " " +
+				   m.content_type]++;
+			for (const auto &[k, n] : by)
+				pr_info(l_, "relink shared files%s: %zu %s"
+					" message(s)", shared == "dry"
+					? " (dry run)" : "", n, k.c_str());
+			if (shared == "dry") {
+				pr_info(l_, "relink shared files (dry run): %zu"
+					" message(s) would be re-fetched",
+					list.size());
+			} else {
+				std::vector<std::pair<int64_t, int64_t>> msgs;
+				msgs.reserve(list.size());
+				for (const auto &m : list)
+					msgs.emplace_back(m.chat_id,
+							  m.message_id);
+				pr_info(l_, "relink shared files: re-fetching"
+					" %zu message(s) linked to another"
+					" message's file", msgs.size());
+				tdlib_->relinkMessageMedia(std::move(msgs));
+			}
+		} catch (const std::exception &e) {
+			pr_error(l_, "relink shared files: could not list"
+				 " messages: %s", e.what());
+		}
+	}
+	/*
 	 * Opt-in, one-off repair of rows stored before content
 	 * classification: messages kept as 'unknown', service messages
 	 * without their detail, and rich messages stored before their
@@ -1040,9 +1080,10 @@ int TgLoggerd::start(void)
 		[this](int32_t fid) { store_holds_.release(fid, false); });
 	/* Loop-thread predicate: is this file already recorded? */
 	tdlib_->setFileLookup([this](const std::string &tg_file_id,
-				     const std::string &tg_unique_id)
+				     const std::string &tg_unique_id,
+				     uint64_t size)
 			      -> std::optional<models::KnownFile> {
-		return known_files_.find(tg_file_id, tg_unique_id);
+		return known_files_.find(tg_file_id, tg_unique_id, size);
 	});
 	/* Point a user or group at an already-stored photo. */
 	tdlib_->setPhotoLinkHandler([this](const PhotoLink &pl) {
@@ -1734,6 +1775,7 @@ void TgLoggerd::onFileMeta(const FileMeta &m)
 		f.file_ext = ext;
 
 	models::KnownFile k = db_->upsertFileMeta(f);
+	k.file_size = f.file_size;
 	known_files_.put(m.tg_file_id, m.tg_unique_id, k);
 
 	pr_info(l_, "Recorded file without its bytes | tg_file_id=%s"
@@ -1765,6 +1807,7 @@ uint64_t TgLoggerd::recordCommunityPhoto(const std::optional<models::File> &f)
 	if (!f)
 		return 0;
 	models::KnownFile k = db_->upsertFileMeta(*f);
+	k.file_size = f->file_size;
 	known_files_.put(f->tg_file_id, f->tg_unique_id, k);
 	return k.id;
 }
@@ -1917,8 +1960,9 @@ TgLoggerd::storeDownloadedFile(const std::string &local_path,
 			matched.c_str(), (long long)file_size,
 			szec ? "(gone)" : std::to_string(bytes).c_str(),
 			local_path.c_str());
-		known_files_.put(tg_file_id, tg_unique_id,
-				 models::KnownFile{ id, row_sha256.empty() });
+		models::KnownFile k{ id, row_sha256.empty() };
+		k.file_size = f.file_size;
+		known_files_.put(tg_file_id, tg_unique_id, k);
 		return id;
 	}
 	/*
@@ -1947,8 +1991,9 @@ TgLoggerd::storeDownloadedFile(const std::string &local_path,
 				 ec.message().c_str());
 	}
 	/* Remember it so later references link instead of re-downloading. */
-	known_files_.put(tg_file_id, tg_unique_id,
-			 models::KnownFile{ id, false });
+	models::KnownFile k{ id, false };
+	k.file_size = f.file_size;
+	known_files_.put(tg_file_id, tg_unique_id, k);
 	return id;
 }
 
