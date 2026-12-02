@@ -36,10 +36,11 @@ import (
 //   - The reconcile, every Reconcile (more often while no stream
 //     delivers): the catch-up pass, then the rows deleted
 //     (deleted_at's index) and edited (the (chat_id, edit_date)
-//     indexes, a batch of chats at a time) since the last reconcile
-//     began, less a margin, and the rows with a version recorded since
-//     the last reconcile (below). It repairs what the stream missed: a
-//     disconnect, a resync, a downtime of the service.
+//     indexes, a batch of the chats with messages at a time) since the
+//     last reconcile began, less a margin, and the rows with a version
+//     recorded since the last reconcile (below). It repairs what the
+//     stream missed: a disconnect, a resync, a downtime of the
+//     service.
 //
 // An edit carries Telegram's edit date, not when the daemon logged it,
 // so an edit logged late (after an outage of the daemon) has an edit
@@ -725,9 +726,18 @@ const chatsPerProbe = 200
 
 // repairEdits rewrites the rows of t edited at or after since (Unix
 // seconds), chat by chat through the (chat_id, edit_date) index: there
-// is none on edit_date alone.
+// is none on edit_date alone. Only chats with messages are probed: for
+// groups those with a msg_count, which the daemon raises in the
+// transaction that stores each message (most groups have none).
+//
+// The versions' cursor (repairVersioned) finds the edits that change a
+// message's content; these probes are the safety net for a content
+// change with a newer edit date whose version row was not written, as
+// when the daemon finds the superseded version already recorded (it
+// refuses a duplicate) after a stale copy briefly put the older text
+// back.
 func (ix *Indexer) repairEdits(ctx context.Context, t *table, since int64) error {
-	q := hint + "id FROM telegram_groups"
+	q := hint + "id FROM telegram_groups WHERE msg_count > 0"
 	if t.scope == ScopePrivate {
 		q = hint + "DISTINCT chat_id FROM telegram_private_messages"
 	}
