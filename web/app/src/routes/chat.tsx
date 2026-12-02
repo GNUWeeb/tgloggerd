@@ -156,7 +156,7 @@ function Bubble({ m, v, isGroup, first, last, flash, onReply, tag, chat }: { m: 
 						{editList.more}
 						{editList.shown.map((e, i) => (
 							<div key={`${i}:${e.at}`}>
-								<span className="c-sub" title={seenAt(m, e) ? 'When the logger saw this version: Telegram hid the time of the edit' : undefined}>{seenAt(m, e) ? 'seen ' : ''}{hm(e.at, v)}{e.content_type && e.content_type !== m.content_type ? ` . was ${contentLabel(e.content_type)}` : ''}</span>
+								<span className="c-sub" title={seenAt(e) ? 'When the logger saw this version: Telegram hid the time of the edit' : undefined}>{seenAt(e) ? 'seen ' : ''}{hm(e.at, v)}{e.content_type && e.content_type !== m.content_type ? ` . was ${contentLabel(e.content_type)}` : ''}</span>
 								{e.media && <EditMedia m={e.media} type={e.content_type ?? m.content_type} />}
 								{e.text && !richPage(e.detail) ? <div><RichText text={e.text} entities={e.entities} chat={chat} /></div> : !e.media && !e.detail && <div className="c-sub">(no text)</div>}
 								{e.detail && <EditDetail d={e.detail} text={e.text} entities={e.entities} chat={chat} v={v} />}

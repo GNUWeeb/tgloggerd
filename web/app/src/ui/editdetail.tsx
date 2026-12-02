@@ -44,14 +44,12 @@ export function EditDetail({ d, text, entities, chat, v }: { d: Detail; text: st
 	return <div className="e-detail"><KindDetail d={d} text={text} entities={entities} chat={chat} v={v} /></div>;
 }
 
-// Whether the time of version e of m is when the logger saw it rather
-// than an edit time. An edit the server hid comes with no date, so the
-// message has versions but no edited_at, and every version after the
-// first began at an edit that hid its time: its at is when the logger
-// saw the version before it replaced. With edited_at set the times are
-// left as edit times: a dated edit and later hidden ones look alike.
-export function seenAt<E>(m: { edited_at: string | null; edits: E[] }, e: E): boolean {
-	return m.edited_at === null && m.edits.indexOf(e) > 0;
+// Whether the time of version e is when the logger saw it rather than
+// an edit time: a version a hidden edit brought in, which the server
+// marks observed. A message can mix dated and hidden edits, so this is
+// per version.
+export function seenAt(e: { observed?: boolean }): boolean {
+	return e.observed === true;
 }
 
 // Versions shown before the list collapses; a live location keeps one
