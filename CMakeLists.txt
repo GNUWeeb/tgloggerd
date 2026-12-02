@@ -437,6 +437,18 @@ target_compile_options(file_ext_db_test PRIVATE -Wall -Wextra)
 target_link_libraries(file_ext_db_test PRIVATE connector-jdbc
 	nlohmann_json::nlohmann_json Threads::Threads)
 
+# ContactLookup over a fake Telegram and journal; not part of the
+# default build:
+#   cmake --build build --target contact_lookup_test && build/contact_lookup_test
+add_executable(contact_lookup_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/contact_lookup_test.cpp
+	src/tgloggerd/ContactLookup.cpp
+	src/tgloggerd/models/ContactName.cpp
+	src/tgloggerd/helpers/log.c)
+target_include_directories(contact_lookup_test PRIVATE src)
+target_compile_options(contact_lookup_test PRIVATE -Wall -Wextra)
+target_link_libraries(contact_lookup_test PRIVATE Threads::Threads)
+
 # The order and bounds of the daemon's stop over a fake TDLib; not part
 # of the default build:
 #   cmake --build build --target shutdown_test && build/shutdown_test

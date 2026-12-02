@@ -121,6 +121,14 @@ public:
 		/* How long to wait for the own name after the removal. */
 		std::chrono::milliseconds	name_wait{10000};
 		std::chrono::milliseconds	name_poll{250};
+		/*
+		 * A removal that failed on our side may still land later:
+		 * TDLib keeps the query running and resends it after a flood
+		 * wait for up to 60 s. Wait this long for it before the
+		 * contact is added back, so a late removal cannot undo the
+		 * re-add.
+		 */
+		std::chrono::milliseconds	removal_settle{90000};
 		/* A re-add hit by a flood wait this short is tried again. */
 		std::chrono::seconds		readd_max_wait{30};
 		int				readd_attempts = 3;
@@ -175,6 +183,8 @@ private:
 	/* restorePending() with mu_ held; *retry_after gets the longest wait. */
 	size_t restore_locked(int *retry_after, bool *not_ready);
 	void readd(const ContactRecord &c);
+	[[noreturn]] void removalFailed(const ContactRecord &c,
+					 const ContactError &e);
 	/* Sleep unless stopping; false if stopping. */
 	bool pause(std::chrono::milliseconds d);
 	void restore_loop(void);
