@@ -17,7 +17,15 @@
 #      password;
 #   f. while run.sh's run_migrate runs it, no /proc/<pid>/cmdline holds
 #      the password, sampled every 20 ms; the CLI, run as run.sh used to
-#      run it, is caught as a control.
+#      run it, is caught as a control;
+#   g. lock_wait_timeout in DBMIGRATE_QUERY reaches the session;
+#   h. check: lists what up would apply, and exits 3 on a dirty version,
+#      a version with no file, and the lock held by a running migration;
+#   i. a file whose first statement times out on a metadata lock is
+#      retried until the lock is free; one whose later statement times
+#      out is not, and stays dirty;
+#   j. SIGTERM lets the running file finish, records it clean and
+#      applies no more.
 #
 # The server and every tool run on an internal Docker network of their
 # own (nothing published, nothing reaches the outside) under names of
@@ -48,7 +56,7 @@ MIG_PW='m@g/r:t%41 x'
 BAD_PW='wr0ng@pw/x:y%z'
 
 cleanup() {
-	docker rm -f "$DB" >/dev/null 2>&1 || true
+	docker rm -f "$DB" "$NAME-stop" >/dev/null 2>&1 || true
 	docker network rm "$NET" >/dev/null 2>&1 || true
 	rm -rf "${WORK:?}"
 }
@@ -179,6 +187,7 @@ CREATE USER 'web_ro'@'%' IDENTIFIED BY 'unused';
 CREATE DATABASE fresh_tg; CREATE DATABASE fresh_web;
 CREATE DATABASE cli_tg; CREATE DATABASE cli_web; CREATE DATABASE half_tg;
 CREATE DATABASE dirty_tg; CREATE DATABASE sample_tg; CREATE DATABASE control_tg;
+CREATE DATABASE lwt; CREATE DATABASE chk; CREATE DATABASE retry; CREATE DATABASE stopped;
 SQL
 
 dbenv fresh_tg.env mig "$MIG_PW" fresh_tg
@@ -357,3 +366,100 @@ read -r _ r_rc r_n r_seen r_hits <<<"$(grep '^runner ' <<<"$res")"
 [ "$(sql -e 'SELECT version FROM sample_tg.schema_migrations')" = "$TG_LAST" ] ||
 	fail "the sampled run did not migrate"
 pass "runner: $r_n samples, running in $r_seen, password in none; CLI control: password in $c_hits of $c_n"
+
+# mig <dir> <version> <name> <up SQL>: a migration for the tests below.
+mig() {
+	mkdir -p "$WORK/$1"
+	printf '%s\n' "$4" >"$WORK/$1/$(printf '%06d' "$2")_$3.up.sql"
+	printf 'DO 0;\n' >"$WORK/$1/$(printf '%06d' "$2")_$3.down.sql"
+}
+
+# wait_sleeping <db>: until a DO SLEEP of the tests runs in <db>.
+wait_sleeping() {
+	local i
+	for i in $(seq 1 100); do
+		[ "$(sql -e "SELECT COUNT(*) FROM information_schema.PROCESSLIST
+			WHERE DB = '$1' AND INFO LIKE 'DO SLEEP%'")" -ge 1 ] && return 0
+		sleep 0.2
+	done
+	fail "no migration started sleeping in $1"
+}
+
+echo "== g. lock_wait_timeout"
+mig lwt 1 probe 'CREATE TABLE probe AS SELECT @@session.lock_wait_timeout AS v;'
+dbenv lwt.env mig "$MIG_PW" lwt lock_wait_timeout=7
+rc=0; out=$(dbm lwt.env -path /work/lwt up) || rc=$?
+expect "$rc" 0 "up with lock_wait_timeout" "$out"
+[ "$(sql -e 'SELECT v FROM lwt.probe')" = 7 ] || fail "lock_wait_timeout did not reach the session"
+pass "lock_wait_timeout=7 set in the migration's session"
+
+echo "== h. check"
+mig chk 1 a 'CREATE TABLE a (id INT);'
+mig chk 2 slow 'DO SLEEP(15);'
+dbenv chk.env mig "$MIG_PW" chk
+rc=0; out=$(dbm chk.env -path /work/chk check) || rc=$?
+expect "$rc" 0 "check on a fresh database" "$out"
+[ "$out" = "no version, to apply: 1 2" ] || fail "check on a fresh database said: $out"
+dbm chk.env -path /work/chk up >/dev/null
+rc=0; out=$(dbm chk.env -path /work/chk check) || rc=$?
+[ "$rc.$out" = "0.version 2, up to date" ] || fail "check up to date: exit $rc: $out"
+sql -e 'UPDATE chk.schema_migrations SET dirty = 1'
+rc=0; out=$(dbm chk.env -path /work/chk check) || rc=$?
+expect "$rc" 3 "check on a dirty version" "$out"
+grep -q 'Dirty database version 2' <<<"$out" || fail "check dirty said: $out"
+sql -e 'UPDATE chk.schema_migrations SET dirty = 0, version = 9'
+rc=0; out=$(dbm chk.env -path /work/chk check) || rc=$?
+expect "$rc" 3 "check on a database newer than the files" "$out"
+grep -q 'no migration found for version 9: the database is newer' <<<"$out" ||
+	fail "check newer said: $out"
+sql -e 'UPDATE chk.schema_migrations SET version = 1'
+dbm chk.env -path /work/chk up >/dev/null &
+pid=$!
+wait_sleeping chk
+rc=0; out=$(dbm chk.env -path /work/chk check) || rc=$?
+wait "$pid"
+expect "$rc" 3 "check while a migration runs" "$out"
+grep -q "can't acquire lock" <<<"$out" || fail "check with the lock held said: $out"
+pass "check: pending list, and exit 3 on dirty, newer and locked"
+
+echo "== i. lock wait timeout retries"
+sql -e 'CREATE TABLE retry.t (id INT); CREATE TABLE retry.u (id INT)'
+mig retry 1 first 'ALTER TABLE t ADD COLUMN c INT, ALGORITHM=INSTANT; CREATE TABLE t2 (id INT);'
+dbenv retry.env mig "$MIG_PW" retry lock_wait_timeout=1
+sql -e 'START TRANSACTION; SELECT * FROM retry.t; DO SLEEP(8); COMMIT' >/dev/null &
+pid=$!
+sleep 1
+rc=0; out=$(dbm retry.env -path /work/retry up) || rc=$?
+wait "$pid"
+expect "$rc" 0 "up through a held lock" "$out"
+grep -q 'migration 1 timed out waiting for a lock before it changed anything' <<<"$out" ||
+	fail "migration 1 was not retried: $out"
+[ "$(sql -e 'SELECT COUNT(*) FROM information_schema.COLUMNS
+	WHERE TABLE_SCHEMA = "retry" AND TABLE_NAME = "t" AND COLUMN_NAME = "c"')" = 1 ] ||
+	fail "migration 1 was not applied after the retries"
+mig retry 2 later 'CREATE TABLE t3 (id INT); ALTER TABLE u ADD COLUMN c INT, ALGORITHM=INSTANT;'
+sql -e 'START TRANSACTION; SELECT * FROM retry.u; DO SLEEP(4); COMMIT' >/dev/null &
+pid=$!
+sleep 1
+rc=0; out=$(dbm retry.env -path /work/retry up) || rc=$?
+wait "$pid"
+expect "$rc" 1 "up with a later statement timing out" "$out"
+grep -q 'timed out waiting for a lock before' <<<"$out" && fail "migration 2 was retried: $out"
+[ "$(sql -e 'SELECT version, dirty FROM retry.schema_migrations')" = "2	1" ] ||
+	fail "migration 2 did not stay dirty"
+pass "first statement retried through the lock; a later one not, left dirty"
+
+echo "== j. SIGTERM"
+mig stopped 1 slow 'DO SLEEP(4);'
+mig stopped 2 after 'CREATE TABLE after_stop (id INT);'
+dbenv stopped.env mig "$MIG_PW" stopped
+docker run --rm --name "$NAME-stop" --network "$NET" --user "$U" --env-file "$WORK/stopped.env" \
+	-v "$WORK":/work "$GO_IMAGE" /work/dbmigrate -path /work/stopped up >"$WORK/stopped.out" 2>&1 &
+pid=$!
+wait_sleeping stopped
+docker kill -s TERM "$NAME-stop" >/dev/null
+rc=0; wait "$pid" || rc=$?
+expect "$rc" 0 "up stopped with SIGTERM" "$(cat "$WORK/stopped.out")"
+[ "$(sql -e 'SELECT version, dirty FROM stopped.schema_migrations')" = "1	0" ] ||
+	fail "SIGTERM: not stopped clean after the running file: $(cat "$WORK/stopped.out")"
+pass "SIGTERM: the running file finished clean, the next not started"
