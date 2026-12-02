@@ -71,8 +71,13 @@ test('the Polls tab shows a group\'s polls with links to their messages', async 
 	await page.locator('.a-tabs').getByRole('link', { name: /^Polls/ }).click();
 	await expect(page).toHaveURL(new RegExp(`/groups/${id}/polls$`));
 	const cards = page.locator('.a-pollcard');
-	await expect(cards).toHaveCount(3);
+	await expect(cards).toHaveCount(5);
 	await expect(cards.filter({ hasText: 'Who wrote the first Linux kernel?' }).getByText(/Quiz . closed/)).toBeVisible();
+	// Counts Telegram hid are left out, not drawn as 0%.
+	const hidden = cards.filter({ hasText: 'Which shell do you use?' });
+	await expect(hidden.getByText(/^Results hidden/)).toBeVisible();
+	await expect(hidden.locator('.k-bar')).toHaveCount(0);
+	await expect(cards.filter({ hasText: 'Meetup venue?' }).getByText(/final results were not recorded/)).toBeVisible();
 	await cards.first().getByRole('link', { name: 'Message' }).click();
 	await expect(page).toHaveURL(/\/messages\/group\/\d+$/);
 	await expect(page.locator('.k-poll')).toBeVisible();

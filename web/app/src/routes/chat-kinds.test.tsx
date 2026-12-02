@@ -22,11 +22,13 @@ const show = (persona: 'superadmin' | 'member' = 'superadmin') => {
 const bubbleOf = (m: ChatMessage) => document.getElementById(`m${m.message_id}`)!;
 const find = (msgs: ChatMessage[], pick: (m: ChatMessage) => boolean) => msgs.find(pick)!;
 const detail = <K extends string>(msgs: ChatMessage[], kind: K) => find(msgs, (m) => m.detail?.kind === kind);
+// The pinned poll with its results, not the ones the logger saw only in part.
+const editorPoll = (msgs: ChatMessage[]) => find(msgs, (m) => m.detail?.kind === 'poll' && m.detail.question === 'Which editor do you use?');
 
 describe('message kinds in the chat', () => {
 	it('shows a poll with its results, a quiz\'s answer, and how many options are left out', () => {
 		const msgs = show();
-		const poll = detail(msgs, 'poll');
+		const poll = editorPoll(msgs);
 		const b = within(bubbleOf(poll));
 		expect(b.getByText('Which editor do you use?')).toBeTruthy();
 		expect(b.getByText('Anonymous poll')).toBeTruthy();
@@ -38,9 +40,35 @@ describe('message kinds in the chat', () => {
 		expect(within(bubbleOf(long)).getByText(/5 more options not shown/)).toBeTruthy();
 	});
 
+	it('shows a poll\'s options without counts when Telegram hid them, and says so', () => {
+		const msgs = show();
+		const hidden = bubbleOf(find(msgs, (m) => m.detail?.kind === 'poll' && m.detail.counts_hidden));
+		expect(hidden.querySelectorAll('.k-options li')).toHaveLength(3);
+		// Unknown, not 0: no percentages, no bars, no vote counts per option.
+		expect(hidden.textContent).not.toContain('0%');
+		expect(hidden.querySelector('.k-bar')).toBeNull();
+		expect(hidden.querySelector('.k-options li[title]')).toBeNull();
+		expect(within(hidden).getByText('37 votes')).toBeTruthy();
+		expect(within(hidden).getByText(/^Results hidden/)).toBeTruthy();
+		// A poll with its results shows them and no such note.
+		const shown = bubbleOf(editorPoll(msgs));
+		expect(shown.querySelectorAll('.k-bar')).toHaveLength(5);
+		expect(within(shown).queryByText(/^Results hidden/)).toBeNull();
+	});
+
+	it('says when a poll closed by its date has no final results recorded', () => {
+		const msgs = show();
+		const late = bubbleOf(find(msgs, (m) => m.detail?.kind === 'poll' && m.detail.results_missing));
+		expect(within(late).getByText(/closed/)).toBeTruthy();
+		expect(within(late).getByText(/final results were not recorded.*last counts seen while it was open/)).toBeTruthy();
+		// A poll stored closed has its final results.
+		const quiz = bubbleOf(find(msgs, (m) => m.detail?.kind === 'poll' && m.detail.type === 'quiz'));
+		expect(within(quiz).queryByText(/final results were not recorded/)).toBeNull();
+	});
+
 	it('shows the reactions, the counts and the pin a message was last seen with', () => {
 		const msgs = show();
-		const poll = detail(msgs, 'poll');
+		const poll = editorPoll(msgs);
 		const b = bubbleOf(poll);
 		const chips = [...b.querySelectorAll('.k-reaction')].map((c) => c.textContent);
 		expect(chips).toEqual(['👍12', '🔥5', '◆3', '2']);

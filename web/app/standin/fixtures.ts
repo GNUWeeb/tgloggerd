@@ -190,7 +190,7 @@ function messageRow(m) {
 		id: m.id, scope: m.scope, message_id: m.message_id, date: iso(m.date), chat: chatRef(m.chat),
 		sender: m.is_outgoing ? null : userSummary(s, false), content_type: ct,
 		snippet: k ? k.text || `[${ct}]` : m.content_type === 'service' ? m.text : m.text || m.media?.name || `[${m.content_type}]`,
-		forwarded: m.forward?.from ?? null, edited: !!m.edits, deleted_at: m.deleted_at ? iso(m.deleted_at) : null, ...recheckFlag(m),
+		forwarded: m.forward?.from ?? null, edited: !!m.edits || !!k?.edits, deleted_at: m.deleted_at ? iso(m.deleted_at) : null, ...recheckFlag(m),
 		...(svc ? { service_type: svc } : {}),
 	};
 }
