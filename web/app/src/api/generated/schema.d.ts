@@ -269,7 +269,7 @@ export interface paths {
          * Advanced search over one entity
          * @description The advanced search of web/docs/search-api.md: a flat chain of conditions over the entity's field registry, sorted and paged, with the rows as arrays aligned to `cols`. The same parameters and the same answer as the Drogon web's GET /v1/search/{entity}, which it ports; it is under /api/ like the rest of this service, while the Drogon pages keep calling their own until they move here.
          *
-         *     Everything is read through the request scope. Private messages do not exist (404) for a viewer who may not see private chats. The other entities' rows are limited in the query itself, so rows, totals and estimates count only what the viewer may see: a member sees the users of its visible groups by id, name, username, type and photo only (`fields` and `cols` shrink to those), and the files and messages of its visible groups. A total is the storage engine's estimate of a whole table (total_exact false) only for a viewer who sees that whole table.
+         *     Everything is read through the request scope. Private messages do not exist (404) for a viewer who may not see private chats. The other entities' rows are limited in the query itself, so rows, totals and estimates count only what the viewer may see: a member sees the users of its visible groups by id, name, username, type and photo only (`fields` and `cols` shrink to those), and the files and messages of its visible groups. A total is the storage engine's estimate of a whole table (total_exact false) only for a viewer who sees that whole table, and only when counting it failed. Group messages without conditions are counted by their groups' message counts, exactly, for every viewer.
          *
          *     String cells are HTML-escaped, as Drogon sends them; photo cells are /files/<token> URLs, or "" for none.
          */
@@ -2147,7 +2147,7 @@ export interface components {
             rows: (string | number | boolean | components["schemas"]["SearchParty"])[][];
             /** Format: int64 */
             total: number;
-            /** @description false when total is an estimate: the table's row estimate for a viewer who sees the whole table and gave no condition, or, when counting ran out of time, what the page proves (offset plus its rows, plus one when it is full). */
+            /** @description false when total is an estimate: when counting ran out of time, the table's row estimate for a viewer who sees the whole table and gave no condition, or else what the page proves (offset plus its rows, plus one when it is full). */
             total_exact: boolean;
             limit: number;
             offset: number;
@@ -2169,7 +2169,7 @@ export interface components {
             /** @enum {string} */
             used: "engine" | "mysql";
             /**
-             * @description Why MySQL answered a search with full-text conditions: asked (engine=mysql), unavailable (the engine fails or is down), timeout (it took too long), behind (the index is behind the archive), too_many_hits (a condition matches more rows than can be listed). Absent when the engine answered or there was nothing for it to answer.
+             * @description Why MySQL answered a search with full-text conditions: asked (engine=mysql), unavailable (the engine fails or is down), timeout (it took too long), behind (the index is behind the archive), too_many_hits (a condition, or all of them together, match more rows than can be listed). Absent when the engine answered or there was nothing for it to answer.
              * @enum {string}
              */
             fallback?: "asked" | "unavailable" | "timeout" | "behind" | "too_many_hits";
@@ -2293,6 +2293,7 @@ export interface components {
             content_type: components["schemas"]["ContentType"];
             snippet: string;
             forwarded: string | null;
+            /** @description The message was edited: it has an edit date, or earlier versions without one (edits the server hid, which come with no edit date). The message lists' is_edited filter counts the same messages. */
             edited: boolean;
             deleted_at: string | null;
             /** @description Present and true when the deletion was found by a recheck against Telegram (the message was gone from the stretch Telegram returned) rather than seen as it happened; then deleted_at is when the recheck found it. Absent otherwise. */
@@ -2300,8 +2301,9 @@ export interface components {
             /** @description A service message's action (chat_add_members, pin_message, ...; docs/design/message-types.md section 4.2.3), as MessageExtra.service_type gives it, so a list can label the row; null for every other row. Always sent by the message lists; optional for the message page, which gives it as MessageExtra does. */
             service_type?: string | null;
         };
-        /** @description A version of a message before an edit, from `at` until the next version (or the message as it is). */
+        /** @description A version of a message before an edit, from `at` until the next version (or the message as it is). A message whose edits the server hid has versions but no edit time (edited_at null). */
         Edit: {
+            /** @description When the version began: the message's date for the first, the edit date for one an edit with a date brought in, and for one an edit the server hid brought in (no date given) when the logger saw it: when the version before it was replaced. */
             at: string;
             text: string;
             /** @description The version's formatting; [] for plain text. */
@@ -2805,7 +2807,7 @@ export interface components {
             anonymous: boolean;
             /** @description More than one option may be chosen. */
             multiple: boolean;
-            /** @description Closed, or past its close_date: Telegram does not always send the update that closes a poll whose time ran out. */
+            /** @description Closed, or past its close_date: the logger learns of a close only when it reads the poll's message again, so the stored poll can still be open after its time ran out (see results_missing). */
             closed: boolean;
             total_voters: number;
             /** @description When it closes or closed, if a date was set. */
@@ -2823,6 +2825,10 @@ export interface components {
                 correct: boolean;
             }[];
             options_total: number;
+            /** @description The options' voters and percent are not known: Telegram hides an open poll's per-option results from an account that has not voted, so the poll counted voters (total_voters above 0) but has 0 on every option still in it. Show the options without counts or percentages, not as 0%. */
+            counts_hidden: boolean;
+            /** @description Shown closed by its close_date alone: the poll is stored open, so its final results were not recorded (yet); the results given are the last ones seen while it was open. */
+            results_missing: boolean;
         };
         /** @description A checklist; its title is the message text. */
         ChecklistDetail: {
@@ -3089,6 +3095,7 @@ export interface components {
                 snippet: string;
             } | null;
             edits: components["schemas"]["Edit"][];
+            /** @description The last edit's date; null for a message never edited, and for one whose edits the server hid (it has edits but no edit time). */
             edited_at: string | null;
             media: (components["schemas"]["MediaDetail"] & {
                 /** Format: int64 */
@@ -3171,6 +3178,7 @@ export interface components {
             } | null;
             forward: string | null;
             edits: components["schemas"]["Edit"][];
+            /** @description The last edit's date; null for a message never edited, and for one whose edits the server hid (it has edits but no edit time). */
             edited_at: string | null;
             deleted_at: string | null;
             /** @description Present and true when the deletion was found by a recheck against Telegram (the message was gone from the stretch Telegram returned) rather than seen as it happened; then deleted_at is when the recheck found it. Absent otherwise; an album message has it when all its items were deleted and one of them was found so. */
@@ -3310,7 +3318,7 @@ export interface components {
              * @description Everything in the archive; full-access viewers only.
              */
             archive_total?: number;
-            /** @description False when total is an estimate (a count that ran out of time, or the table's row estimate, as group_messages without conditions): show it as "about". Always sent by the service. */
+            /** @description False when total is an estimate (a count that ran out of time): show it as "about". Always sent by the service. */
             total_exact: boolean;
             error?: components["schemas"]["ListError"];
             /** @description The users, groups and message lists: the search fields the viewer may filter by, with their operators and whether they sort (a member's users only by id, name, username, type and photo). Absent on the files list. */
@@ -3552,7 +3560,7 @@ export interface components {
         /** @description The Files tab of an exposed group for a viewer whose scope does not see the group (getGroupFiles): the public group page's props (GroupPublicProps, public true), with no admins, history or posters, and the first page of its files beside them. */
         GroupFilesPublicProps: components["schemas"]["GroupPublicProps"] & components["schemas"]["GroupFilesPage"];
         GroupFilesPage: {
-            /** @description The kinds the group's messages carry, in the order of the enum, for the sub tabs; a kind it has none of is left out. When counting them takes too long (a large group), every kind is listed with a null count, as which are present is not known then. Counts are kept about two minutes. */
+            /** @description The kinds the group's messages carry, in the order of the enum, for the sub tabs; a kind it has none of is left out. When counting them takes too long (a large group), every kind is listed with a null count, as which are present is not known then, and the group is counted in the background: for the next ten minutes it answers null counts at once, then the background count's answer, kept ten minutes. Counts are kept about two minutes otherwise. */
             kinds: components["schemas"]["FileKindCount"][];
             /**
              * @description The kind listed.

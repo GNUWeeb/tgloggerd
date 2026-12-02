@@ -151,7 +151,7 @@ const poll = (question: string, type: 'regular' | 'quiz', opts: string[], extra 
 	return {
 		kind: 'poll', question, type, anonymous: type === 'regular', multiple: false, closed: false, total_voters: total, close_date: null, explanation: type === 'quiz' ? 'Linus wrote the first version in 1991.' : null,
 		options: opts.slice(0, 20).map((text, i) => ({ text, voters: votes[i]!, percent: Math.round((votes[i]! / total) * 100), correct: type === 'quiz' && i === 1 })),
-		options_total: opts.length, question_entities: [], explanation_entities: [], ...extra,
+		options_total: opts.length, question_entities: [], explanation_entities: [], counts_hidden: false, results_missing: false, ...extra,
 	};
 };
 
