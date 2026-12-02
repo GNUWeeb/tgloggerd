@@ -224,6 +224,44 @@ static const char *message_table(bool is_group)
 	return is_group ? "telegram_group_messages" : "telegram_private_messages";
 }
 
+/* (chat_id, message_id) pairs of @rows, skipping incomplete ones. */
+static size_t append_message_pairs(
+	const std::vector<mysql::Row> &rows,
+	std::vector<std::pair<int64_t, int64_t>> &out)
+{
+	size_t n = 0;
+	for (const auto &r : rows) {
+		if (!r[0].has_value() || !r[1].has_value())
+			continue;
+		out.emplace_back(std::stoll(*r[0]), std::stoll(*r[1]));
+		n++;
+	}
+	return n;
+}
+
+std::string DB::pollMessagesSql(bool is_group)
+{
+	const std::string p = is_group ? "group" : "private";
+	return std::string("SELECT chat_id, message_id FROM ") +
+	       message_table(is_group) +
+	       " FORCE INDEX (idx_" + p + "_messages_ctype_date)"
+	       " WHERE content_type = 'poll' AND deleted_at IS NULL"
+	       " ORDER BY chat_id, message_id";
+}
+
+std::vector<std::pair<int64_t, int64_t>>
+DB::listPollMessages(size_t *groups, size_t *privates)
+{
+	std::vector<std::pair<int64_t, int64_t>> out;
+	size_t g = append_message_pairs(db_.query(pollMessagesSql(true)), out);
+	size_t p = append_message_pairs(db_.query(pollMessagesSql(false)), out);
+	if (groups)
+		*groups = g;
+	if (privates)
+		*privates = p;
+	return out;
+}
+
 std::string DB::sharedFileSql(bool is_group)
 {
 	const std::string t = message_table(is_group);

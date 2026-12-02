@@ -382,6 +382,34 @@ int TgLoggerd::start(void)
 		}
 	}
 	/*
+	 * Opt-in, one-off: read every live poll message again
+	 * (DB::listPollMessages) through the poll queue, so polls stored
+	 * before their results were kept current get today's results, and
+	 * a closed one its final results. "dry" only counts them. Nothing
+	 * marks a poll as read, so each start re-reads them all while this
+	 * is on.
+	 */
+	const std::string polls = env("TG_REREAD_POLLS_ON_START", "0");
+	if (polls != "0") {
+		try {
+			size_t g = 0, p = 0;
+			auto msgs = db_->listPollMessages(&g, &p);
+			if (polls == "dry") {
+				pr_info(l_, "polls (dry run): %zu poll message(s)"
+					" would be read again (%zu group, %zu"
+					" private)", msgs.size(), g, p);
+			} else {
+				pr_info(l_, "polls: reading %zu poll message(s)"
+					" again (%zu group, %zu private)",
+					msgs.size(), g, p);
+				tdlib_->rereadPolls(std::move(msgs));
+			}
+		} catch (const std::exception &e) {
+			pr_error(l_, "polls: could not list poll messages: %s",
+				 e.what());
+		}
+	}
+	/*
 	 * Opt-in, one-off repair of messages linked to another message's
 	 * file (DB::listMessagesSharingAnotherFile): each is re-fetched
 	 * through the relink queue, which links its own file. "dry" only

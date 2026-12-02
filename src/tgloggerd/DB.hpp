@@ -344,6 +344,18 @@ public:
 	 * for its plan. */
 	static std::string sharedFileSql(bool is_group);
 
+	/*
+	 * The live poll messages of both tables, in (chat, message) order,
+	 * for a one-off re-read of every poll (TDLib::rereadPolls): polls
+	 * stored before their results were kept current hold the results
+	 * of whenever they were first read. @groups and @privates, when
+	 * given, get how many came from each table.
+	 */
+	std::vector<std::pair<int64_t, int64_t>>
+	listPollMessages(size_t *groups = nullptr, size_t *privates = nullptr);
+	/* The statement listPollMessages runs on one table, for its plan. */
+	static std::string pollMessagesSql(bool is_group);
+
 	/* How many rows listMessagesToRepair would return, per table and
 	 * content_type, for the dry run: ("group", "unknown") -> n, ... */
 	std::vector<std::tuple<std::string, std::string, uint64_t>>
