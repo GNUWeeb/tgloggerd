@@ -100,9 +100,23 @@ func TestQuery(t *testing.T) {
 		t.Fatalf("migrate config = %+v", mc)
 	}
 
+	if c.driverConfig().Params != nil {
+		t.Fatalf("session variables set without lock_wait_timeout: %v", c.driverConfig().Params)
+	}
+	e[envQuery] = "lock_wait_timeout=10"
+	c, err = connFromEnv(env(e))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := c.driverConfig().Params; len(p) != 1 || p["lock_wait_timeout"] != "10" {
+		t.Fatalf("lock_wait_timeout=10: params %v", p)
+	}
+
 	for _, q := range []string{
 		"tls=true", "multiStatements=false", "x-no-lock=maybe",
 		"x-statement-timeout=soon", "x-migrations-table=%zz",
+		"lock_wait_timeout=0", "lock_wait_timeout=31536001", "lock_wait_timeout=1;DROP",
+		"lock_wait_timeout=", "innodb_lock_wait_timeout=5",
 	} {
 		e := fullEnv()
 		e[envQuery] = q
