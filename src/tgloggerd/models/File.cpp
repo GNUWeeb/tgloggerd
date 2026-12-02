@@ -5,6 +5,7 @@
 #include <tgloggerd/DB.hpp>
 #include <tgloggerd/FileIds.hpp>
 
+#include <algorithm>
 #include <string>
 #include <optional>
 #include <unordered_map>
@@ -24,6 +25,9 @@ struct FileCandidates {
 	std::optional<uint64_t> by_sha256;
 	std::optional<uint64_t> by_file_id;
 	std::optional<uint64_t> by_unique_id;
+	/* The unique-id row's own remote id and size (0: unknown). */
+	std::string unique_row_file_id;
+	uint64_t unique_row_size = 0;
 	/* Candidates whose bytes were never seen (sha256 IS NULL). */
 	std::vector<uint64_t> meta_only;
 };
@@ -37,7 +41,7 @@ FileCandidates find_file_candidates(mysql::Transaction &tx,
 	 * id simply drops out of the lookup. */
 	auto rows = tx.query(
 		"SELECT id, sha256 = UNHEX(?), tg_file_id = ?,"
-		" tg_unique_id = ?, sha256 IS NULL"
+		" tg_unique_id = ?, sha256 IS NULL, tg_file_id, file_size"
 		" FROM telegram_files"
 		" WHERE sha256 = UNHEX(?) OR tg_file_id = ? OR tg_unique_id = ?",
 		{ sha256_hex, tg_file_id, tg_unique_id,
@@ -55,12 +59,48 @@ FileCandidates find_file_candidates(mysql::Transaction &tx,
 			c.by_sha256 = id;
 		if (is_true(r[2]))
 			c.by_file_id = id;
-		if (is_true(r[3]))
+		if (is_true(r[3])) {
 			c.by_unique_id = id;
+			c.unique_row_file_id = r[5].value_or("");
+			c.unique_row_size = r[6].has_value()
+				? (uint64_t)std::stoull(*r[6]) : 0;
+		}
 		if (is_true(r[4]))
 			c.meta_only.push_back(id);
 	}
 	return c;
+}
+
+/*
+ * Drop the unique-id candidate unless it is the file @f: it is when it is
+ * also the row with these bytes or with this remote id, or when
+ * uniqueMatchHolds() says so. TDLib has handed over file objects carrying
+ * another file's unique id, and matching by it alone stored or linked one
+ * file under another's row.
+ *
+ * Returns the unique id to write: none when the file's two ids name
+ * different documents, or when a row of another file holds it (the column
+ * is UNIQUE).
+ */
+mysql::Param settle_unique_candidate(FileCandidates &c, const models::File &f,
+				     uint64_t size)
+{
+	mysql::Param uid = std::monostate{};
+	if (!f.tg_unique_id.empty() &&
+	    !fileIdsDisagree(f.tg_file_id, f.tg_unique_id))
+		uid = f.tg_unique_id;
+	if (!c.by_unique_id)
+		return uid;
+	const uint64_t u = *c.by_unique_id;
+	if (c.by_sha256 == u || c.by_file_id == u ||
+	    uniqueMatchHolds(f.tg_file_id, f.tg_unique_id, size,
+			     remoteDocId(c.unique_row_file_id),
+			     c.unique_row_size))
+		return uid;
+	c.by_unique_id.reset();
+	c.meta_only.erase(std::remove(c.meta_only.begin(), c.meta_only.end(),
+				      u), c.meta_only.end());
+	return std::monostate{};
 }
 } /* namespace */
 
@@ -88,6 +128,10 @@ uint64_t DB::upsertFile(const models::File &f, std::string *row_ext,
 	 *    in and on_disk is raised;
 	 *  - else a new row is inserted.
 	 *
+	 * The row with the same unique id counts only if it is the same
+	 * document (settle_unique_candidate); else these bytes go to the
+	 * row with the same remote id or a new one, without the unique id.
+	 *
 	 * A concurrent writer can record the same file between the lookup
 	 * and the INSERT: another file-pool worker storing the same bytes,
 	 * the same message reprocessed by real time and the backfiller, or
@@ -114,6 +158,9 @@ uint64_t DB::upsertFile(const models::File &f, std::string *row_ext,
 	auto attempt = [&](mysql::Transaction &tx) {
 		FileCandidates c = find_file_candidates(tx, hex, f.tg_file_id,
 							uid);
+		const std::optional<uint64_t> uid_row = c.by_unique_id;
+		const mysql::Param set_uid =
+			settle_unique_candidate(c, f, f.file_size);
 		std::optional<uint64_t> target = c.by_sha256;
 		if (!target)
 			target = c.by_unique_id;
@@ -130,7 +177,8 @@ uint64_t DB::upsertFile(const models::File &f, std::string *row_ext,
 				" VALUES (?, ?, ?, ?, UNHEX(?), ?, ?, ?)",
 				{
 					f.tg_file_id,
-					uid,
+					uid_row ? mysql::Param(std::monostate{})
+						: set_uid,
 					f.file_type,
 					(int64_t)f.file_size,
 					hex,
@@ -148,8 +196,8 @@ uint64_t DB::upsertFile(const models::File &f, std::string *row_ext,
 		 * COALESCE keeps its value); the unique id only when no other
 		 * row holds it, or the UNIQUE key would reject the update.
 		 */
-		mysql::Param fill_uid = uid;
-		if (c.by_unique_id && *c.by_unique_id != id)
+		mysql::Param fill_uid = set_uid;
+		if (uid_row && *uid_row != id)
 			fill_uid = std::monostate{};
 		/*
 		 * A row that holds other bytes keeps them: it is not marked
@@ -224,10 +272,15 @@ models::KnownFile DB::upsertFileMeta(const models::File &f)
 		 * The unique id is the dedup key here (there are no bytes to
 		 * hash), the remote id a fallback for rows written before it
 		 * was recorded. See upsertFile for why the candidates are
-		 * looked up before writing.
+		 * looked up before writing. The row with the same unique id
+		 * counts only if it is the same document
+		 * (settle_unique_candidate).
 		 */
 		FileCandidates c = find_file_candidates(tx, no_sha,
 							f.tg_file_id, uid);
+		const std::optional<uint64_t> uid_row = c.by_unique_id;
+		const mysql::Param set_uid =
+			settle_unique_candidate(c, f, f.file_size);
 		std::optional<uint64_t> target = c.by_unique_id;
 		if (!target)
 			target = c.by_file_id;
@@ -248,7 +301,8 @@ models::KnownFile DB::upsertFileMeta(const models::File &f)
 				" accessed_at = NOW()",
 				{
 					f.tg_file_id,
-					uid,
+					uid_row ? mysql::Param(std::monostate{})
+						: set_uid,
 					f.file_type,
 					(int64_t)f.file_size,
 					ext,
@@ -256,8 +310,8 @@ models::KnownFile DB::upsertFileMeta(const models::File &f)
 				});
 		} else {
 			out.id = *target;
-			mysql::Param fill_uid = uid;
-			if (c.by_unique_id && *c.by_unique_id != out.id)
+			mysql::Param fill_uid = set_uid;
+			if (uid_row && *uid_row != out.id)
 				fill_uid = std::monostate{};
 			tx.execute(
 				"UPDATE telegram_files SET"
