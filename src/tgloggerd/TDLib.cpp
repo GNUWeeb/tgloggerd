@@ -3142,6 +3142,9 @@ constexpr int kContactPerSecond = 50;
 
 void TDLib::Impl::drain_contact_backfill(void)
 {
+	/* As drain_refetch: getUser before authorization fails. */
+	if (!is_authorized_)
+		return;
 	const time_t now = time(nullptr);
 	if (now != contacts_tick_) {
 		contacts_tick_ = now;
@@ -3509,6 +3512,14 @@ void TDLib::Impl::queue_recheck_catchup(void)
 
 void TDLib::Impl::drain_refetch(void)
 {
+	/*
+	 * Everything below sends TDLib queries, which fail before
+	 * authorization ("Initialization parameters are needed") and are
+	 * then lost: the queues were filled at startup, before TDLib was
+	 * ready. Leave them queued until it is.
+	 */
+	if (!is_authorized_ || closing_)
+		return;
 	drain_relink();
 	drain_community_full_info();
 	drain_rich_full();
