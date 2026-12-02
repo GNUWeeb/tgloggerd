@@ -116,6 +116,7 @@ add_executable(tgloggerd
 	src/tgloggerd/FetchState.hpp
 	src/tgloggerd/FileFetcher.cpp
 	src/tgloggerd/FileFetcher.hpp
+	src/tgloggerd/FileIds.hpp
 	src/tgloggerd/FileIndex.hpp
 	src/tgloggerd/ChatRef.cpp
 	src/tgloggerd/ChatRef.hpp
@@ -466,6 +467,14 @@ target_include_directories(janitor_db_test PRIVATE src)
 target_compile_options(janitor_db_test PRIVATE -Wall -Wextra)
 target_link_libraries(janitor_db_test PRIVATE connector-jdbc
 	OpenSSL::Crypto nlohmann_json::nlohmann_json Threads::Threads)
+
+# The document a TDLib file id names (FileIds.hpp); not part of the
+# default build:
+#   cmake --build build --target file_ids_test && build/file_ids_test
+add_executable(file_ids_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/file_ids_test.cpp)
+target_include_directories(file_ids_test PRIVATE src)
+target_compile_options(file_ids_test PRIVATE -Wall -Wextra)
 
 # The TDLib message id helpers (MessageIds.hpp); not part of the default
 # build:
