@@ -43,16 +43,18 @@ services:
     # whole archive with room to grow; the container limit leaves the server
     # room for its other buffers and connections.
     #
-    # Commits write the redo log and the binary log without an fsync each
-    # and flush them about once a second instead: on shared storage an
-    # fsync can take long, and every logged message commits several times.
-    # A crash of mysqld alone loses nothing; a crash of the whole host can
-    # lose about the last second of writes, and the binary log and InnoDB
-    # may then disagree about it (check a replica after such a crash).
+    # Commits write the redo log without an fsync each and flush it about
+    # once a second instead: on shared storage an fsync can take long, and
+    # every logged message commits several times. A crash of mysqld alone
+    # loses nothing; a crash of the whole host can lose about the last
+    # second of writes. The binary log is still synced at every commit, so
+    # it never holds less than a replica has received: with it relaxed
+    # too, a host crash could leave a replica with transactions the
+    # source no longer has, and the replica would stop.
     command:
       - --innodb-buffer-pool-size=8G
       - --innodb-flush-log-at-trx-commit=2
-      - --sync-binlog=0
+      - --sync-binlog=1
     mem_reservation: 1024m
     mem_limit: 12g
     volumes:
