@@ -2158,6 +2158,19 @@ void TDLib::Impl::refetch_edited_message(int64_t chat_id, int64_t message_id,
 					   build_forward_message(*msg, fm);
 					   edit_forward_handler_(fm);
 				   }
+			   } else if (obj->get_id() == td_api::error::ID) {
+				   /*
+				    * Say which message could not be read and why
+				    * ("Message not found": deleted on Telegram), so
+				    * a relink or repair pass does not skip it
+				    * without a trace.
+				    */
+				   auto &e = static_cast<const td_api::error &>(*obj);
+				   pr_info(l_, "re-fetch failed | chat_id=%lld"
+					   " msg_id=%lld: %d %s",
+					   (long long)key.first,
+					   (long long)to_server_msg_id(key.second),
+					   (int)e.code_, e.message_.c_str());
 			   }
 
 			   /* Something changed while we were asking; ask again. */
