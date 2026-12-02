@@ -474,7 +474,8 @@ the request scope applied again.
 - Any other search (an `OR`, another column, another sort) gets the
   rows the engine finds for each `text` condition as an id list, and
   MySQL counts and pages as usual. More than 10000 rows for one
-  condition cannot be listed: MySQL answers alone (`too_many_hits`).
+  condition, or 20000 for all of them, cannot be listed: MySQL answers
+  alone (`too_many_hits`).
   `facets` are not given then (`ignored`), since the engine's per-chat
   counts would not match MySQL's total.
 

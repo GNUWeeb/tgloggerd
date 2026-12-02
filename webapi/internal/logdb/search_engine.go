@@ -70,12 +70,17 @@ const (
 	FallbackUnavailable = "unavailable"   // the engine fails or is down
 	FallbackTimeout     = "timeout"       // the engine took too long
 	FallbackBehind      = "behind"        // the index is behind the archive
-	FallbackTooMany     = "too_many_hits" // a condition matches over EngineMaxIDs
+	FallbackTooMany     = "too_many_hits" // over EngineMaxIDs (EngineMaxTotalIDs) matches
 )
 
 // EngineMaxIDs is how many rows one full-text condition may match when
-// MySQL counts and pages the search (the ids way).
-const EngineMaxIDs = 10000
+// MySQL counts and pages the search (the ids way); EngineMaxTotalIDs,
+// all of them together. Beyond either MySQL answers the search alone:
+// the range optimizer would need too much memory for the lists.
+const (
+	EngineMaxIDs      = 10000
+	EngineMaxTotalIDs = 20000
+)
 
 // Backend is which backend answered a search.
 type Backend struct {
@@ -498,6 +503,7 @@ func (e *Entity) pageOnly(ctx context.Context, db *sql.DB, sc scope.Scope, req S
 // and MySQL count and page the search over those lists.
 func (e *Entity) engineIDs(ctx context.Context, db *sql.DB, sc scope.Scope, req SearchRequest,
 	p enginePlan) (*SearchResult, error) {
+	total := 0
 	for i, c := range p.match {
 		r, err := req.Engine.Query(ctx, EngineQuery{
 			Entity: e.Name, Scope: sc, Match: []string{c.V}, Text: req.Text,
@@ -506,7 +512,7 @@ func (e *Entity) engineIDs(ctx context.Context, db *sql.DB, sc scope.Scope, req 
 		if err != nil {
 			return nil, engineFailed(err)
 		}
-		if r.Total > int64(len(r.IDs)) {
+		if total += len(r.IDs); r.Total > int64(len(r.IDs)) || total > EngineMaxTotalIDs {
 			return nil, fallbackError{FallbackTooMany}
 		}
 		c.engine, c.engineIDs = true, r.IDs

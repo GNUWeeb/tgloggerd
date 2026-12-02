@@ -983,7 +983,13 @@ the same way.
     shape. A search of only text conditions and carried columns,
     ANDed, sorted by relevance or date, is paged and counted by the
     engine; any other gets an id list per text condition (at most
-    10000 rows, else MySQL alone) and is counted and paged by MySQL.
+    10000 rows, 20000 in all, else MySQL alone) and is counted and
+    paged by MySQL. When a chain of conditions confines every row to
+    its lists (all ANDed, or all lists), the count and the page read
+    the rows by primary key (an INDEX hint): left alone, the range
+    optimizer analyses a long list once per index of the table and
+    can run out of memory, losing every range. Otherwise the
+    statements get more of that memory (SET_VAR).
   - The request scope is a filter of every engine query
     (searchengine.scopeFilter: a member's granted groups as terms, an
     admin's hidden groups as must_not, private messages only for
