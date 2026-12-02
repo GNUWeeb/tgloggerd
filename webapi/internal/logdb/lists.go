@@ -21,8 +21,8 @@ import (
 // ArchiveTotal is the number of rows of the entity, for a scope that
 // sees all of them; ok is false for one that does not, which gets no
 // archive total at all. It is exact when counting fits the statement
-// time limit, the table's row estimate otherwise (always for entities
-// counted by estimate).
+// time limit (an entity's browseCount, the same query as its list's
+// total), the table's row estimate otherwise.
 func ArchiveTotal(ctx context.Context, db *sql.DB, sc scope.Scope, e *Entity) (int64, bool, error) {
 	if !e.visible(sc) {
 		return 0, false, nil
@@ -30,18 +30,21 @@ func ArchiveTotal(ctx context.Context, db *sql.DB, sc scope.Scope, e *Entity) (i
 	if cond, _ := e.filter(sc); cond != "" {
 		return 0, false, nil
 	}
-	if !e.estimateBrowse {
-		n, err := countInt(ctx, db, "SELECT /*+ MAX_EXECUTION_TIME("+
-			strconv.Itoa(statementMS)+") */ COUNT(*) FROM "+e.countFromFor(""))
-		if err == nil {
-			return n, true, nil
-		}
-		if ctx.Err() != nil {
-			return 0, false, ctx.Err()
-		}
+	q := "SELECT /*+ MAX_EXECUTION_TIME(" + strconv.Itoa(statementMS) + ") */ COUNT(*) FROM " +
+		e.countFromFor("")
+	var args []any
+	if e.browseCount != nil {
+		q, args = e.browseCount(sc)
+	}
+	n, err := countInt(ctx, db, q, args...)
+	if err == nil {
+		return n, true, nil
+	}
+	if ctx.Err() != nil {
+		return 0, false, ctx.Err()
 	}
 	var est sql.NullInt64
-	err := db.QueryRowContext(ctx, "SELECT table_rows FROM information_schema.tables "+
+	err = db.QueryRowContext(ctx, "SELECT table_rows FROM information_schema.tables "+
 		"WHERE table_schema = DATABASE() AND table_name = ?", e.countTable()).Scan(&est)
 	if err != nil {
 		return 0, false, err

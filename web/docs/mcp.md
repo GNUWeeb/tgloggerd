@@ -479,7 +479,9 @@ call. Use it instead of looping:
 ```
 
 `telegram_get_group` takes `group_ids: [...]` for the same reason, returning
-`{groups, missing_ids}` instead of a single object.
+`{groups, missing_ids}` instead of a single object. A repeated id is looked up once, in
+the order first given. Only a group that is not readable is in `missing_ids`; a statement
+that fails for a readable one (a timeout) fails the whole call with its error.
 
 ### `telegram_popular_words`
 

@@ -89,6 +89,10 @@ func respell(s schema, r *strings.Replacer) schema {
 	return out
 }
 
+// chatSenderHint has a count of a group's distinct senders read the
+// (chat_id, sender_user_id) index, in its order, and nothing else.
+const chatSenderHint = "INDEX(m idx_group_messages_chat_sender)"
+
 // groupSource is the group messages, the table every tool reads unless
 // the gate picks a private chat.
 var groupSource = newSource(msgSource{

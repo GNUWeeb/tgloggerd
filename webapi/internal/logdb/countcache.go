@@ -133,6 +133,9 @@ func queryInt(ctx context.Context, db *sql.DB, q string, args ...any) (int64, er
 }
 
 func (c *CountCache) get(ctx context.Context, db *sql.DB, q string, args []any) (int64, error) {
+	if len(args) == 0 {
+		args = nil // one key with or without an empty list
+	}
 	key := fmt.Sprintf("%p\x00%s\x00%#v", db, q, args)
 	now := time.Now()
 	c.mu.Lock()

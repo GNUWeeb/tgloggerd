@@ -37,6 +37,10 @@ constexpr int MAX_LIMIT = 200;
  * the same ceiling and a caller only has to remember one number. */
 constexpr size_t MAX_BATCH_IDS = 100;
 
+/* Has a count of a group's distinct senders read the (chat_id,
+ * sender_user_id) index, in its order, and nothing else. */
+#define CHAT_SENDER_HINT "INDEX(m idx_group_messages_chat_sender)"
+
 /*
  * A user's first or last name (c) of the telegram_users row joined as a,
  * where first and last name are the user's own, else "". For a user first
@@ -913,6 +917,14 @@ struct OrderSpec {
 	std::string keyExpr;  /* same value as a NUMBER, for the cursor */
 	std::string valExpr;  /* how a cursor value is spelled back in */
 	std::string sql;      /* the full ORDER BY */
+	/*
+	 * Relevance only: the MATCH the id selection also selects AS score,
+	 * and the decorating statement's ORDER BY (else sql), which sorts the
+	 * selected ids by that score instead of running the full-text search
+	 * a second time.
+	 */
+	std::string score;
+	std::string outer;
 	std::string extraWhere; /* narrowing this ordering requires */
 	bool asc = false;
 	bool cursorable = true;
@@ -980,6 +992,7 @@ OrderSpec parseOrder(const Json &args, const std::string &ftExpr)
 	 * skip the other.
 	 */
 	o.sql = o.col + " " + std::string(dir) + ", m.id " + dir;
+	o.outer = o.sql;
 
 	/*
 	 * A full-text search overrides all of it unless the caller asked for a
@@ -990,7 +1003,11 @@ OrderSpec parseOrder(const Json &args, const std::string &ftExpr)
 	 */
 	if (!ftExpr.empty() && !explicitOrder) {
 		o.key = "relevance";
-		o.sql = "MATCH(" + ftExpr + ") AGAINST(? IN BOOLEAN MODE) DESC";
+		o.score = "MATCH(" + ftExpr + ") AGAINST(? IN BOOLEAN MODE)";
+		o.sql = o.score + " DESC";
+		/* One evaluation of the identical MATCH; the id breaks the
+		 * decorated page's ties. */
+		o.outer = "sel.score DESC, sel.id DESC";
 		o.cursorable = false;
 	}
 	return o;
@@ -1017,7 +1034,7 @@ struct QueryReq {
 	std::string whereExtra;
 	std::vector<std::string> binds;   /* whereExtra's binds only */
 	OrderSpec order;
-	std::string orderBind;            /* relevance term, bound twice */
+	std::string orderBind;            /* relevance term: score and order */
 	Cursor cursor;
 	int limit = DEFAULT_LIMIT;
 	int offset = 0;
@@ -1034,7 +1051,8 @@ Json runMessageQuery(const drogon::orm::DbClientPtr &db, const QueryReq &q)
 	/*
 	 * Binds are positional and the inner query comes first in the SQL text,
 	 * so they are appended in exactly the order the placeholders appear:
-	 * gate, filter, cursor, inner relevance term, outer relevance term.
+	 * the relevance score's term, gate, filter, cursor, the inner ORDER
+	 * BY's relevance term.
 	 */
 	/* Applied before the page/count split, so a total counts exactly what
 	 * paging would walk. */
@@ -1065,9 +1083,11 @@ Json runMessageQuery(const drogon::orm::DbClientPtr &db, const QueryReq &q)
 	if (q.limit > 0 && !q.gate.matchesNothing) {
 		/* No timeout hint here: this is a derived table, where MySQL
 		 * ignores it. MSG_SELECT carries it for the whole statement. */
+		const std::string score = q.order.score.empty() ? "" :
+			", " + q.order.score + " AS score";
 		const std::string inner =
-			"SELECT m.id, " + q.order.keyExpr + " AS ckey "
-			"FROM telegram_group_messages m WHERE 1=1" + pageWhere +
+			"SELECT m.id, " + q.order.keyExpr + " AS ckey" + score +
+			" FROM telegram_group_messages m WHERE 1=1" + pageWhere +
 			" ORDER BY " + q.order.sql +
 			" LIMIT " + std::to_string(q.limit) +
 			" OFFSET " + std::to_string(q.offset);
@@ -1076,13 +1096,15 @@ Json runMessageQuery(const drogon::orm::DbClientPtr &db, const QueryReq &q)
 			std::string(MSG_SELECT) + ", sel.ckey "
 			"FROM (" + inner + ") sel " +
 			"JOIN telegram_group_messages m ON m.id = sel.id " +
-			MSG_JOINS + "ORDER BY " + q.order.sql;
+			MSG_JOINS + "ORDER BY " + q.order.outer;
 
-		std::vector<std::string> allBinds = pageBinds;
-		if (!q.orderBind.empty()) {
+		std::vector<std::string> allBinds;
+		if (!q.orderBind.empty())
+			allBinds.push_back(q.orderBind); /* the score */
+		allBinds.insert(allBinds.end(), pageBinds.begin(),
+				pageBinds.end());
+		if (!q.orderBind.empty())
 			allBinds.push_back(q.orderBind); /* inner ORDER BY */
-			allBinds.push_back(q.orderBind); /* outer ORDER BY */
-		}
 
 		int64_t lastId = 0;
 		std::string lastKey;
@@ -1707,6 +1729,13 @@ void add_telegram_list_groups(gwmcp::ToolRegistry &registry,
 Json run_telegram_get_group_one(const drogon::orm::DbClientPtr &db,
 				const Json &args, int64_t gidArg);
 
+/* run_telegram_get_group_one's answer for a group that is not readable,
+ * told apart from a query that failed. */
+class GroupNotFound : public ToolError {
+public:
+	using ToolError::ToolError;
+};
+
 Json run_telegram_get_group(const drogon::orm::DbClientPtr &db, const Json &args)
 {
 	/*
@@ -1725,24 +1754,36 @@ Json run_telegram_get_group(const drogon::orm::DbClientPtr &db, const Json &args
 			throw ToolError("group_ids accepts at most " +
 					std::to_string(MAX_BATCH_IDS) +
 					" ids per call");
-		Json out;
-		out["groups"] = Json::array();
-		out["missing_ids"] = Json::array();
+		/*
+		 * Each id once, in the order first given: a repeated id would
+		 * repeat every statement of the group.
+		 */
+		std::vector<int64_t> ids;
+		std::unordered_set<int64_t> seen;
 		for (const auto &v : args["group_ids"]) {
 			if (!v.is_number_integer())
 				throw ToolError("group_ids must contain "
 						"integers");
 			const int64_t g = v.get<long long>();
+			if (seen.insert(g).second)
+				ids.push_back(g);
+		}
+		Json out;
+		out["groups"] = Json::array();
+		out["missing_ids"] = Json::array();
+		for (const int64_t g : ids) {
 			/*
 			 * One unreadable id must not sink the batch, for the
 			 * same reason telegram_get_messages reports missing
 			 * ids: the caller would otherwise have to bisect to
-			 * find which id was the problem.
+			 * find which id was the problem. A query that fails
+			 * (a timeout) does, rather than call a readable group
+			 * missing.
 			 */
 			try {
 				out["groups"].push_back(
 					run_telegram_get_group_one(db, args, g));
-			} catch (const ToolError &) {
+			} catch (const GroupNotFound &) {
 				out["missing_ids"].push_back(g);
 			}
 		}
@@ -1777,7 +1818,7 @@ Json run_telegram_get_group_one(const drogon::orm::DbClientPtr &db,
 		"               FROM telegram_public_groups)",
 		{ bind });
 	if (rows.empty())
-		throw ToolError(
+		throw GroupNotFound(
 			"no readable group with id " +
 			bind + "; see "
 			"telegram_list_groups for what "
@@ -1827,10 +1868,14 @@ Json run_telegram_get_group_one(const drogon::orm::DbClientPtr &db,
 	 * (chat_id, sender_user_id) index; without it
 	 * this would scan the group's whole message
 	 * history just to size the participant list.
+	 * The hint names it: left alone the optimizer
+	 * may pick a skip scan over every sender of
+	 * the archive (sender_user_id, chat_id).
 	 */
 	auto sr = execTool(
 		db,
-		"SELECT /*+ MAX_EXECUTION_TIME(5000) */ "
+		"SELECT /*+ MAX_EXECUTION_TIME(5000) "
+		CHAT_SENDER_HINT " */ "
 		"COUNT(DISTINCT m.sender_user_id) AS n "
 		"FROM telegram_group_messages m "
 		"WHERE m.chat_id = ? "
@@ -1913,7 +1958,8 @@ void add_telegram_get_group(gwmcp::ToolRegistry &registry,
 					  "). Returns {groups, missing_ids} "
 				  "instead of a single group object; "
 				  "unreadable ids are reported rather than "
-				  "failing the batch." } } } } },
+				  "failing the batch. A repeated id is looked "
+				  "up once." } } } } },
 	};
 	t.handler = [db](const Json &args) {
 		return run_telegram_get_group(db, args);
@@ -2329,8 +2375,13 @@ Json run_telegram_list_group_senders(const drogon::orm::DbClientPtr &db, const J
 	if (args.contains("include_total") &&
 	    args["include_total"].is_boolean() &&
 	    args["include_total"].get<bool>()) {
+		/* Without a date range, from (chat_id,
+		 * sender_user_id), as the group's details
+		 * count them. */
 		const std::string csql =
-			"SELECT /*+ MAX_EXECUTION_TIME(5000) */ "
+			std::string("SELECT /*+ MAX_EXECUTION_TIME(5000)") +
+			(dr.sql.empty() ? " " CHAT_SENDER_HINT : "") +
+			" */ "
 			"COUNT(DISTINCT m.sender_user_id) AS n "
 			"FROM telegram_group_messages m "
 			"WHERE m.chat_id = ? "

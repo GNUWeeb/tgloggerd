@@ -113,3 +113,62 @@ func TestIndexerStatementsBounded(t *testing.T) {
 		}
 	}
 }
+
+// The reconcile's edit date probes ask only for chats with messages:
+// the groups without any (most of them) are not probed at all.
+func TestIndexerEditProbes(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t, testdb.Logger, "sample")
+	// 400 groups without messages beside the sample's.
+	if _, err := db.Exec("INSERT INTO telegram_groups (id, type, title) " +
+		"WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400) " +
+		"SELECT -1003000000000 - i, 'supergroup', CONCAT('empty ', i) FROM n"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := mysql.ParseDSN(db.DSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := mysql.NewConnector(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := &recorder{Connector: conn}
+	pool := sql.OpenDB(rec)
+	t.Cleanup(func() { pool.Close() })
+	ctx := context.Background()
+	ix := NewIndexer(pool, testIndex(t), nil, IndexerOptions{Log: quiet, Pause: time.Millisecond})
+	if err := ix.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Edited without an event or a version row: the probe finds it.
+	if _, err := db.Exec("UPDATE telegram_group_messages SET text = 'edited quietly', "+
+		"edit_date = ? WHERE id = 2", time.Now().Unix()); err != nil {
+		t.Fatal(err)
+	}
+	rec.mu.Lock()
+	rec.sent = nil
+	rec.mu.Unlock()
+	if err := ix.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := getDoc(t, ix.x, "g-2"); d.Text != "edited quietly" {
+		t.Errorf("g-2 not repaired: %+v", d)
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	// A statement with values is sent twice, tried and then prepared.
+	probes := map[string]bool{}
+	for _, q := range rec.sent {
+		if strings.Contains(q, "m.edit_date >= ?") {
+			probes[q] = true
+			if strings.Contains(q, "-10030000") {
+				t.Errorf("a probe asks for a group without messages: %.200s", q)
+			}
+		}
+	}
+	// One per table: the sample's few chats with messages.
+	if len(probes) != 2 {
+		t.Errorf("%d edit date probes, want 2", len(probes))
+	}
+}

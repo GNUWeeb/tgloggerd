@@ -1200,7 +1200,9 @@ paths:
         those), and the files and messages of its visible groups. A
         total is the storage engine's estimate of a whole table
         (total_exact false) only for a viewer who sees that whole
-        table.
+        table, and only when counting it failed. Group messages
+        without conditions are counted by their groups' message
+        counts, exactly, for every viewer.
 
 
         String cells are HTML-escaped, as Drogon sends them; photo
@@ -6095,9 +6097,9 @@ components:
         total_exact:
           type: boolean
           description: >-
-            false when total is an estimate: the table's row estimate
-            for a viewer who sees the whole table and gave no
-            condition, or, when counting ran out of time, what the page
+            false when total is an estimate: when counting ran out of
+            time, the table's row estimate for a viewer who sees the
+            whole table and gave no condition, or else what the page
             proves (offset plus its rows, plus one when it is full).
         limit:
           type: integer
@@ -6153,9 +6155,10 @@ components:
             Why MySQL answered a search with full-text conditions:
             asked (engine=mysql), unavailable (the engine fails or is
             down), timeout (it took too long), behind (the index is
-            behind the archive), too_many_hits (a condition matches
-            more rows than can be listed). Absent when the engine
-            answered or there was nothing for it to answer.
+            behind the archive), too_many_hits (a condition, or all of
+            them together, match more rows than can be listed). Absent
+            when the engine answered or there was nothing for it to
+            answer.
           enum: [asked, unavailable, timeout, behind, too_many_hits]
         ignored:
           type: array
@@ -8868,8 +8871,7 @@ components:
           type: boolean
           description: >-
             False when total is an estimate (a count that ran out of
-            time, or the table's row estimate, as group_messages without
-            conditions): show it as "about". Always sent by the service.
+            time): show it as "about". Always sent by the service.
         error:
           $ref: '#/components/schemas/ListError'
         fields:
@@ -9437,7 +9439,10 @@ components:
             enum, for the sub tabs; a kind it has none of is left out.
             When counting them takes too long (a large group), every
             kind is listed with a null count, as which are present is
-            not known then. Counts are kept about two minutes.
+            not known then, and the group is counted in the background:
+            for the next ten minutes it answers null counts at once,
+            then the background count's answer, kept ten minutes.
+            Counts are kept about two minutes otherwise.
           items:
             $ref: '#/components/schemas/FileKindCount'
         kind:

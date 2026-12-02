@@ -102,17 +102,24 @@ func TestMemberFilterPlans(t *testing.T) {
 			k == "idx_group_messages_sender_date" || k == "range checked"
 	}
 
-	// The group messages list and its total.
+	// The group messages list, and its total by the groups' counts
+	// alone.
 	b, err := GroupMessages.build(member, SearchRequest{Limit: 50})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, q := range map[string]string{"page": b.pageSQL, "count": b.countSQL} {
-		plan := planOf(t, db, q, b.pageArgs()...)
-		t.Logf("group messages %s: %v", name, plan)
-		if k, _ := keyOf(plan, "m"); !chatKey(k) {
-			t.Errorf("group messages %s reads m by %q, not a chat_id index: %v", name, k, plan)
-		}
+	plan := planOf(t, db, b.pageSQL, b.pageArgs()...)
+	t.Logf("group messages page: %v", plan)
+	if k, _ := keyOf(plan, "m"); !chatKey(k) {
+		t.Errorf("group messages page reads m by %q, not a chat_id index: %v", k, plan)
+	}
+	plan = planOf(t, db, b.countSQL, b.countArgs()...)
+	t.Logf("group messages count: %v", plan)
+	if _, ok := keyOf(plan, "m"); ok {
+		t.Errorf("group messages count reads the messages: %v", plan)
+	}
+	if k, _ := keyOf(plan, "g"); k != "PRIMARY" {
+		t.Errorf("group messages count reads the groups by %q: %v", k, plan)
 	}
 
 	// The users list: the user filter's two subqueries by their
@@ -121,7 +128,7 @@ func TestMemberFilterPlans(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan := planOf(t, db, b.pageSQL, b.pageArgs()...)
+	plan = planOf(t, db, b.pageSQL, b.pageArgs()...)
 	t.Logf("users page: %v", plan)
 	if k, ok := keyOf(plan, "uf_m"); !ok || !senderKey(k) && !chatKey(k) {
 		t.Errorf("user filter reads messages by %q: %v", k, plan)

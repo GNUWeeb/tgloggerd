@@ -740,10 +740,14 @@ they move.
     username, type and photo only; the other fields and columns are
     not listed and not accepted.
   - The total is exact when counting fits the 3-second statement
-    limit; otherwise, and for group_messages without conditions, it is
-    an estimate (total_exact false). The table's row estimate is used
-    only when the scope adds no condition, so it never counts rows
-    the viewer may not see. A count that runs out of time is answered
+    limit; otherwise it is an estimate (total_exact false).
+    group_messages without conditions is counted by its groups'
+    msg_count (SUM over the visible groups, exact and cheap: the
+    daemon raises msg_count in the transaction that stores a message,
+    and nothing removes message rows; a manual cleanup must lower it
+    too, and scripts/prefill_msg_count.py recounts it). The table's
+    row estimate is used only when the scope adds no condition, so it
+    never counts rows the viewer may not see. A count that runs out of time is answered
     by the estimate at once from then on, while the count cache counts
     it once in the background with a 60-second limit; its answer is
     then the exact total for ten minutes (logdb/countcache.go).
@@ -834,9 +838,15 @@ idempotent:
     minute while no stream delivers, and at once after a resync or
     dropped events: the backfill's pass over new rows, then the rows
     deleted (deleted_at's index) and edited (the (chat_id, edit_date)
-    indexes, 200 chats per query) since the last reconcile began, less
-    five minutes, and the messages with a version recorded since the
-    last reconcile. It repairs what the stream missed.
+    indexes, 200 chats per query, only chats with messages: groups
+    with a msg_count) since the last reconcile began, less five
+    minutes, and the messages with a version recorded since the last
+    reconcile. It repairs what the stream missed. The versions find
+    the edits of a message's content; the edit dates stay as the
+    safety net for a content change with a newer edit date and no
+    version row (the daemon refuses a version equal to the newest
+    one, which a stale copy that briefly put the older text back can
+    lead to).
   - Edits logged late: an edit carries Telegram's edit date, not when
     the daemon logged it, so one logged after an outage of the daemon
     can be older than the window. Every edit of a message's content
@@ -851,6 +861,16 @@ idempotent:
     found this way: deleting the index and its -state index (curl -X
     DELETE http://opensearch:9200/<name>,<name>-state from a container
     on tgnet, while the service runs or not) has it rebuilt.
+  - Messages back after a recheck: a recheck that finds a message gone
+    marks it deleted (meta.deleted_on_recheck), and a later copy of it
+    clears deleted_at again, without a version row or a newer edit
+    date. So the indexer keeps, in the state, the rows whose documents
+    it wrote as deleted on a recheck (rechecked, at most 1000 per
+    table, the oldest let go first), and every reconcile reads them
+    again, writes the ones back and drops them from the list. A state
+    from before the list fills it once from the table, through
+    deleted_at's index; a message brought back before that is not
+    found this way.
   - A repair is due from the service's start, a resync, dropped events
     or a failed reconcile until a reconcile succeeds; the state says
     so (repair_due), and searches go to MySQL ("behind") meanwhile,
@@ -963,7 +983,13 @@ the same way.
     shape. A search of only text conditions and carried columns,
     ANDed, sorted by relevance or date, is paged and counted by the
     engine; any other gets an id list per text condition (at most
-    10000 rows, else MySQL alone) and is counted and paged by MySQL.
+    10000 rows, 20000 in all, else MySQL alone) and is counted and
+    paged by MySQL. When a chain of conditions confines every row to
+    its lists (all ANDed, or all lists), the count and the page read
+    the rows by primary key (an INDEX hint): left alone, the range
+    optimizer analyses a long list once per index of the table and
+    can run out of memory, losing every range. Otherwise the
+    statements get more of that memory (SET_VAR).
   - The request scope is a filter of every engine query
     (searchengine.scopeFilter: a member's granted groups as terms, an
     admin's hidden groups as must_not, private messages only for

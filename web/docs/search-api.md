@@ -59,8 +59,10 @@ webapi/openapi.yaml. Where the two differ:
   and the files playing a role in them, see `role` below), and the
   messages of its visible groups. A sender chat the viewer may not see
   is shown as `{kind: "none", name: "(hidden)"}`. The table's row
-  estimate (`total_exact` false on a browse without conditions) is
-  only given to a viewer who sees the whole table.
+  estimate (`total_exact` false when counting a browse without
+  conditions failed) is only given to a viewer who sees the whole
+  table. Group messages without conditions are counted by their
+  groups' message counts, exactly, for every viewer.
 - `debug=1` is honoured for superadmins and admins.
 - `content_type` takes the kinds daemon migration 000034 appended
   (`video_note` to `unsupported`, docs/design/message-types.md section
@@ -472,7 +474,8 @@ the request scope applied again.
 - Any other search (an `OR`, another column, another sort) gets the
   rows the engine finds for each `text` condition as an id list, and
   MySQL counts and pages as usual. More than 10000 rows for one
-  condition cannot be listed: MySQL answers alone (`too_many_hits`).
+  condition, or 20000 for all of them, cannot be listed: MySQL answers
+  alone (`too_many_hits`).
   `facets` are not given then (`ignored`), since the engine's per-chat
   counts would not match MySQL's total.
 
@@ -554,8 +557,8 @@ columns once, and each entry in `rows` is a **positional array aligned to
     minutes old and counted again in the background when older.
   - With no conditions, the estimate is the storage engine's row estimate for
     the table (InnoDB's `table_rows`, which can be off by a fair margin).
-    `group_messages` — millions of rows — always answers a no-condition request
-    this way, without attempting the exact count at all.
+    `group_messages` without conditions is counted by the visible groups'
+    message counts instead, which is exact and fast, so it is not estimated.
   - With conditions there is no cheap estimate, so `total` is only what the
     returned page proves: `offset` + its rows, plus one when the page is full.
     It grows as you page forward; treat it as "at least".

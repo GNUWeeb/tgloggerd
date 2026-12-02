@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -158,7 +159,7 @@ func TestIndexWritesAndState(t *testing.T) {
 	}
 
 	st, err := x.LoadState(ctx)
-	if err != nil || st != (State{}) {
+	if err != nil || !reflect.DeepEqual(st, State{}) {
 		t.Fatalf("fresh state: %+v %v", st, err)
 	}
 	want := State{Group: TableState{NextID: 10, Done: true}, Private: TableState{NextID: 3},
@@ -166,7 +167,7 @@ func TestIndexWritesAndState(t *testing.T) {
 	if err := x.SaveState(ctx, want); err != nil {
 		t.Fatal(err)
 	}
-	if st, err = x.LoadState(ctx); err != nil || st != want {
+	if st, err = x.LoadState(ctx); err != nil || !reflect.DeepEqual(st, want) {
 		t.Fatalf("state: %+v %v, want %+v", st, err, want)
 	}
 }

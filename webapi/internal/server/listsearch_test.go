@@ -419,10 +419,10 @@ func TestListPageSizeAndEstimate(t *testing.T) {
 			t.Errorf("%s %s %v: per %v, want %d", c.role, c.path, c.query, p["per"], c.per)
 		}
 	}
-	// group_messages without conditions reports the table's row
-	// estimate; with one it counts.
-	if p := e.props("admin", "group_messages"); p["total_exact"] != false {
-		t.Errorf("browse estimate: %v", p["total_exact"])
+	// group_messages without conditions is counted exactly too, by
+	// its groups' message counts.
+	if p := e.props("admin", "group_messages"); p["total_exact"] != true || num(p["total"]) != 17 {
+		t.Errorf("browse: %v %v", p["total_exact"], p["total"])
 	}
 	if p := e.props("admin", "group_messages", fq(`[{"field":"chat_id","op":"=","value":"-1001000000001"}]`)...); p["total_exact"] != true || num(p["total"]) != 8 {
 		t.Errorf("counted: %v %v", p["total_exact"], p["total"])

@@ -883,10 +883,28 @@ func (e *Entity) build(sc scope.Scope, req SearchRequest) (*built, error) {
 		whereClause, countClause = " WHERE "+pageWhere, " WHERE "+countWhere
 	}
 	countFrom := e.countFromFor(where)
-	hint := "SELECT /*+ MAX_EXECUTION_TIME(" + strconv.Itoa(statementMS) + ") */ "
+	hints, inner := "MAX_EXECUTION_TIME("+strconv.Itoa(statementMS)+")", "SELECT "
+	switch any, bound := engineLists(chains); {
+	case bound:
+		// Every row is in an engine id list: read them by primary
+		// key. Otherwise the range optimizer builds the list's ranges
+		// once per index that ends in the id (all of them), and a long
+		// list overflows its memory, losing every range of the table.
+		alias, _, _ := strings.Cut(e.idCol, ".")
+		hints += " INDEX(" + alias + " PRIMARY)"
+		inner = "SELECT /*+ INDEX(" + alias + " PRIMARY) */ "
+	case any:
+		// A list ORed with another condition: the primary key cannot
+		// take every row, so give the range optimizer room instead.
+		hints += " SET_VAR(range_optimizer_max_mem_size = " + strconv.Itoa(listRangeMem) + ")"
+	}
+	hint := "SELECT /*+ " + hints + " */ "
 	b.countSQL = hint + "COUNT(*) AS n FROM " + countFrom + countClause
 	if q, a, ok := e.alone(sc, req, scopeCond); ok {
 		b.countSQL, b.count = hint+"COUNT(*) AS n FROM ("+q+") ids", append([]any{}, a...)
+	} else if n == 0 && e.browseCount != nil {
+		q, a := e.browseCount(sc)
+		b.countSQL, b.count = q, append([]any{}, a...)
 	} else if n == 0 && scopeCond != "" && e.filterCount != nil {
 		q, a := e.filterCount(sc)
 		b.countSQL, b.count = hint+"COUNT(*) AS n FROM ("+q+") ids", append([]any{}, a...)
@@ -904,7 +922,7 @@ func (e *Entity) build(sc scope.Scope, req SearchRequest) (*built, error) {
 			// are sorted by them in full: find the page's ids with a
 			// narrow query first, and only then read their columns
 			// (whose subqueries would otherwise run for every user).
-			b.pageSQL = hint + sel + " FROM " + e.from + " JOIN (SELECT u.id AS page_id FROM " +
+			b.pageSQL = hint + sel + " FROM " + e.from + " JOIN (" + inner + "u.id AS page_id FROM " +
 				e.from + whereClause + " ORDER BY " + sortExpr + " " + b.order + tiebreak +
 				" LIMIT " + strconv.Itoa(b.limit) + " OFFSET " + strconv.Itoa(b.offset) +
 				") page ON page.page_id = u.id ORDER BY " + sortExpr + " " + b.order + tiebreak
@@ -922,6 +940,37 @@ func (e *Entity) build(sc scope.Scope, req SearchRequest) (*built, error) {
 		return nil, errors.New("search: placeholders and values differ")
 	}
 	return b, nil
+}
+
+// listRangeMem is the range optimizer's memory for a search whose engine
+// id lists do not bound every row (engineLists): enough for
+// EngineMaxTotalIDs ids over every index of the table.
+const listRangeMem = 64 << 20
+
+// engineLists is whether the search's chains hold an engine id list
+// (any), and whether one chain confines every row to its lists
+// (bound): its connectors are all AND and it holds a list, or each of
+// its conditions is a list. The chains are ANDed together, so one such
+// chain is enough.
+func engineLists(chains [][]Cond) (any, bound bool) {
+	for _, ch := range chains {
+		allAnd, allLists, has := true, true, false
+		for i, c := range ch {
+			if i < len(ch)-1 && c.N != "AND" {
+				allAnd = false
+			}
+			if c.engine {
+				has = true
+			} else {
+				allLists = false
+			}
+		}
+		if has {
+			any = true
+			bound = bound || allAnd || allLists
+		}
+	}
+	return any, bound
 }
 
 func (b *built) countArgs() []any {
@@ -1015,12 +1064,10 @@ func searchSQL(ctx context.Context, db *sql.DB, sc scope.Scope, e *Entity, req S
 
 	// The count only feeds the pager, so it never fails the request:
 	// when it fails or runs out of time, the total is estimated below.
-	if b.filtered || !e.estimateBrowse {
-		if n, err := countInt(ctx, db, b.countSQL, b.countArgs()...); err == nil {
-			res.Total, res.TotalExact = n, true
-		} else if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
+	if n, err := countInt(ctx, db, b.countSQL, b.countArgs()...); err == nil {
+		res.Total, res.TotalExact = n, true
+	} else if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 
 	rs, err := db.QueryContext(ctx, b.pageSQL, b.pageArgs()...)

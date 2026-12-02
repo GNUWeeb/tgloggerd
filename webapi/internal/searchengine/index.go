@@ -64,6 +64,10 @@ type Doc struct {
 	ContentType string `json:"content_type"`
 	Outgoing    bool   `json:"outgoing"`
 	Text        string `json:"text"`
+	// Rechecked: deleted because a recheck against Telegram found the
+	// message gone (meta.deleted_on_recheck), so it may come back. The
+	// indexer's, not in the document.
+	Rechecked bool `json:"-"`
 }
 
 // DocID is the document id of a row: the scope's letter and the row
@@ -430,6 +434,20 @@ type TableState struct {
 	// EditID is the last row of the table's versions (its _edits
 	// table) whose message the reconcile has read again.
 	EditID int64 `json:"edit_id"`
+	// Rechecked are the rows, in id order, whose documents say deleted
+	// because a recheck found the message gone: such a message can come
+	// back, and the daemon then clears deleted_at without a version row
+	// or a newer edit date, so nothing else would bring the reconcile
+	// to it when its event is lost (Indexer.repairRestored).
+	Rechecked []int64 `json:"rechecked,omitempty"`
+	// RecheckedSeeded: Rechecked has been read from the table once; a
+	// state from before the list existed has not.
+	RecheckedSeeded bool `json:"rechecked_seeded,omitempty"`
+}
+
+// empty is whether t records no progress.
+func (t TableState) empty() bool {
+	return t.NextID == 0 && !t.Done && t.EditID == 0 && len(t.Rechecked) == 0 && !t.RecheckedSeeded
 }
 
 // State is the indexer's progress, the state index's one document.
@@ -455,8 +473,7 @@ type State struct {
 
 // fresh is whether s records no progress: a new index's state.
 func (s State) fresh() bool {
-	s.IndexUUID, s.RepairDue = "", false
-	return s == State{}
+	return s.Group.empty() && s.Private.empty() && s.SyncedAt == 0 && s.ReconciledAt == 0
 }
 
 // table is the state of one scope's table.

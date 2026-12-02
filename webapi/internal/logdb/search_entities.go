@@ -8,6 +8,7 @@ package logdb
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"tgloggerd/webapi/internal/scope"
@@ -38,9 +39,10 @@ type Entity struct {
 	defOrder  string
 	fields    []Field
 	cols      []Col
-	// estimateBrowse: a search without conditions is never counted
-	// exactly; it reports the table's row estimate (millions of rows).
-	estimateBrowse bool
+	// browseCount is the count of a search without conditions, a
+	// query answering one number within the scope, read without the
+	// entity's table (millions of rows); nil counts through the WHERE.
+	browseCount func(sc scope.Scope) (string, []any)
 	// filter is the scope's condition over the entity's rows, with
 	// its values; "" when the scope sees every row.
 	filter func(sc scope.Scope) (string, []any)
@@ -851,6 +853,20 @@ var PrivateMessages = &Entity{
 	},
 }
 
+// groupMessagesTotal is the query of how many group messages the scope
+// sees: the sum of their groups' msg_count. It is exact: the daemon
+// raises a group's msg_count in the transaction that stores each of
+// its messages, every message's chat has a group row (a foreign key),
+// and no code removes message rows. Anything that ever does (a manual
+// cleanup) must lower msg_count with it; scripts/prefill_msg_count.py
+// recounts it. One query text for the lists, their archive total and
+// the dashboard, so the count cache answers them all at once.
+func groupMessagesTotal(sc scope.Scope) (string, []any) {
+	gcond, gargs := sc.GroupFilter("g.id")
+	return "SELECT /*+ MAX_EXECUTION_TIME(" + strconv.Itoa(statementMS) + ") */ " +
+		"SUM(g.msg_count) AS n FROM telegram_groups g WHERE " + gcond, gargs
+}
+
 // GroupMessages are the groups' messages, limited by GroupFilter. Only
 // indexed columns are searchable through the API: the table holds
 // millions of rows.
@@ -878,10 +894,10 @@ var GroupMessages = &Entity{
 		"(SELECT gu.username FROM telegram_group_usernames gu " +
 		"WHERE gu.group_id = m.sender_chat_id AND gu.kind='active' " +
 		"ORDER BY gu.position LIMIT 1) AS sg_username, " + kindSummaryCols,
-	idCol:          "m.id",
-	defSort:        "m.date",
-	defOrder:       "DESC",
-	estimateBrowse: true,
+	idCol:       "m.id",
+	defSort:     "m.date",
+	defOrder:    "DESC",
+	browseCount: groupMessagesTotal,
 	fields: []Field{
 		col("text", "m.text", FullText, "Text", OpMatch, false),
 		enum(col("content_type", "m.content_type", Enum, "Content type", enumOps, false),
