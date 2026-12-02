@@ -91,3 +91,35 @@ func TestHiddenEditsOnTheMessagePage(t *testing.T) {
 		}
 	}
 }
+
+// The message lists count such a message as edited, in their rows and
+// their is_edited filter.
+func TestHiddenEditsInTheLists(t *testing.T) {
+	t.Parallel()
+	e := newSearchEnvOpts(t, searchOpts{fixtures: []string{"hidden_edits"}})
+	for _, c := range []struct {
+		list, value string
+		total       int64
+		ids         string
+	}{
+		{"group_messages", "yes", 2, "3,2"},
+		{"private_messages", "yes", 1, "3"},
+		{"private_messages", "no", 5, "4,2,1,6,5"},
+	} {
+		p := e.props("superadmin", c.list, "f",
+			`[{"field":"is_edited","op":"is","value":"`+c.value+`"}]`)
+		wantList(t, c.list+" "+c.value, p, c.total, c.ids)
+		for _, r := range p["rows"].([]any) {
+			if r := r.(map[string]any); r["edited"] != (c.value == "yes") {
+				t.Errorf("%s %s: row %v edited %v", c.list, c.value, r["id"], r["edited"])
+			}
+		}
+	}
+	p := e.props("superadmin", "group_messages", "f",
+		`[{"field":"is_edited","op":"is","value":"no"}]`)
+	for _, r := range p["rows"].([]any) {
+		if id := js(r.(map[string]any)["id"]); id == "2" || id == "3" {
+			t.Errorf("not edited: row %s", id)
+		}
+	}
+}

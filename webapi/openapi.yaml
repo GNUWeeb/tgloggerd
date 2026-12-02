@@ -6460,6 +6460,11 @@ components:
           type: [string, 'null']
         edited:
           type: boolean
+          description: >-
+            The message was edited: it has an edit date, or earlier
+            versions without one (edits the server hid, which come
+            with no edit date). The message lists' is_edited filter
+            counts the same messages.
         deleted_at:
           type: [string, 'null']
         deleted_on_recheck:
