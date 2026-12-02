@@ -887,6 +887,9 @@ func (e *Entity) build(sc scope.Scope, req SearchRequest) (*built, error) {
 	b.countSQL = hint + "COUNT(*) AS n FROM " + countFrom + countClause
 	if q, a, ok := e.alone(sc, req, scopeCond); ok {
 		b.countSQL, b.count = hint+"COUNT(*) AS n FROM ("+q+") ids", append([]any{}, a...)
+	} else if n == 0 && e.browseCount != nil {
+		q, a := e.browseCount(sc)
+		b.countSQL, b.count = q, append([]any{}, a...)
 	} else if n == 0 && scopeCond != "" && e.filterCount != nil {
 		q, a := e.filterCount(sc)
 		b.countSQL, b.count = hint+"COUNT(*) AS n FROM ("+q+") ids", append([]any{}, a...)
@@ -1015,12 +1018,10 @@ func searchSQL(ctx context.Context, db *sql.DB, sc scope.Scope, e *Entity, req S
 
 	// The count only feeds the pager, so it never fails the request:
 	// when it fails or runs out of time, the total is estimated below.
-	if b.filtered || !e.estimateBrowse {
-		if n, err := countInt(ctx, db, b.countSQL, b.countArgs()...); err == nil {
-			res.Total, res.TotalExact = n, true
-		} else if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
+	if n, err := countInt(ctx, db, b.countSQL, b.countArgs()...); err == nil {
+		res.Total, res.TotalExact = n, true
+	} else if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 
 	rs, err := db.QueryContext(ctx, b.pageSQL, b.pageArgs()...)
