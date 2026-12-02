@@ -271,6 +271,9 @@ public:
 	 */
 	std::vector<std::pair<int64_t, int64_t>> listMediaMessagesWithoutFile(void);
 
+	/* The statement listMediaMessagesWithoutFile runs, for its plan. */
+	static std::string mediaWithoutFileSql(void);
+
 	/*
 	 * The live messages stored before content classification whose kind
 	 * or detail is missing: content_type 'unknown', or a service message,

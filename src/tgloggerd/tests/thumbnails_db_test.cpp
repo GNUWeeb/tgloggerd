@@ -260,6 +260,26 @@ int main()
 		CHECK(uq, "message files read by their unique keys");
 	}
 
+	printf("plan of the relink selection:\n");
+	{
+		auto rows = raw.query("EXPLAIN FORMAT=TRADITIONAL " +
+				      DB::mediaWithoutFileSql());
+		std::map<std::string, std::set<std::string>> by;
+		for (const auto &r : rows)
+			if (r.size() >= 7)
+				by[r[2].value_or("NULL")].insert(
+					r[6].value_or("NULL") + "/" +
+					r[4].value_or("NULL"));
+		for (const auto &[tab, ps] : by)
+			for (const auto &p : ps)
+				printf("  %s: %s\n", tab.c_str(), p.c_str());
+		CHECK(by["telegram_group_messages"] == std::set<std::string>(
+			      { "idx_group_messages_ctype_date/range" }) &&
+		      by["telegram_private_messages"] == std::set<std::string>(
+			      { "idx_private_messages_ctype_date/range" }),
+		      "both message tables read by content_type, not deleted_at");
+	}
+
 	cleanup(raw);
 	if (g_failures) {
 		printf("%d check(s) failed\n", g_failures);

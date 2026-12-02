@@ -57,17 +57,30 @@ std::vector<DiscordWebhook> DB::loadDiscordWebhooks(void)
 	return out;
 }
 
-std::vector<std::pair<int64_t, int64_t>> DB::listMediaMessagesWithoutFile(void)
+/*
+ * The relink selection. The rows come off the (content_type, date) index,
+ * forced: left to itself MySQL takes the deleted_at index (deleted_at IS NULL
+ * matches nearly every row) or intersects it with the file_id one, and reads
+ * almost the whole table through the primary key, where the media kinds are
+ * a small part of it.
+ */
+std::string DB::mediaWithoutFileSql(void)
 {
 	static const char *media =
 		"('photo','video','document','audio','voice','sticker','animation')";
-	auto rows = db_.query(
-		std::string("SELECT chat_id, message_id FROM telegram_group_messages"
-			    " WHERE file_id IS NULL AND deleted_at IS NULL"
-			    " AND content_type IN ") + media +
-		" UNION ALL SELECT chat_id, message_id FROM telegram_private_messages"
-		" WHERE file_id IS NULL AND deleted_at IS NULL"
-		" AND content_type IN " + media);
+	return std::string("SELECT chat_id, message_id FROM telegram_group_messages"
+			   " FORCE INDEX (idx_group_messages_ctype_date)"
+			   " WHERE file_id IS NULL AND deleted_at IS NULL"
+			   " AND content_type IN ") + media +
+	       " UNION ALL SELECT chat_id, message_id FROM telegram_private_messages"
+	       " FORCE INDEX (idx_private_messages_ctype_date)"
+	       " WHERE file_id IS NULL AND deleted_at IS NULL"
+	       " AND content_type IN " + media;
+}
+
+std::vector<std::pair<int64_t, int64_t>> DB::listMediaMessagesWithoutFile(void)
+{
+	auto rows = db_.query(mediaWithoutFileSql());
 
 	std::vector<std::pair<int64_t, int64_t>> out;
 	out.reserve(rows.size());
@@ -87,6 +100,8 @@ std::vector<std::pair<int64_t, int64_t>> DB::listMediaMessagesWithoutFile(void)
  */
 static std::string repair_where(void)
 {
+	/* Each disjunct constrains content_type, so the (content_type, date)
+	 * index can serve the selection; keep it so when adding one. */
 	return " WHERE deleted_at IS NULL AND ((tdlib_type IS NULL"
 	       " AND content_type IN ('unknown','service'))"
 	       " OR (content_type = 'rich'"
