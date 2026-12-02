@@ -543,7 +543,12 @@ func (t *telegram) messageRow(r row, o *rowOpts) map[string]any {
 // with a text match, has no cursor, a score not being a position.
 type orderSpec struct {
 	key, col, keyExpr, valExpr, sql, extraWhere string
-	asc, cursorable                             bool
+	// score is the relevance's MATCH, selected as score by the id
+	// selection; outer is the decorating statement's order, which
+	// sorts the selected ids again by their score rather than run the
+	// full-text search a second time.
+	score, outer    string
+	asc, cursorable bool
 }
 
 func parseOrder(args map[string]any, ftExpr string) (orderSpec, error) {
@@ -582,11 +587,16 @@ func parseOrder(args map[string]any, ftExpr string) (orderSpec, error) {
 	}
 	// The row id breaks ties, so a cursor neither repeats nor skips.
 	o.sql = o.col + " " + dir + ", m.id " + dir
+	o.outer = o.sql
 	// A text match without an explicit order goes by relevance, which
-	// the full-text index serves in order so LIMIT stops early.
+	// the full-text index serves in order so LIMIT stops early. The
+	// selection hands its score on (one evaluation of the identical
+	// MATCH), and the id breaks the decorated page's ties.
 	if ftExpr != "" && !explicit {
 		o.key = "relevance"
-		o.sql = "MATCH(" + ftExpr + ") AGAINST(? IN BOOLEAN MODE) DESC"
+		o.score = "MATCH(" + ftExpr + ") AGAINST(? IN BOOLEAN MODE)"
+		o.sql = o.score + " DESC"
+		o.outer = "sel.score DESC, sel.id DESC"
 		o.cursorable = false
 	}
 	return o, nil
@@ -597,7 +607,7 @@ type queryReq struct {
 	whereExtra   string
 	binds        []any // whereExtra's
 	order        orderSpec
-	orderBind    string // the relevance term, bound twice
+	orderBind    string // the relevance term: the score's, and the order's
 	cursor       cursor
 	limit        int
 	offset       int
@@ -635,7 +645,11 @@ func (t *telegram) runMessageQuery(ctx context.Context, q *queryReq) (map[string
 
 	src := q.gate.src
 	if q.limit > 0 && !q.gate.nothing {
-		inner := "SELECT m.id, " + q.order.keyExpr + " AS ckey " +
+		score := ""
+		if q.order.score != "" {
+			score = ", " + q.order.score + " AS score"
+		}
+		inner := "SELECT m.id, " + q.order.keyExpr + " AS ckey" + score + " " +
 			"FROM " + src.table + " m WHERE 1=1" + pageWhere +
 			" ORDER BY " + q.order.sql +
 			" LIMIT " + strconv.Itoa(q.limit) +
@@ -643,10 +657,16 @@ func (t *telegram) runMessageQuery(ctx context.Context, q *queryReq) (map[string
 		stmt := src.selectCols + ", sel.ckey " +
 			"FROM (" + inner + ") sel " +
 			"JOIN " + src.table + " m ON m.id = sel.id " +
-			src.joins + "ORDER BY " + q.order.sql
-		all := append([]any{}, pageBinds...)
+			src.joins + "ORDER BY " + q.order.outer
+		// In the order of the placeholders: the score's term, the
+		// selection's WHERE, its ORDER BY's term.
+		var all []any
 		if q.orderBind != "" {
-			all = append(all, q.orderBind, q.orderBind)
+			all = append(all, q.orderBind)
+		}
+		all = append(all, pageBinds...)
+		if q.orderBind != "" {
+			all = append(all, q.orderBind)
 		}
 		rows, err := execTool(ctx, t.db, stmt, all, queryFailed)
 		if err != nil {

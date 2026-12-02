@@ -917,6 +917,14 @@ struct OrderSpec {
 	std::string keyExpr;  /* same value as a NUMBER, for the cursor */
 	std::string valExpr;  /* how a cursor value is spelled back in */
 	std::string sql;      /* the full ORDER BY */
+	/*
+	 * Relevance only: the MATCH the id selection also selects AS score,
+	 * and the decorating statement's ORDER BY (else sql), which sorts the
+	 * selected ids by that score instead of running the full-text search
+	 * a second time.
+	 */
+	std::string score;
+	std::string outer;
 	std::string extraWhere; /* narrowing this ordering requires */
 	bool asc = false;
 	bool cursorable = true;
@@ -984,6 +992,7 @@ OrderSpec parseOrder(const Json &args, const std::string &ftExpr)
 	 * skip the other.
 	 */
 	o.sql = o.col + " " + std::string(dir) + ", m.id " + dir;
+	o.outer = o.sql;
 
 	/*
 	 * A full-text search overrides all of it unless the caller asked for a
@@ -994,7 +1003,11 @@ OrderSpec parseOrder(const Json &args, const std::string &ftExpr)
 	 */
 	if (!ftExpr.empty() && !explicitOrder) {
 		o.key = "relevance";
-		o.sql = "MATCH(" + ftExpr + ") AGAINST(? IN BOOLEAN MODE) DESC";
+		o.score = "MATCH(" + ftExpr + ") AGAINST(? IN BOOLEAN MODE)";
+		o.sql = o.score + " DESC";
+		/* One evaluation of the identical MATCH; the id breaks the
+		 * decorated page's ties. */
+		o.outer = "sel.score DESC, sel.id DESC";
 		o.cursorable = false;
 	}
 	return o;
@@ -1021,7 +1034,7 @@ struct QueryReq {
 	std::string whereExtra;
 	std::vector<std::string> binds;   /* whereExtra's binds only */
 	OrderSpec order;
-	std::string orderBind;            /* relevance term, bound twice */
+	std::string orderBind;            /* relevance term: score and order */
 	Cursor cursor;
 	int limit = DEFAULT_LIMIT;
 	int offset = 0;
@@ -1038,7 +1051,8 @@ Json runMessageQuery(const drogon::orm::DbClientPtr &db, const QueryReq &q)
 	/*
 	 * Binds are positional and the inner query comes first in the SQL text,
 	 * so they are appended in exactly the order the placeholders appear:
-	 * gate, filter, cursor, inner relevance term, outer relevance term.
+	 * the relevance score's term, gate, filter, cursor, the inner ORDER
+	 * BY's relevance term.
 	 */
 	/* Applied before the page/count split, so a total counts exactly what
 	 * paging would walk. */
@@ -1069,9 +1083,11 @@ Json runMessageQuery(const drogon::orm::DbClientPtr &db, const QueryReq &q)
 	if (q.limit > 0 && !q.gate.matchesNothing) {
 		/* No timeout hint here: this is a derived table, where MySQL
 		 * ignores it. MSG_SELECT carries it for the whole statement. */
+		const std::string score = q.order.score.empty() ? "" :
+			", " + q.order.score + " AS score";
 		const std::string inner =
-			"SELECT m.id, " + q.order.keyExpr + " AS ckey "
-			"FROM telegram_group_messages m WHERE 1=1" + pageWhere +
+			"SELECT m.id, " + q.order.keyExpr + " AS ckey" + score +
+			" FROM telegram_group_messages m WHERE 1=1" + pageWhere +
 			" ORDER BY " + q.order.sql +
 			" LIMIT " + std::to_string(q.limit) +
 			" OFFSET " + std::to_string(q.offset);
@@ -1080,13 +1096,15 @@ Json runMessageQuery(const drogon::orm::DbClientPtr &db, const QueryReq &q)
 			std::string(MSG_SELECT) + ", sel.ckey "
 			"FROM (" + inner + ") sel " +
 			"JOIN telegram_group_messages m ON m.id = sel.id " +
-			MSG_JOINS + "ORDER BY " + q.order.sql;
+			MSG_JOINS + "ORDER BY " + q.order.outer;
 
-		std::vector<std::string> allBinds = pageBinds;
-		if (!q.orderBind.empty()) {
+		std::vector<std::string> allBinds;
+		if (!q.orderBind.empty())
+			allBinds.push_back(q.orderBind); /* the score */
+		allBinds.insert(allBinds.end(), pageBinds.begin(),
+				pageBinds.end());
+		if (!q.orderBind.empty())
 			allBinds.push_back(q.orderBind); /* inner ORDER BY */
-			allBinds.push_back(q.orderBind); /* outer ORDER BY */
-		}
 
 		int64_t lastId = 0;
 		std::string lastKey;
