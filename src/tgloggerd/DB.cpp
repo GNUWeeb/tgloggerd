@@ -6,6 +6,7 @@
 
 #include <string>
 #include <cstdint>
+#include <iterator>
 #include <stdexcept>
 
 namespace tgloggerd {
@@ -76,6 +77,54 @@ std::string DB::mediaWithoutFileSql(void)
 	       " FORCE INDEX (idx_private_messages_ctype_date)"
 	       " WHERE file_id IS NULL AND deleted_at IS NULL"
 	       " AND content_type IN " + media;
+}
+
+/*
+ * One message table's part of the poll re-read selection: poll messages off
+ * the (content_type, date) index (a few thousand rows), each joined to its
+ * poll by content_extra.poll_id. Its placeholders: the close window, then
+ * one date window per kPollRereadAges entry.
+ */
+static std::string poll_reread_part(const char *t)
+{
+	const std::string tt = t;
+	std::string s = "SELECT m.chat_id, m.message_id FROM " + tt +
+		" m FORCE INDEX (idx_" + tt.substr(sizeof("telegram_") - 1) +
+		"_ctype_date) JOIN telegram_polls p ON p.id = CAST("
+		"JSON_UNQUOTE(JSON_EXTRACT(m.content_extra, '$.poll_id'))"
+		" AS SIGNED)"
+		" WHERE m.content_type = 'poll' AND m.deleted_at IS NULL"
+		" AND p.is_closed = 0"
+		" AND ((p.close_date > ? AND p.close_date <= ?)";
+	for (size_t i = 0; i < std::size(DB::kPollRereadAges); i++)
+		s += " OR (m.date > ? AND m.date <= ?)";
+	return s + ")";
+}
+
+std::string DB::pollRereadsSql(void)
+{
+	return poll_reread_part("telegram_group_messages") + " UNION ALL " +
+	       poll_reread_part("telegram_private_messages");
+}
+
+std::vector<std::pair<int64_t, int64_t>> DB::listPollRereads(int64_t from,
+							      int64_t to)
+{
+	std::vector<mysql::Param> part = { from - kPollCloseMargin,
+					   to - kPollCloseMargin };
+	for (int64_t a : kPollRereadAges) {
+		part.emplace_back(from - a);
+		part.emplace_back(to - a);
+	}
+	std::vector<mysql::Param> params = part;
+	params.insert(params.end(), part.begin(), part.end());
+	auto rows = db_.query(pollRereadsSql(), params);
+
+	std::vector<std::pair<int64_t, int64_t>> out;
+	for (const auto &r : rows)
+		if (r[0].has_value() && r[1].has_value())
+			out.emplace_back(std::stoll(*r[0]), std::stoll(*r[1]));
+	return out;
 }
 
 std::vector<std::pair<int64_t, int64_t>> DB::listMediaMessagesWithoutFile(void)

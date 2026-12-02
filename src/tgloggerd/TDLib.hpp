@@ -298,8 +298,10 @@ public:
 
 	/*
 	 * Set the callback invoked with a poll as it stands now: for the poll
-	 * of each ingested message (after the message handler) and for every
-	 * updatePoll, which TDLib sends as votes arrive or the poll closes.
+	 * of each ingested message (after the message handler) and of every
+	 * updateMessageContent carrying one, which is how TDLib tells a user
+	 * account that votes arrived or the poll closed (updatePoll is for
+	 * bots only, and is handled for them).
 	 */
 	void setPollHandler(std::function<void(const models::Poll &)> cb);
 
@@ -709,6 +711,14 @@ public:
 	 * DB::listMessagesToRepair.
 	 */
 	void repairMessages(std::vector<std::pair<int64_t, int64_t>> msgs);
+
+	/*
+	 * Queue (chat_id, server message id) pairs of poll messages to be
+	 * read again, ahead of the repair and on its budget: loading a poll
+	 * makes TDLib fetch its current results, which are then stored (see
+	 * DB::listPollRereads). Thread-safe.
+	 */
+	void rereadPolls(std::vector<std::pair<int64_t, int64_t>> msgs);
 
 	/*
 	 * Queue (chat_id, server message id) pairs to be re-fetched and stored

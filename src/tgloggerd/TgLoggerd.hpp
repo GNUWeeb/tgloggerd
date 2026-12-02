@@ -12,6 +12,8 @@
 #include <optional>
 #include <unordered_map>
 #include <mutex>
+#include <condition_variable>
+#include <thread>
 #include "helpers/log.h"
 #include "TDLib.hpp"
 #include "DB.hpp"
@@ -168,6 +170,16 @@ private:
 	 * routes call it.
 	 */
 	std::unique_ptr<StorageJanitor> janitor_;
+	/*
+	 * Reads open polls again on a schedule (DB::listPollRereads), every
+	 * TG_POLL_REREAD_SECS; stopped with the other TDLib users.
+	 */
+	std::thread			poll_thr_;
+	std::mutex			poll_mu_;
+	std::condition_variable		poll_cv_;
+	bool				poll_stop_ = false;
+	void pollRereadLoop(int64_t interval);
+	void stopPollReread(void);
 
 	/*
 	 * Fetches files from Telegram for the API's fetch route; stopped

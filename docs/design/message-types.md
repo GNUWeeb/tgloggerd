@@ -660,9 +660,11 @@ at most 200 KB.
 
 ### 4.4 Polls
 
-A poll changes after it is sent (votes, added options, closing), and
-TDLib announces it with `updatePoll` keyed by the poll id, not the
-message. Two tables (migration 000037):
+A poll changes after it is sent (votes, added options, closing). For a
+user account like this one TDLib announces that with
+`updateMessageContent` carrying the poll, and only for a message it has
+loaded; `updatePoll` (keyed by the poll id) is sent to bots only. Two
+tables (migration 000037):
 
     telegram_polls
       id (TDLib poll id), question, question_entities JSON,
@@ -679,11 +681,22 @@ message. Two tables (migration 000037):
 
 The message row's `content_extra` is `{"poll_id": "<id>", "has_media":
 true}`, and its `text` is the poll's description. Each ingested poll
-message and every `updatePoll` store the poll as it stands; the results
-are not versioned (the edit history stays about what the message said).
-An option that disappears from the poll is kept with `deleted_at` set.
-`updatePoll` does not carry the poll's own media, so a stored one is
-kept.
+message and every `updateMessageContent` carrying a poll store the poll
+as it stands; the results are not versioned (the edit history stays about
+what the message said). An option that disappears from the poll is kept
+with `deleted_at` set. A poll without media keeps a stored one.
+
+TDLib hides an open poll's per-option counts (and a quiz's answer) from
+an account that has not voted, so an open poll is stored with every
+option at 0 beside a real `total_voter_count`. Loading a poll message
+makes TDLib fetch the current results, so the daemon reads open polls
+again (`TG_POLL_REREAD_SECS`, every 600 s; 0 turns it off): once just
+after a timed poll's `close_date`, which gives the final results, and
+at fixed ages from the message date (1 hour, 1 day, 7 and 30 days) for
+the others, then no more; `DB::listPollRereads` picks them from MySQL
+with no state of its own. An option added or deleted (the
+`poll_option_added` and `poll_option_deleted` service messages) also
+reads the poll's message again.
 
 Media (`media` columns) use the curated shape of section 4.2.1 plus a
 `kind` (`photo`, `video`, `animation`, `audio`, `document`, `sticker`,

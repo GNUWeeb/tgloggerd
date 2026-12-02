@@ -275,6 +275,25 @@ public:
 	static std::string mediaWithoutFileSql(void);
 
 	/*
+	 * The poll messages due to be read again between unix times @from
+	 * (excluded) and @to (included), as (chat_id, server message id):
+	 * polls still stored open (is_closed = 0, whatever close_date says)
+	 * whose message reached one of kPollRereadAges in that span, or
+	 * whose close_date passed kPollCloseMargin before it. A poll read
+	 * just after it closes gets its final results (and a quiz its
+	 * answer), which TDLib hides from an account that did not vote while
+	 * it is open; one nobody closes is read at most once per age. No
+	 * state: a run covers the span since the last one.
+	 */
+	std::vector<std::pair<int64_t, int64_t>> listPollRereads(int64_t from,
+								  int64_t to);
+	static constexpr int64_t kPollRereadAges[] = { 3600, 86400, 604800,
+						       2592000 };
+	static constexpr int64_t kPollCloseMargin = 120;
+	/* The statement listPollRereads runs, for its plan. */
+	static std::string pollRereadsSql(void);
+
+	/*
 	 * The live messages stored before content classification whose kind
 	 * or detail is missing: content_type 'unknown', or a service message,
 	 * with no tdlib_type; and the rich messages stored before their

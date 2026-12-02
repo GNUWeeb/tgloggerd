@@ -959,6 +959,9 @@ struct TDLib::Impl {
 	std::deque<std::pair<int64_t, int64_t>>	relink_pending_;
 	size_t						relink_total_ = 0;
 	size_t						relink_sent_ = 0;
+	/* Poll messages to read again (see rereadPolls), same lock and
+	 * budget, ahead of the repair: a handful a day. */
+	std::deque<std::pair<int64_t, int64_t>>	polls_pending_;
 	/* Old-row repair queue (see repairMessages), same lock and budget. */
 	std::deque<std::pair<int64_t, int64_t>>	repair_pending_;
 	size_t						repair_total_ = 0;
@@ -1049,7 +1052,9 @@ struct TDLib::Impl {
 				      bool is_group);
 	void maybe_download_message_file(const td_api::message &message,
 					 bool is_group);
-	void maybe_store_poll(const td_api::message &message);
+	void maybe_store_poll(const td_api::MessageContent *content);
+	void maybe_reread_poll(int64_t chat_id,
+			       const td_api::MessageContent *content);
 	void note_community_named(int64_t community_id);
 	void enqueue_community_full_info(int64_t community_id);
 	void drain_community_full_info(void);
@@ -1585,9 +1590,10 @@ void TDLib::Impl::process_update(td_api::object_ptr<td_api::Object> update)
 			},
 			[this](td_api::updatePoll &u) {
 				/*
-				 * Votes, a closed poll, an added option. Keyed by
-				 * the poll, not by a message, which is why polls
-				 * are rows of their own.
+				 * Sent to bots only: this account hears of votes,
+				 * a closed poll or an added option through
+				 * updateMessageContent (maybe_store_poll). Kept
+				 * for a bot session; keyed by the poll.
 				 */
 				if (poll_handler_ && u.poll_)
 					poll_handler_(extract_poll(*u.poll_));
@@ -1939,7 +1945,8 @@ void TDLib::Impl::handle_message_for_private_chat(td_api::message &message,
 
 	/* Row now exists; download and link any media attachment. */
 	maybe_download_message_file(message, false);
-	maybe_store_poll(message);
+	maybe_store_poll(message.content_.get());
+	maybe_reread_poll(message.chat_id_, message.content_.get());
 	note_community_named(message_community_id(message.content_.get()));
 	/* ...and record its link preview, whose row keys off that same row. */
 	if (message.content_)
@@ -1967,7 +1974,8 @@ void TDLib::Impl::handle_message_for_group_chat(td_api::message &message,
 
 	/* Row now exists; download and link any media attachment. */
 	maybe_download_message_file(message, true);
-	maybe_store_poll(message);
+	maybe_store_poll(message.content_.get());
+	maybe_reread_poll(message.chat_id_, message.content_.get());
 	note_community_named(message_community_id(message.content_.get()));
 	if (forum_topic_handler_)
 		if (auto t = forum_topic_from_created(message))
@@ -2227,8 +2235,10 @@ void TDLib::Impl::handle_update_message_content(int64_t chat_id,
 	 * inline cannot go stale that way, because it IS the version.
 	 *
 	 * Skipped for the kinds that churn without anyone editing them, where
-	 * this would append a version per vote.
+	 * this would append a version per vote. A poll's results are stored
+	 * first: this update is how they change for this account.
 	 */
+	maybe_store_poll(content);
 	if (is_server_churn_content(*content))
 		return;
 
@@ -2658,15 +2668,49 @@ void TDLib::Impl::note_group_member_info(int64_t chat_id, int64_t count,
 		can_get_members);
 }
 
-/* Store the poll a message shows, as the message has it now. */
-void TDLib::Impl::maybe_store_poll(const td_api::message &message)
+/*
+ * Store the poll a message shows, as the message has it now: from a whole
+ * message, and from updateMessageContent, which is how this (user) account
+ * hears that a poll changed (updatePoll is sent to bots only). Loading a
+ * poll message makes TDLib fetch fresh results, and they arrive that way.
+ */
+void TDLib::Impl::maybe_store_poll(const td_api::MessageContent *content)
 {
-	if (!poll_handler_ || !message.content_ ||
-	    message.content_->get_id() != td_api::messagePoll::ID)
+	if (!poll_handler_ || !content ||
+	    content->get_id() != td_api::messagePoll::ID)
 		return;
-	auto &m = static_cast<const td_api::messagePoll &>(*message.content_);
+	auto &m = static_cast<const td_api::messagePoll &>(*content);
 	if (m.poll_)
 		poll_handler_(extract_poll(m));
+}
+
+/*
+ * An option added to or deleted from a poll comes as a service message
+ * naming the poll's message: read that again (paced, like the repair) so
+ * the poll's stored options follow, with the media of an added one.
+ */
+void TDLib::Impl::maybe_reread_poll(int64_t chat_id,
+				    const td_api::MessageContent *content)
+{
+	if (!content)
+		return;
+	int64_t poll_msg = 0;
+	switch (content->get_id()) {
+	case td_api::messagePollOptionAdded::ID:
+		poll_msg = static_cast<const td_api::messagePollOptionAdded &>(
+			*content).poll_message_id_;
+		break;
+	case td_api::messagePollOptionDeleted::ID:
+		poll_msg = static_cast<const td_api::messagePollOptionDeleted &>(
+			*content).poll_message_id_;
+		break;
+	default:
+		return;
+	}
+	if (!is_server_msg_id(poll_msg))
+		return;
+	std::lock_guard<std::mutex> lk(refetch_mtx_);
+	polls_pending_.emplace_back(chat_id, to_server_msg_id(poll_msg));
 }
 
 /*
@@ -3110,7 +3154,8 @@ void TDLib::Impl::drain_relink(void)
 	drain_recheck();
 	{
 		std::lock_guard<std::mutex> lk(refetch_mtx_);
-		if (repair_pending_.empty() && thumbs_pending_.empty())
+		if (polls_pending_.empty() && repair_pending_.empty() &&
+		    thumbs_pending_.empty())
 			return;
 		const auto now = recheck::Clock::now();
 		const bool may = recheck::repairMayRun(
@@ -3139,10 +3184,14 @@ void TDLib::Impl::drain_relink(void)
 	while (recheck::repairAllowance(kRelinkPerSecond, relink_in_tick_,
 					repair_in_tick_) > 0) {
 		std::pair<int64_t, int64_t> m;
-		bool thumb = false;
+		bool thumb = false, poll = false;
 		{
 			std::lock_guard<std::mutex> lk(refetch_mtx_);
-			if (!repair_pending_.empty()) {
+			if (!polls_pending_.empty()) {
+				m = polls_pending_.front();
+				polls_pending_.pop_front();
+				poll = true;
+			} else if (!repair_pending_.empty()) {
 				m = repair_pending_.front();
 				repair_pending_.pop_front();
 			} else if (!thumbs_pending_.empty()) {
@@ -3156,7 +3205,10 @@ void TDLib::Impl::drain_relink(void)
 		refetch_edited_message(m.first, m.second << 20, false);
 		relink_in_tick_++;
 		repair_in_tick_++;
-		if (thumb) {
+		if (poll) {
+			pr_debug(l_, "polls: re-read message %lld of chat %lld",
+				 (long long)m.second, (long long)m.first);
+		} else if (thumb) {
 			if (++thumbs_sent_ % 1000 == 0 ||
 			    thumbs_sent_ == thumbs_total_)
 				pr_info(l_, "thumbnails: re-fetched %zu of %zu"
@@ -4899,6 +4951,13 @@ void TDLib::repairMessages(std::vector<std::pair<int64_t, int64_t>> msgs)
 	impl_->repair_total_ += msgs.size();
 	for (auto &m : msgs)
 		impl_->repair_pending_.push_back(m);
+}
+
+void TDLib::rereadPolls(std::vector<std::pair<int64_t, int64_t>> msgs)
+{
+	std::lock_guard<std::mutex> lk(impl_->refetch_mtx_);
+	for (auto &m : msgs)
+		impl_->polls_pending_.push_back(m);
 }
 
 void TDLib::refetchThumbnails(std::vector<std::pair<int64_t, int64_t>> msgs)

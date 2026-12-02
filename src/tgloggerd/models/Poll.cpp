@@ -37,10 +37,11 @@ mysql::Param opt(const std::optional<int64_t> &v)
  * Store a poll as it stands now: the poll row and every current option,
  * inserted or updated in place, and the options it no longer has marked
  * deleted (an option removed from a poll is kept, like a deleted message).
- * Called for the poll of each ingested message and for every updatePoll,
- * so the results are always the latest seen. updatePoll does not carry the
- * poll's own media (the message does), so a poll without media keeps the
- * one already stored.
+ * Called for the poll of each ingested message and of every
+ * updateMessageContent that carries one (for a user account, the way a
+ * poll's results change; updatePoll is sent to bots only), so the results
+ * are always the latest seen. A poll without media keeps the one already
+ * stored.
  */
 void DB::upsertPoll(const models::Poll &p)
 {
