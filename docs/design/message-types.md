@@ -103,7 +103,7 @@ service messages keep `content_type = 'service'` and get the
 |---|---|---|---|
 | messageText | partly | link preview options (disabled, forced url, size, position); entities of the preview description | text |
 | messageRichMessage | fully | stored since msg-rich-store as its blocks' plain text, a curated summary beside TDLib's JSON (section 4.2) and its media (role `rich`, section 4.3); still lost: the layout of a message whose JSON is over 256 KiB; a message TDLib delivers without all of its blocks (`is_full` false) is stored as it came and again in full once `getFullRichMessage` answers | rich |
-| messageAnimatedEmoji | not | the emoji itself: this is a text message of one emoji that TDLib reports specially | text |
+| messageAnimatedEmoji | fully | a text message of one emoji that TDLib reports specially, stored as its text; for a custom emoji also a `custom_emoji` entity over it, as on the server (taken from the sticker; a copy that comes before TDLib has the sticker keeps a stored entity, and gaining it is not an edit) | text |
 | messagePhoto | partly | spoiler, caption above media, secret flag, size, live-photo video (`video`) | photo |
 | messageVideo | partly | cover, start timestamp, other qualities, size, duration, MIME, spoiler, caption above | video |
 | messageAnimation | partly | size, duration, MIME, spoiler, caption above, secret flag | animation |

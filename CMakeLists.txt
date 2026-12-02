@@ -500,6 +500,32 @@ target_compile_options(interaction_db_test PRIVATE -Wall -Wextra)
 target_link_libraries(interaction_db_test PRIVATE connector-jdbc
 	nlohmann_json::nlohmann_json Threads::Threads)
 
+# A message that is one emoji, over hand-built TDLib objects; not part of
+# the default build:
+#   cmake --build build --target animated_emoji_test && build/animated_emoji_test
+add_executable(animated_emoji_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/animated_emoji_test.cpp
+	src/tgloggerd/MessageExtract.cpp)
+target_include_directories(animated_emoji_test PRIVATE src)
+target_compile_options(animated_emoji_test PRIVATE -Wall -Wextra)
+target_link_libraries(animated_emoji_test PRIVATE Td::TdStatic tdjson_private
+	nlohmann_json::nlohmann_json Threads::Threads)
+
+# A custom emoji's entity across copies and content updates, against a
+# throwaway MySQL with every migration applied (TGL_TEST_MYSQL_*); not part
+# of the default build:
+#   cmake --build build --target animated_emoji_db_test && build/animated_emoji_db_test
+add_executable(animated_emoji_db_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/animated_emoji_db_test.cpp
+	src/tgloggerd/DB.cpp
+	${TGLOGGERD_MODEL_SOURCES}
+	src/mysql/ConnectionPool.cpp
+	src/mysql/Database.cpp)
+target_include_directories(animated_emoji_db_test PRIVATE src)
+target_compile_options(animated_emoji_db_test PRIVATE -Wall -Wextra)
+target_link_libraries(animated_emoji_db_test PRIVATE connector-jdbc
+	nlohmann_json::nlohmann_json Threads::Threads)
+
 # The order and bounds of the daemon's stop over a fake TDLib; not part
 # of the default build:
 #   cmake --build build --target shutdown_test && build/shutdown_test

@@ -151,6 +151,18 @@ std::optional<std::string> format_entities_json(const td_api::formattedText &ft)
 	return out;
 }
 
+/* The length of UTF-8 @s in UTF-16 code units, as TDLib counts entities. */
+static int32_t utf16_length(const std::string &s)
+{
+	int32_t n = 0;
+	for (unsigned char c : s) {
+		if ((c & 0xC0) == 0x80)
+			continue;		/* a continuation byte */
+		n += (c >= 0xF0) ? 2 : 1;	/* 4-byte sequences need two */
+	}
+	return n;
+}
+
 /* Store a formattedText (message text or media caption) into @out: the raw
  * text (nullopt if empty) and its formatting entities. */
 void set_formatted_text(const td_api::formattedText *ft,
@@ -2734,12 +2746,37 @@ void extract_message_content(const td_api::MessageContent &content,
 		 * A text message of one emoji, which TDLib presents with an
 		 * animation: store it as the text it is (decision
 		 * 2026-11-18-msg-animated-emoji-text). The animation adds
-		 * nothing worth keeping.
+		 * nothing worth keeping. A custom emoji is the fallback emoji
+		 * plus a custom_emoji entity over it on the server, as on any
+		 * text message; TDLib folds the entity into the sticker, so it
+		 * is put back from there. A sticker TDLib does not have yet
+		 * gives no entity; the upserts then keep a stored one.
 		 */
 		auto &c = static_cast<const td_api::messageAnimatedEmoji &>(
 			content);
-		if (!c.emoji_.empty())
+		if (c.emoji_.empty())
+			return;
+		const td_api::sticker *st =
+			c.animated_emoji_ ? c.animated_emoji_->sticker_.get()
+					  : nullptr;
+		int64_t custom_id = 0;
+		if (st && st->full_type_ &&
+		    st->full_type_->get_id() ==
+			    td_api::stickerFullTypeCustomEmoji::ID)
+			custom_id = static_cast<
+				const td_api::stickerFullTypeCustomEmoji &>(
+				*st->full_type_).custom_emoji_id_;
+		if (custom_id == 0) {
 			out.text = c.emoji_;
+			return;
+		}
+		td_api::formattedText ft;
+		ft.text_ = c.emoji_;
+		ft.entities_.push_back(td_api::make_object<td_api::textEntity>(
+			0, utf16_length(c.emoji_),
+			td_api::make_object<td_api::textEntityTypeCustomEmoji>(
+				custom_id)));
+		set_formatted_text(&ft, out);
 		return;
 	}
 	case td_api::messageExpiredPhoto::ID:

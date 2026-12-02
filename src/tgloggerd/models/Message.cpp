@@ -381,6 +381,24 @@ bool DB::recordMessageContentVersion(int64_t chat_id, int64_t message_id,
 		if (old[9].has_value())
 			prev.content_extra = *old[9];
 
+		/*
+		 * A custom emoji alone gains its entity once TDLib has its
+		 * sticker (MessageExtract): the same message, stored before
+		 * without it, so the row is refreshed without a version.
+		 */
+		if (prev.tdlib_type == std::optional<std::string>(
+					       "messageAnimatedEmoji") &&
+		    content.tdlib_type == prev.tdlib_type &&
+		    prev.content_type == content.content_type &&
+		    prev.text == content.text && !prev.entities &&
+		    content.entities) {
+			tx.execute(std::string("UPDATE ") + tbl +
+				   " SET entities = ? WHERE id = ?",
+				   { *content.entities,
+				     (int64_t)std::stoull(*old[0]) });
+			return;
+		}
+
 		/* Same comparison the edit path makes; see the note there on
 		 * why entities is answered by the server and text is not. */
 		if (prev.content_type == content.content_type &&

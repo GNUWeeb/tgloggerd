@@ -90,9 +90,17 @@ MsgCountRefetch DB::upsertPrivateMessage(const models::PrivateMessage &msg)
 		 * so assigning it first would leave every guard below comparing
 		 * against the incoming date rather than the stored one.
 		 */
+		/* Before text, to compare with the stored text: an animated
+		 * emoji copy with no entity (TDLib does not have the custom
+		 * emoji's sticker yet) keeps the custom_emoji entity stored
+		 * for the same text. */
+		" entities = IF(new.edit_date >= telegram_private_messages.edit_date,"
+		" IF(new.entities IS NULL AND new.tdlib_type = 'messageAnimatedEmoji'"
+		" AND telegram_private_messages.tdlib_type = 'messageAnimatedEmoji'"
+		" AND CAST(new.text AS BINARY) = CAST(telegram_private_messages.text AS BINARY),"
+		" telegram_private_messages.entities, new.entities), telegram_private_messages.entities),"
 		" content_type = IF(new.edit_date >= telegram_private_messages.edit_date, new.content_type, telegram_private_messages.content_type),"
 		" text = IF(new.edit_date >= telegram_private_messages.edit_date, new.text, telegram_private_messages.text),"
-		" entities = IF(new.edit_date >= telegram_private_messages.edit_date, new.entities, telegram_private_messages.entities),"
 		" service_type = IF(new.edit_date >= telegram_private_messages.edit_date, new.service_type, telegram_private_messages.service_type),"
 		" tdlib_type = IF(new.edit_date >= telegram_private_messages.edit_date, new.tdlib_type, telegram_private_messages.tdlib_type),"
 		" content_extra = IF(new.edit_date >= telegram_private_messages.edit_date, new.content_extra, telegram_private_messages.content_extra),"
