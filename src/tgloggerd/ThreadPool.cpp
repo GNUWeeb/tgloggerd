@@ -24,6 +24,12 @@ ThreadPool::~ThreadPool(void)
 	shutdown();
 }
 
+size_t ThreadPool::size(void)
+{
+	std::lock_guard<std::mutex> lock(mtx_);
+	return q_.size();
+}
+
 void ThreadPool::post(std::function<void()> job)
 {
 	std::unique_lock<std::mutex> lock(mtx_);

@@ -1277,7 +1277,15 @@ int TgLoggerd::start(void)
 		registerEventApi(*api_, *events_);
 		registerStatusApi(*api_, [t = tdlib_.get()] {
 			return t->status();
-		}, [] { return blob::counters(); });
+		}, [] { return blob::counters(); }, [this] {
+			const auto rs = db_->retryStats();
+			DbStatus d;
+			d.retries = rs.retries;
+			d.given_up = rs.given_up;
+			d.failing_since = rs.failing_since;
+			d.serial_queue = serial_->size();
+			return d;
+		});
 		InternalApi::Config api_cfg;
 		api_cfg.listen = api_listen;
 		api_cfg.threads = api_threads;

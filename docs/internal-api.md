@@ -126,7 +126,9 @@ authorized.
     200 {"tdlib": "ready", "since": 1763400000,
          "account": {"user_id": 7000000001},
          "store": {"cloned": 5120, "copied": 3, "skipped": 41,
-                   "replaced": 1, "failed": 0}}
+                   "replaced": 1, "failed": 0},
+         "db": {"retries": 12, "given_up": 0, "failing_since": 0,
+                "serial_queue": 3}}
 
 - `tdlib`: `ready` while the client is authorized and not closing,
   exactly when the operations that need Telegram are sent; `waiting`
@@ -146,6 +148,14 @@ authorized.
   counts the cloned or copied ones that replaced a blob of another
   size. On a store that shares a filesystem and mount with TDLib's
   files directory, `copied` should stay near 0.
+- `db`: the database writers. `retries` counts the waits for an
+  unavailable database since the daemon started (`TG_DB_RETRY`: a job
+  whose database is gone waits and retries instead of being dropped),
+  `given_up` the calls that stopped waiting because the daemon was
+  stopping (`TG_STOP_DB_WAIT_SECS`), and `failing_since` is the unix
+  time the current spell of failures began, 0 while the database
+  answers. `serial_queue` is the number of write jobs queued and not
+  yet started; it grows while the database is away.
 
 Tests: `status_api_test` (in `CMakeLists.txt`) serves this route over a
 real listener on loopback with a stand-in for the client's state.
