@@ -771,11 +771,19 @@ changes constantly on busy channels. The columns `view_count`,
 000034) hold the latest totals. Every stored copy of a message sets
 them; a copy that reports none keeps the stored ones. `reactions` is an
 array of `{emoji | custom_emoji_id | paid: true, count}`; `[]` means
-the reactions were all withdrawn. Reactions that are Saved Messages
-tags are this account's own labels and are left out.
+the reactions were all withdrawn, and NULL that the message never had
+any. Reactions that are Saved Messages tags are this account's own
+labels and are left out.
 
-Between copies, `updateMessageInteractionInfo` (all totals) and
-`updateMessageReactions` (reactions only) are coalesced per message on
+TDLib never sends an empty reaction list. When the last reaction is
+withdrawn, `updateMessageInteractionInfo` carries no info at all
+(replies, private chats, basic groups) or info without reactions
+(other supergroup messages, channel posts); both are stored as `[]`
+over a stored set. A stored copy cannot tell "none" from "not
+reported", so only these updates clear reactions.
+(`updateMessageReactions` is sent to bots only and is not handled.)
+
+Between copies, `updateMessageInteractionInfo` updates are coalesced per message on
 the TDLib loop and written in one batch every `TG_INTERACTION_FLUSH_SECS`
 (default 60; 0 keeps only the totals a stored copy carries), so a
 message changes in the database at most once per interval however busy

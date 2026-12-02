@@ -146,11 +146,18 @@ struct Interaction {
 	std::optional<int64_t>		reply_count;
 	/* JSON array of {emoji|custom_emoji_id|paid, count}. */
 	std::optional<std::string>	reactions;
+	/*
+	 * TDLib reported that the message has no reactions now: the last one
+	 * was withdrawn. Stored as '[]' over a stored set; a row that never
+	 * had any keeps NULL. Only interaction updates set it: a stored copy
+	 * cannot tell "none" from "not reported".
+	 */
+	bool				reactions_none = false;
 
 	bool empty(void) const
 	{
 		return !view_count && !forward_count && !reply_count &&
-		       !reactions;
+		       !reactions && !reactions_none;
 	}
 };
 

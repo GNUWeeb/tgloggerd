@@ -452,9 +452,13 @@ bool DB::setMessageInteraction(int64_t chat_id, int64_t message_id,
 		" SET view_count = COALESCE(?, view_count),"
 		" forward_count = COALESCE(?, forward_count),"
 		" reply_count = COALESCE(?, reply_count),"
-		" reactions = COALESCE(CAST(? AS JSON), reactions)"
+		/* "None now" empties a stored set; a row that never had
+		 * reactions keeps NULL ("never had any"). */
+		" reactions = IF(? AND reactions IS NOT NULL, CAST('[]' AS JSON),"
+		" COALESCE(CAST(? AS JSON), reactions))"
 		" WHERE chat_id = ? AND message_id = ?",
 		{ p(ia.view_count), p(ia.forward_count), p(ia.reply_count),
+		  (int64_t)(ia.reactions_none && !ia.reactions ? 1 : 0),
 		  p(ia.reactions), (int64_t)chat_id, (int64_t)message_id });
 	return n > 0;
 }

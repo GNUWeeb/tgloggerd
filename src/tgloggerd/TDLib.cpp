@@ -1547,17 +1547,12 @@ void TDLib::Impl::process_update(td_api::object_ptr<td_api::Object> update)
 						       true);
 			},
 			[this](td_api::updateMessageInteractionInfo &u) {
-				auto ia = extract_interaction(u.interaction_info_.get());
-				if (ia)
-					note_interaction(u.chat_id_, u.message_id_,
-							 *ia, false);
-			},
-			[this](td_api::updateMessageReactions &u) {
-				models::Interaction ia;
-				ia.reactions = reactions_json(u.reactions_);
-				if (!ia.reactions)
-					ia.reactions = "[]";
-				note_interaction(u.chat_id_, u.message_id_, ia, true);
+				/* updateMessageReactions is for bots only; for
+				 * this (user) account every change comes here. */
+				auto up = interaction_update(
+					u.interaction_info_.get());
+				note_interaction(u.chat_id_, u.message_id_, up.ia,
+						 up.reactions_only);
 			},
 			[this](td_api::updateMessageIsPinned &u) {
 				if (!message_pinned_handler_ ||
@@ -2580,8 +2575,8 @@ void TDLib::Impl::sweep_forum_topics(int64_t chat_id, int32_t offset_date,
 
 /*
  * Remember the latest interaction totals of a message until the next flush.
- * updateMessageReactions carries the reactions alone and only replaces
- * those; updateMessageInteractionInfo carries everything.
+ * An update with all its totals replaces what is pending; one that reports
+ * only that the reactions are gone (interaction_update) replaces only those.
  */
 void TDLib::Impl::note_interaction(int64_t chat_id, int64_t td_message_id,
 				   const models::Interaction &ia,
@@ -2595,10 +2590,12 @@ void TDLib::Impl::note_interaction(int64_t chat_id, int64_t td_message_id,
 	interaction_seen_.insert(key);
 	auto &p = interaction_pending_[key];
 	p.is_group = !is_private_chat(chat_id);
-	if (reactions_only)
+	if (reactions_only) {
 		p.ia.reactions = ia.reactions;
-	else
+		p.ia.reactions_none = ia.reactions_none;
+	} else {
 		p.ia = ia;
+	}
 }
 
 /* Seconds between the reports of how busy interaction updates are. */

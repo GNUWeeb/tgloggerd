@@ -4718,10 +4718,23 @@ extract_interaction(const td_api::messageInteractionInfo *info)
 		ia.reply_count = info->reply_info_->reply_count_;
 	if (info->reactions_ && !info->reactions_->are_tags_)
 		ia.reactions = reactions_json(info->reactions_->reactions_);
-	/* An explicit empty list: the reactions were all withdrawn. */
-	if (info->reactions_ && !info->reactions_->are_tags_ && !ia.reactions)
-		ia.reactions = "[]";
 	return ia;
+}
+
+InteractionReport interaction_update(const td_api::messageInteractionInfo *info)
+{
+	InteractionReport u;
+	if (!info) {
+		/* Nothing visible is left: the reactions are gone; the
+		 * counts pending since the last flush stay. */
+		u.ia.reactions_none = true;
+		u.reactions_only = true;
+		return u;
+	}
+	u.ia = *extract_interaction(info);
+	if (!info->reactions_)
+		u.ia.reactions_none = true;
+	return u;
 }
 
 const td_api::file *chat_photo_best_size_of(

@@ -756,8 +756,9 @@ public:
 
 	/*
 	 * Store the latest interaction totals of a message (coalesced
-	 * updateMessageInteractionInfo and updateMessageReactions); members
-	 * left out keep what is stored. Returns whether the row exists.
+	 * updateMessageInteractionInfo); members left out keep what is
+	 * stored, and reactions_none turns a stored set into '[]'. Returns
+	 * whether the row exists.
 	 */
 	bool setMessageInteraction(int64_t chat_id, int64_t message_id,
 				   bool is_group, const models::Interaction &ia);

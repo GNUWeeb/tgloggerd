@@ -475,6 +475,31 @@ add_executable(message_ids_test EXCLUDE_FROM_ALL
 target_include_directories(message_ids_test PRIVATE src)
 target_compile_options(message_ids_test PRIVATE -Wall -Wextra)
 
+# What an interaction update is stored as, over hand-built TDLib objects;
+# not part of the default build:
+#   cmake --build build --target interaction_test && build/interaction_test
+add_executable(interaction_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/interaction_test.cpp
+	src/tgloggerd/MessageExtract.cpp)
+target_include_directories(interaction_test PRIVATE src)
+target_compile_options(interaction_test PRIVATE -Wall -Wextra)
+target_link_libraries(interaction_test PRIVATE Td::TdStatic tdjson_private
+	nlohmann_json::nlohmann_json Threads::Threads)
+
+# The flush of interaction totals against a throwaway MySQL with every
+# migration applied (TGL_TEST_MYSQL_*); not part of the default build:
+#   cmake --build build --target interaction_db_test && build/interaction_db_test
+add_executable(interaction_db_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/interaction_db_test.cpp
+	src/tgloggerd/DB.cpp
+	${TGLOGGERD_MODEL_SOURCES}
+	src/mysql/ConnectionPool.cpp
+	src/mysql/Database.cpp)
+target_include_directories(interaction_db_test PRIVATE src)
+target_compile_options(interaction_db_test PRIVATE -Wall -Wextra)
+target_link_libraries(interaction_db_test PRIVATE connector-jdbc
+	nlohmann_json::nlohmann_json Threads::Threads)
+
 # The order and bounds of the daemon's stop over a fake TDLib; not part
 # of the default build:
 #   cmake --build build --target shutdown_test && build/shutdown_test
