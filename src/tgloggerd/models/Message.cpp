@@ -105,12 +105,49 @@ bool DB::snapshotMessageEditIfChanged(mysql::Transaction &tx,
 				      const models::MessageContent &new_content,
 				      int64_t new_edit_date,
 				      bool entities_same,
-				      bool extra_same)
+				      bool extra_same,
+				      bool reread)
 {
 	/*
-	 * Only a genuine edit (edit_date advanced) that actually changed the
-	 * content is worth a snapshot. The edits table is append-only; the
-	 * live row in the *_messages table always holds the current content.
+	 * An edit the server hid (its edit_hide flag): TDLib reports it with
+	 * edit_date 0, so stored and new copy are both at 0, and the upsert,
+	 * which takes content on >=, would overwrite the old content without
+	 * a trace. Keep it, but only where a difference can only be an edit:
+	 *
+	 *  - not on a deliberate re-read (@reread), nor for rows stored
+	 *    before tdlib_type existed or under another class, whose content
+	 *    changes when they are classified again;
+	 *  - not for rich messages, whose partial and full copies differ;
+	 *  - on the kind and the text only, not on entities or curated detail
+	 *    alone, which change with the extractor (a custom emoji gaining
+	 *    its entity);
+	 *  - not for a stale copy: one equal to the newest version, which is
+	 *    the content this one already replaced.
+	 */
+	if (new_edit_date == 0 && old_edit_date == 0) {
+		if (reread || !old_content.tdlib_type ||
+		    !new_content.tdlib_type ||
+		    *old_content.tdlib_type != *new_content.tdlib_type ||
+		    old_content.content_type != new_content.content_type ||
+		    old_content.content_type == models::MessageContentType::Rich ||
+		    old_content.text == new_content.text)
+			return false;
+		auto newest = tx.query(std::string("SELECT text FROM ") +
+				       edits_table + " WHERE " + fk_column +
+				       " = ? ORDER BY id DESC LIMIT 1",
+				       { (int64_t)message_row_id });
+		if (!newest.empty() && newest[0][0] == new_content.text)
+			return false;
+		appendMessageVersion(tx, edits_table, fk_column, message_row_id,
+				     old_content, old_edit_date);
+		return true;
+	}
+
+	/*
+	 * Otherwise only a genuine edit (edit_date advanced) that actually
+	 * changed the content is worth a snapshot. The edits table is
+	 * append-only; the live row in the *_messages table always holds the
+	 * current content.
 	 */
 	if (new_edit_date <= old_edit_date)
 		return false;

@@ -57,7 +57,10 @@ messages), one `file_id`, `deleted_at`, `is_forwarded`,
 `is_channel_post` and `author_signature`; private rows `is_outgoing`.
 
 Side tables: `*_message_edits` (snapshot of content_type, text,
-entities and file before each edit), `*_message_fwd_info` (forward
+entities and file before each edit; an edit the server hides, which
+TDLib reports with `edit_date` 0, is kept too, stamped 0, when a later
+copy at 0 changes the kind or the text of a message of the same class
+and is no deliberate re-read), `*_message_fwd_info` (forward
 origin: user, hidden user, chat or channel, origin date and message),
 `telegram_link_previews` (one card per text message: url, title,
 description as plain text, type, flags, image file), and

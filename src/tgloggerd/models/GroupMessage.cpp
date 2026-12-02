@@ -347,12 +347,14 @@ MsgCountRefetch DB::upsertGroupMessage(const models::GroupMessage &msg)
 		if (msg.edit_date > old_edit_date)
 			refetch.change = MsgChange::Edited;
 
-		snapshotMessageEditIfChanged(tx, "telegram_group_message_edits",
+		if (snapshotMessageEditIfChanged(tx, "telegram_group_message_edits",
 					     "group_message_id", gm_id,
 					     old_content, old_edit_date,
 					     msg.content, msg.edit_date,
 					     old[7].value_or("0") == "1",
-					     old[10].value_or("0") == "1");
+					     old[10].value_or("0") == "1",
+					     msg.reread))
+			refetch.change = MsgChange::Edited;
 
 		tx.execute(upsert_sql, bind_all());
 

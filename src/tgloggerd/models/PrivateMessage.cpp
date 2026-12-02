@@ -331,12 +331,14 @@ MsgCountRefetch DB::upsertPrivateMessage(const models::PrivateMessage &msg)
 		if (msg.edit_date > old_edit_date)
 			refetch.change = MsgChange::Edited;
 
-		snapshotMessageEditIfChanged(tx, "telegram_private_message_edits",
+		if (snapshotMessageEditIfChanged(tx, "telegram_private_message_edits",
 					     "private_message_id", pm_id,
 					     old_content, old_edit_date,
 					     msg.content, msg.edit_date,
 					     old[7].value_or("0") == "1",
-					     old[10].value_or("0") == "1");
+					     old[10].value_or("0") == "1",
+					     msg.reread))
+			refetch.change = MsgChange::Edited;
 
 		/*
 		 * Update the telegram_private_messages row.

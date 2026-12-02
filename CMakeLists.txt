@@ -540,6 +540,21 @@ target_compile_options(poll_db_test PRIVATE -Wall -Wextra)
 target_link_libraries(poll_db_test PRIVATE connector-jdbc
 	nlohmann_json::nlohmann_json Threads::Threads)
 
+# Edits the server hid (edit_date 0), against a throwaway MySQL with
+# every migration applied (TGL_TEST_MYSQL_*); not part of the default
+# build:
+#   cmake --build build --target hidden_edit_db_test && build/hidden_edit_db_test
+add_executable(hidden_edit_db_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/hidden_edit_db_test.cpp
+	src/tgloggerd/DB.cpp
+	${TGLOGGERD_MODEL_SOURCES}
+	src/mysql/ConnectionPool.cpp
+	src/mysql/Database.cpp)
+target_include_directories(hidden_edit_db_test PRIVATE src)
+target_compile_options(hidden_edit_db_test PRIVATE -Wall -Wextra)
+target_link_libraries(hidden_edit_db_test PRIVATE connector-jdbc
+	nlohmann_json::nlohmann_json Threads::Threads)
+
 # The order and bounds of the daemon's stop over a fake TDLib; not part
 # of the default build:
 #   cmake --build build --target shutdown_test && build/shutdown_test

@@ -26,6 +26,14 @@ struct GroupMessage {
 	int64_t		chat_id = 0;
 	int64_t		message_id = 0;
 
+	/*
+	 * This copy comes from a deliberate re-read (the repair, thumbnail,
+	 * poll and relink passes, the rich completion), not from the server
+	 * telling of a change: a content difference at edit_date 0 is then
+	 * not taken for an edit the server hid (snapshotMessageEditIfChanged).
+	 */
+	bool		reread = false;
+
 	/* Sender is a user (messageSenderUser). */
 	std::optional<int64_t>	sender_user_id;
 

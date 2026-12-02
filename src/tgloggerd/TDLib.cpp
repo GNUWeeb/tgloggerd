@@ -1027,8 +1027,10 @@ struct TDLib::Impl {
 	void handle_new_message(td_api::message &message);
 	void build_forward_message(const td_api::message &message,
 				   ForwardMessage &fm);
-	void handle_message_for_private_chat(td_api::message &message, int depth);
-	void handle_message_for_group_chat(td_api::message &message, int depth);
+	void handle_message_for_private_chat(td_api::message &message, int depth,
+					     bool reread = false);
+	void handle_message_for_group_chat(td_api::message &message, int depth,
+					   bool reread = false);
 	void resolve_reply_message(const td_api::message &message, bool is_group,
 				   int depth);
 	void ensure_message_entities(const td_api::message &message);
@@ -1046,7 +1048,7 @@ struct TDLib::Impl {
 	void ensure_user_saved(int64_t user_id);
 	void ensure_chat_saved(int64_t chat_id);
 	void refetch_edited_message(int64_t chat_id, int64_t message_id,
-				    bool mirror);
+				    bool mirror, bool reread = false);
 	void maybe_store_link_preview(int64_t chat_id, int64_t tdlib_msg_id,
 				      const td_api::MessageContent &content,
 				      bool is_group);
@@ -1923,7 +1925,7 @@ void TDLib::Impl::build_forward_message(const td_api::message &message,
 }
 
 void TDLib::Impl::handle_message_for_private_chat(td_api::message &message,
-						  int depth)
+						  int depth, bool reread)
 {
 	if (!private_msg_handler_)
 		return;
@@ -1939,6 +1941,7 @@ void TDLib::Impl::handle_message_for_private_chat(td_api::message &message,
 
 	models::PrivateMessage pm;
 	build_private_message(message, pm);
+	pm.reread = reread;
 	if (pm.forward_info.has_value())
 		resolve_forward_origin(*pm.forward_info);
 	private_msg_handler_(pm);
@@ -1958,7 +1961,7 @@ void TDLib::Impl::handle_message_for_private_chat(td_api::message &message,
 }
 
 void TDLib::Impl::handle_message_for_group_chat(td_api::message &message,
-						int depth)
+						int depth, bool reread)
 {
 	if (!group_msg_handler_)
 		return;
@@ -1968,6 +1971,7 @@ void TDLib::Impl::handle_message_for_group_chat(td_api::message &message,
 
 	models::GroupMessage gm;
 	build_group_message(message, gm);
+	gm.reread = reread;
 	if (gm.forward_info.has_value())
 		resolve_forward_origin(*gm.forward_info);
 	group_msg_handler_(gm);
@@ -2091,7 +2095,7 @@ void TDLib::Impl::resolve_reply_message(const td_api::message &message,
  * re-mirroring those would edit the Discord message for no reason.
  */
 void TDLib::Impl::refetch_edited_message(int64_t chat_id, int64_t message_id,
-					 bool mirror)
+					 bool mirror, bool reread)
 {
 	auto key = std::make_pair(chat_id, message_id);
 
@@ -2110,7 +2114,7 @@ void TDLib::Impl::refetch_edited_message(int64_t chat_id, int64_t message_id,
 	refetch_inflight_[key] = InflightRefetch{};
 
 	send_query(td_api::make_object<td_api::getMessage>(chat_id, message_id),
-		   [this, key, mirror](Object obj) {
+		   [this, key, mirror, reread](Object obj) {
 			   /*
 			    * Clear the slot before doing anything else, and on
 			    * every path including the error one -- a query that
@@ -2128,9 +2132,11 @@ void TDLib::Impl::refetch_edited_message(int64_t chat_id, int64_t message_id,
 			   if (obj->get_id() == td_api::message::ID) {
 				   auto msg = td::move_tl_object_as<td_api::message>(obj);
 				   if (is_private_chat(msg->chat_id_))
-					   handle_message_for_private_chat(*msg, 0);
+					   handle_message_for_private_chat(*msg, 0,
+									   reread);
 				   else
-					   handle_message_for_group_chat(*msg, 0);
+					   handle_message_for_group_chat(*msg, 0,
+									 reread);
 				   if (mirror && edit_forward_handler_) {
 					   ForwardMessage fm;
 					   build_forward_message(*msg, fm);
@@ -2912,9 +2918,9 @@ void TDLib::Impl::drain_rich_full(void)
 						(*full)->is_full_ = true;
 						c.message_ = std::move(*full);
 						if (is_private_chat(msg->chat_id_))
-							handle_message_for_private_chat(*msg, 0);
+							handle_message_for_private_chat(*msg, 0, true);
 						else
-							handle_message_for_group_chat(*msg, 0);
+							handle_message_for_group_chat(*msg, 0, true);
 					});
 			});
 	}
@@ -3142,7 +3148,7 @@ void TDLib::Impl::drain_relink(void)
 			relink_pending_.pop_front();
 		}
 		/* TDLib addresses a server message as id << 20. */
-		refetch_edited_message(m.first, m.second << 20, false);
+		refetch_edited_message(m.first, m.second << 20, false, true);
 		relink_in_tick_++;
 		if (++relink_sent_ % 1000 == 0 || relink_sent_ == relink_total_)
 			std::cerr << "relink: re-fetched " << relink_sent_
@@ -3202,7 +3208,7 @@ void TDLib::Impl::drain_relink(void)
 				return;
 			}
 		}
-		refetch_edited_message(m.first, m.second << 20, false);
+		refetch_edited_message(m.first, m.second << 20, false, true);
 		relink_in_tick_++;
 		repair_in_tick_++;
 		if (poll) {

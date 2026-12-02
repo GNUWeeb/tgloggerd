@@ -103,8 +103,10 @@ int main(void)
 		CHECK(state(raw, 1) == "1 0",
 		      "a copy without the entity keeps it");
 		db.upsertGroupMessage(msg(1, "x", "messageAnimatedEmoji", false));
-		CHECK(state(raw, 1) == "0 0",
-		      "a copy with another text does not");
+		/* Another text at edit_date 0 is an edit the server hid: the
+		 * entity goes with the old text, which becomes a version. */
+		CHECK(state(raw, 1) == "0 1",
+		      "a copy with another text does not keep it");
 	}
 
 	printf("the entity arriving with a content update:\n");

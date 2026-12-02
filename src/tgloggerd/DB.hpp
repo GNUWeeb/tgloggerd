@@ -45,7 +45,8 @@ namespace tgloggerd {
 enum class MsgChange {
 	None,		/* nothing visible: a re-ingest, a repeated deletion */
 	New,		/* the row was inserted */
-	Edited,		/* a copy with a later edit_date replaced the content */
+	Edited,		/* the content was replaced: a later edit_date, or an edit
+			 * the server hid (edit_date 0), or a recheck restore */
 	Deleted,	/* deleted_at was stamped */
 };
 
@@ -936,7 +937,8 @@ private:
 					  const models::MessageContent &new_content,
 					  int64_t new_edit_date,
 					  bool entities_same,
-					  bool extra_same);
+					  bool extra_same,
+					  bool reread = false);
 	/*
 	 * Whether a version of a location message was recorded less than a
 	 * minute ago, so the next one is skipped: a live location moves
