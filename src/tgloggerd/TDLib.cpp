@@ -867,11 +867,17 @@ struct TDLib::Impl {
 	 * alone -- the in-flight request carries its own mirror flag in its
 	 * callback -- so an edit coalesced behind a preview resolution still
 	 * reaches Discord, without the repeat re-mirroring what the first one
-	 * already did. Only ever touched on the TDLib loop thread.
+	 * already did. `rearm_reread` likewise: the repeat is a deliberate
+	 * re-read (see handle_message_for_group_chat) only if every request
+	 * it stands for was one, so an edit coalesced behind a repair or
+	 * relink re-read is still stored as an edit, and a re-read coalesced
+	 * behind an edit does not record a hidden edit. Only ever touched on
+	 * the TDLib loop thread.
 	 */
 	struct InflightRefetch {
 		bool rearm = false;
 		bool rearm_mirror = false;
+		bool rearm_reread = true;
 	};
 	std::map<std::pair<int64_t, int64_t>, InflightRefetch> refetch_inflight_;
 
@@ -2125,6 +2131,7 @@ void TDLib::Impl::refetch_edited_message(int64_t chat_id, int64_t message_id,
 	if (it != refetch_inflight_.end()) {
 		it->second.rearm = true;
 		it->second.rearm_mirror = it->second.rearm_mirror || mirror;
+		it->second.rearm_reread = it->second.rearm_reread && reread;
 		return;
 	}
 	refetch_inflight_[key] = InflightRefetch{};
@@ -2138,10 +2145,12 @@ void TDLib::Impl::refetch_edited_message(int64_t chat_id, int64_t message_id,
 			    */
 			   bool rearm = false;
 			   bool rearm_mirror = false;
+			   bool rearm_reread = false;
 			   auto slot = refetch_inflight_.find(key);
 			   if (slot != refetch_inflight_.end()) {
 				   rearm = slot->second.rearm;
 				   rearm_mirror = slot->second.rearm_mirror;
+				   rearm_reread = slot->second.rearm_reread;
 				   refetch_inflight_.erase(slot);
 			   }
 
@@ -2176,7 +2185,7 @@ void TDLib::Impl::refetch_edited_message(int64_t chat_id, int64_t message_id,
 			   /* Something changed while we were asking; ask again. */
 			   if (rearm)
 				   refetch_edited_message(key.first, key.second,
-							  rearm_mirror);
+							  rearm_mirror, rearm_reread);
 		   });
 }
 
