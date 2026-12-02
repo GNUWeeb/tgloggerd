@@ -382,6 +382,87 @@ int TgLoggerd::start(void)
 		}
 	}
 	/*
+	 * Opt-in, one-off: read every live poll message again
+	 * (DB::listPollMessages) through the poll queue, so polls stored
+	 * before their results were kept current get today's results, and
+	 * a closed one its final results. "dry" only counts them. Nothing
+	 * marks a poll as read, so each start re-reads them all while this
+	 * is on.
+	 */
+	const std::string polls = env("TG_REREAD_POLLS_ON_START", "0");
+	if (polls != "0") {
+		try {
+			size_t g = 0, p = 0;
+			auto msgs = db_->listPollMessages(&g, &p);
+			if (polls == "dry") {
+				pr_info(l_, "polls (dry run): %zu poll message(s)"
+					" would be read again (%zu group, %zu"
+					" private)", msgs.size(), g, p);
+			} else {
+				pr_info(l_, "polls: reading %zu poll message(s)"
+					" again (%zu group, %zu private)",
+					msgs.size(), g, p);
+				tdlib_->rereadPolls(std::move(msgs));
+			}
+		} catch (const std::exception &e) {
+			pr_error(l_, "polls: could not list poll messages: %s",
+				 e.what());
+		}
+	}
+	/*
+	 * Opt-in, one-off repair of one-emoji messages stored without the
+	 * custom emoji id (DB::listEmojiToRepair): each is re-fetched
+	 * through the repair queue. TG_REPAIR_EMOJI_BEFORE bounds the
+	 * selection to rows stored before the daemon kept the id
+	 * ('YYYY-MM-DD HH:MM:SS', in the database's time zone, as
+	 * created_at); without it nothing runs, since regular emoji keep no
+	 * entity and would be listed on every start. "dry" only counts
+	 * them.
+	 */
+	const std::string emoji = env("TG_REPAIR_EMOJI_ON_START", "0");
+	if (emoji != "0") {
+		const std::string before = env("TG_REPAIR_EMOJI_BEFORE", "");
+		auto is_datetime = [](const std::string &v) {
+			if (v.size() != 19)
+				return false;
+			for (size_t i = 0; i < v.size(); i++) {
+				const char c = v[i];
+				const char want = i == 4 || i == 7 ? '-'
+						: i == 10 ? ' '
+						: i == 13 || i == 16 ? ':' : 0;
+				if (want ? c != want : !isdigit((unsigned char)c))
+					return false;
+			}
+			return true;
+		};
+		if (!is_datetime(before)) {
+			pr_error(l_, "emoji repair: TG_REPAIR_EMOJI_BEFORE must"
+				 " be 'YYYY-MM-DD HH:MM:SS'; not running");
+		} else {
+			try {
+				size_t g = 0, p = 0;
+				auto msgs = db_->listEmojiToRepair(before, &g, &p);
+				if (emoji == "dry") {
+					pr_info(l_, "emoji repair (dry run): %zu"
+						" message(s) stored before %s"
+						" would be re-fetched (%zu group,"
+						" %zu private)", msgs.size(),
+						before.c_str(), g, p);
+				} else {
+					pr_info(l_, "emoji repair: re-fetching %zu"
+						" message(s) stored before %s"
+						" (%zu group, %zu private)",
+						msgs.size(), before.c_str(), g,
+						p);
+					tdlib_->repairMessages(std::move(msgs));
+				}
+			} catch (const std::exception &e) {
+				pr_error(l_, "emoji repair: could not list"
+					 " messages: %s", e.what());
+			}
+		}
+	}
+	/*
 	 * Opt-in, one-off repair of messages linked to another message's
 	 * file (DB::listMessagesSharingAnotherFile): each is re-fetched
 	 * through the relink queue, which links its own file. "dry" only

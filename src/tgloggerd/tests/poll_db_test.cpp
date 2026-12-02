@@ -131,6 +131,31 @@ int main(void)
 		      "nor a span before they were due");
 	}
 
+	printf("every live poll message, for the one-off re-read:\n");
+	{
+		size_t g = 0, pv = 0;
+		auto all = db.listPollMessages(&g, &pv);
+		CHECK(ids(all) == "1,2,3,4,6,7",
+		      "all of them, open or closed, but not the deleted one");
+		CHECK(g >= 6 && g + pv == all.size(),
+		      "counted per table");
+		bool ordered = std::is_sorted(all.begin(), all.end());
+		CHECK(ordered, "in (chat, message) order");
+		for (bool is_group : { true, false }) {
+			auto rows = raw.query("EXPLAIN FORMAT=TRADITIONAL " +
+					      DB::pollMessagesSql(is_group));
+			const std::string key = std::string("idx_") +
+				(is_group ? "group" : "private") +
+				"_messages_ctype_date";
+			bool ok = !rows.empty() && rows[0].size() >= 7 &&
+				  rows[0][6].value_or("") == key;
+			CHECK(ok, is_group ? "group polls read off the"
+					     " content-type index"
+					   : "private polls read off the"
+					     " content-type index");
+		}
+	}
+
 	printf("plan:\n");
 	{
 		auto rows = raw.query("EXPLAIN FORMAT=TRADITIONAL " +

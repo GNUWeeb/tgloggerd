@@ -127,6 +127,46 @@ int main(void)
 		      "is still an edit, with a version");
 	}
 
+	printf("the one-off repair's selection:\n");
+	{
+		db.upsertGroupMessage(msg(10, kFire, "messageAnimatedEmoji",
+					  false));	/* lost its id */
+		db.upsertGroupMessage(msg(11, kFire, "messageAnimatedEmoji",
+					  true));	/* has it */
+		db.upsertGroupMessage(msg(12, kFire, "messageAnimatedEmoji",
+					  false));
+		models::GroupMessage d;
+		d.chat_id = kGroup;
+		d.message_id = 12;
+		d.is_deleted = true;
+		db.upsertGroupMessage(d);		/* deleted */
+		db.upsertGroupMessage(msg(13, "plain", "messageText", false));
+		auto ours = [](const std::vector<std::pair<int64_t, int64_t>> &v) {
+			std::string out;
+			for (const auto &m : v)
+				if (m.first == kGroup && m.second >= 10)
+					out += (out.empty() ? "" : ",") +
+					       std::to_string(m.second);
+			return out;
+		};
+		size_t g = 0, pv = 0;
+		auto later = db.listEmojiToRepair("2100-01-01 00:00:00", &g, &pv);
+		CHECK(ours(later) == "10",
+		      "a live one-emoji message without an entity");
+		CHECK(g + pv == later.size(), "counted per table");
+		CHECK(ours(db.listEmojiToRepair("2000-01-01 00:00:00")).empty(),
+		      "none stored after the bound");
+		for (bool is_group : { true, false }) {
+			auto rows = raw.query("EXPLAIN FORMAT=TRADITIONAL " +
+					      DB::emojiRepairSql(is_group),
+					      { std::string("2100-01-01 00:00:00") });
+			bool scan = !rows.empty() && rows[0].size() >= 7 &&
+				    !rows[0][6].has_value() &&
+				    rows[0][4].value_or("") == "ALL";
+			CHECK(scan, "one table scan, not the deleted_at key");
+		}
+	}
+
 	cleanup(raw);
 	if (g_failures) {
 		printf("%d check(s) failed\n", g_failures);
