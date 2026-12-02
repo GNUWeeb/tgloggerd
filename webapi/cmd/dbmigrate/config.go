@@ -174,13 +174,13 @@ var errUsage = errors.New("usage")
 // command is what the command line asks for.
 type command struct {
 	path    string // the migrations directory (the CLI's -path)
-	name    string // up, force or version
+	name    string // up, force, version or check
 	version int    // force's V
 }
 
 // parseArgs reads "-path DIR up", "-path DIR force V" (V may be -1,
-// with or without a "--" before it, as the CLI needs) and
-// "-path DIR version".
+// with or without a "--" before it, as the CLI needs), "-path DIR
+// version" and "-path DIR check".
 func parseArgs(args []string) (*command, error) {
 	cmd := &command{}
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
@@ -208,7 +208,7 @@ func parseArgs(args []string) (*command, error) {
 	}
 	cmd.name, args = args[0], args[1:]
 	switch cmd.name {
-	case "up", "version":
+	case "up", "version", "check":
 		if len(args) != 0 {
 			return nil, fmt.Errorf("%w: %s takes no arguments", errUsage, cmd.name)
 		}

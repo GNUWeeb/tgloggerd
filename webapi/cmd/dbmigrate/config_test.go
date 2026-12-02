@@ -171,6 +171,7 @@ func TestParseArgs(t *testing.T) {
 		{[]string{"-path", "/d", "force", "-1"}, "/d", "force", -1},
 		{[]string{"-path", "/d", "force", "31"}, "/d", "force", 31},
 		{[]string{"-path=/d", "version"}, "/d", "version", 0},
+		{[]string{"-path", "/d", "check"}, "/d", "check", 0},
 	}
 	for _, tc := range ok {
 		cmd, err := parseArgs(tc.args)
@@ -193,6 +194,7 @@ func TestParseArgs(t *testing.T) {
 		{[]string{"-path", "d"}, true},
 		{[]string{"-path", "d", "down"}, true},
 		{[]string{"-path", "d", "up", "1"}, true},
+		{[]string{"-path", "d", "check", "1"}, true},
 		{[]string{"-path", "d", "force"}, true},
 		{[]string{"-path", "d", "force", "1", "2"}, true},
 		{[]string{"-path", "d", "force", "x"}, false},
