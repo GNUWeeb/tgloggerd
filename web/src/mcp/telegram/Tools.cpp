@@ -37,6 +37,10 @@ constexpr int MAX_LIMIT = 200;
  * the same ceiling and a caller only has to remember one number. */
 constexpr size_t MAX_BATCH_IDS = 100;
 
+/* Has a count of a group's distinct senders read the (chat_id,
+ * sender_user_id) index, in its order, and nothing else. */
+#define CHAT_SENDER_HINT "INDEX(m idx_group_messages_chat_sender)"
+
 /*
  * A user's first or last name (c) of the telegram_users row joined as a,
  * where first and last name are the user's own, else "". For a user first
@@ -1827,10 +1831,14 @@ Json run_telegram_get_group_one(const drogon::orm::DbClientPtr &db,
 	 * (chat_id, sender_user_id) index; without it
 	 * this would scan the group's whole message
 	 * history just to size the participant list.
+	 * The hint names it: left alone the optimizer
+	 * may pick a skip scan over every sender of
+	 * the archive (sender_user_id, chat_id).
 	 */
 	auto sr = execTool(
 		db,
-		"SELECT /*+ MAX_EXECUTION_TIME(5000) */ "
+		"SELECT /*+ MAX_EXECUTION_TIME(5000) "
+		CHAT_SENDER_HINT " */ "
 		"COUNT(DISTINCT m.sender_user_id) AS n "
 		"FROM telegram_group_messages m "
 		"WHERE m.chat_id = ? "
@@ -2329,8 +2337,13 @@ Json run_telegram_list_group_senders(const drogon::orm::DbClientPtr &db, const J
 	if (args.contains("include_total") &&
 	    args["include_total"].is_boolean() &&
 	    args["include_total"].get<bool>()) {
+		/* Without a date range, from (chat_id,
+		 * sender_user_id), as the group's details
+		 * count them. */
 		const std::string csql =
-			"SELECT /*+ MAX_EXECUTION_TIME(5000) */ "
+			std::string("SELECT /*+ MAX_EXECUTION_TIME(5000)") +
+			(dr.sql.empty() ? " " CHAT_SENDER_HINT : "") +
+			" */ "
 			"COUNT(DISTINCT m.sender_user_id) AS n "
 			"FROM telegram_group_messages m "
 			"WHERE m.chat_id = ? "
