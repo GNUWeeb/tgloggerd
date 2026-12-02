@@ -47,6 +47,15 @@ read in one batch per page of messages.
 - `poll`: the question, the type (regular or quiz), the flags, the
   latest results and the options still in it, a quiz's correct option
   marked. A poll message whose poll was never stored has no detail.
+  Telegram hides an open poll's per-option results (and a quiz's
+  answer) from an account that has not voted, and the logging account
+  never votes: `counts_hidden` is true when the poll counted voters
+  (`total_voters` above 0) but every option still in it has 0, and the
+  options' `voters` and `percent` are then unknown, not 0. A poll is
+  `closed` once past its `close_date`, but the logger learns of a close
+  only by reading the poll's message again (once, just after the close
+  date): until then, or when that read failed, `results_missing` is
+  true and the results are the last ones seen while it was open.
 - `checklist`: its tasks, which are done, by whom and when; the title
   is the message text.
 - `contact`: the names, and the phone number and vCard only for

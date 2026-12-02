@@ -735,5 +735,10 @@ func TestPollClosed(t *testing.T) {
 		if got := pollClosed(c.closed, c.closeDate, c.now); got != c.want {
 			t.Errorf("pollClosed(%v, %d, %d) = %v, want %v", c.closed, c.closeDate, c.now, got, c.want)
 		}
+		// Closed by its date alone: the final results are missing.
+		if got, want := pollResultsMissing(c.closed, c.closeDate, c.now), c.want && !c.closed; got != want {
+			t.Errorf("pollResultsMissing(%v, %d, %d) = %v, want %v", c.closed, c.closeDate, c.now,
+				got, want)
+		}
 	}
 }

@@ -7606,7 +7606,7 @@ components:
         A poll or quiz with its latest results (telegram_polls and its
         options; removed options are left out). The message text is
         the poll's description.
-      required: [kind, question, question_entities, type, anonymous, multiple, closed, total_voters, close_date, explanation, explanation_entities, options, options_total]
+      required: [kind, question, question_entities, type, anonymous, multiple, closed, total_voters, close_date, explanation, explanation_entities, options, options_total, counts_hidden, results_missing]
       properties:
         kind:
           const: poll
@@ -7628,8 +7628,10 @@ components:
         closed:
           type: boolean
           description: >-
-            Closed, or past its close_date: Telegram does not always
-            send the update that closes a poll whose time ran out.
+            Closed, or past its close_date: the logger learns of a
+            close only when it reads the poll's message again, so the
+            stored poll can still be open after its time ran out (see
+            results_missing).
         total_voters:
           type: integer
         close_date:
@@ -7663,6 +7665,21 @@ components:
                 description: A quiz's correct option.
         options_total:
           type: integer
+        counts_hidden:
+          type: boolean
+          description: >-
+            The options' voters and percent are not known: Telegram
+            hides an open poll's per-option results from an account
+            that has not voted, so the poll counted voters
+            (total_voters above 0) but has 0 on every option still in
+            it. Show the options without counts or percentages, not as
+            0%.
+        results_missing:
+          type: boolean
+          description: >-
+            Shown closed by its close_date alone: the poll is stored
+            open, so its final results were not recorded (yet); the
+            results given are the last ones seen while it was open.
     ChecklistDetail:
       type: object
       description: A checklist; its title is the message text.
