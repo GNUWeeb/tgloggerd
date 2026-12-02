@@ -27,8 +27,8 @@ Checks:
   public      TGL_MONITOR_PUBLIC_URL answers 200 through the proxy
   logging     the daemon recorded something in the last
               TGL_MONITOR_IDLE_MINUTES
-  store       the janitor's last sweep found no blob missing and no
-              publish failed
+  store       the janitor's last sweep found no blob missing, and no
+              publish failed since the previous run
   disk        no watched file system is above TGL_MONITOR_DISK_PCT
   backup      the last backup set and its snapshot are under 26 hours old
               (when TGL_MONITOR_BACKUP_DIR is set)
@@ -325,9 +325,21 @@ class Run:
         f = re.search(r"failed (\d+)\s*$", lines[-1])
         missing = int(m.group(1)) if m else 0
         failed = int(f.group(1)) if f else 0
-        if missing or failed:
-            self.fail("store", f"last sweep: blobs missing {missing}, "
-                               f"publishes failed {failed}")
+        # "failed" counts since the daemon started: report new failures
+        # only (a restart starts the count again), so one failure does
+        # not stay an alert until the next restart.
+        prev = self.state.get("store_failed", failed)
+        new = failed - prev if failed >= prev else failed
+        self.state["store_failed"] = failed
+        problems = []
+        if missing:
+            problems.append(f"blobs missing {missing}")
+        if new > 0:
+            problems.append(f"{new} new failed publish(es), {failed} since "
+                            f"start: see the daemon's \"Failed to store\" "
+                            f"lines")
+        if problems:
+            self.fail("store", "last sweep: " + ", ".join(problems))
         else:
             self.ok("store")
 
