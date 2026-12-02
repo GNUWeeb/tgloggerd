@@ -435,6 +435,17 @@ target_compile_options(file_ext_db_test PRIVATE -Wall -Wextra)
 target_link_libraries(file_ext_db_test PRIVATE connector-jdbc
 	nlohmann_json::nlohmann_json Threads::Threads)
 
+# The MySQL wrapper's error classes (and later its retry) against a
+# throwaway MySQL (TGL_TEST_MYSQL_*); not part of the default build:
+#   cmake --build build --target mysql_db_test && build/mysql_db_test
+add_executable(mysql_db_test EXCLUDE_FROM_ALL
+	src/mysql/tests/mysql_db_test.cpp
+	src/mysql/ConnectionPool.cpp
+	src/mysql/Database.cpp)
+target_include_directories(mysql_db_test PRIVATE src)
+target_compile_options(mysql_db_test PRIVATE -Wall -Wextra)
+target_link_libraries(mysql_db_test PRIVATE connector-jdbc Threads::Threads)
+
 # The daemon's side of the stills service's protocol, against a stand-in
 # service on a Unix socket; not part of the default build:
 #   cmake --build build --target stills_client_test && build/stills_client_test

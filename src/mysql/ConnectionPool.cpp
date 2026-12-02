@@ -3,6 +3,9 @@
  * Copyright (C) 2026 Ammar Faizi <ammarfaizi2@gnuweeb.org>
  */
 #include <mysql/ConnectionPool.hpp>
+#include <mysql/Error.hpp>
+
+#include <cppconn/exception.h>
 
 #include <mysql_driver.h>
 #include <cppconn/connection.h>
@@ -48,6 +51,22 @@ ConnectionPool::ConnectionPool(const Config &cfg)
 ConnectionPool::~ConnectionPool(void) = default;
 
 std::unique_ptr<sql::Connection> ConnectionPool::create(void)
+{
+	/*
+	 * A connect that fails (the server down, restarting or not resolvable
+	 * yet) is thrown as an Error with its code, so callers can tell it is
+	 * worth retrying. Nothing was sent, so a retry cannot apply anything
+	 * twice.
+	 */
+	try {
+		return connect();
+	} catch (const sql::SQLException &e) {
+		throw Error(std::string("MySQL connect failed: ") + e.what(),
+			    e.getErrorCode(), e.getSQLState());
+	}
+}
+
+std::unique_ptr<sql::Connection> ConnectionPool::connect(void)
 {
 	std::string url = "tcp://" + cfg_.host + ":" + std::to_string(cfg_.port);
 

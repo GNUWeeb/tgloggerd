@@ -69,49 +69,18 @@ private:
 };
 
 /*
- * A query failed because the connection to the server was lost, as opposed to
- * a SQL-level error (bad syntax, constraint violation). The two are handled
- * very differently: an ordinary error leaves a perfectly good connection that
- * goes back to the pool, while a lost connection must be discarded so a dead
- * one never circulates. Derives from runtime_error so callers that only catch
- * std::exception are unaffected.
+ * Translate a JDBC SQLException into an Error, keeping its error number and
+ * SQLSTATE, and throw it. A lost connection (Error::connectionLost()) is told
+ * apart from a rejected statement by the callers below: an ordinary error
+ * leaves a good connection that goes back to the pool, a lost one must be
+ * discarded so a dead connection never circulates.
  */
-struct ConnectionLost : std::runtime_error {
-	using std::runtime_error::runtime_error;
-};
-
-/*
- * True when a SQLException signals the connection dropped rather than the
- * statement being rejected. These client error codes mean the socket to the
- * server is gone; an autocommit statement that hits one never committed,
- * because the server rolls back the in-flight transaction when the client
- * disappears.
- */
-bool is_connection_lost(const sql::SQLException &e)
-{
-	switch (e.getErrorCode()) {
-	case 2006: /* CR_SERVER_GONE_ERROR  -- server closed the socket */
-	case 2013: /* CR_SERVER_LOST        -- dropped in the middle of a query */
-	case 2055: /* CR_SERVER_LOST_EXTENDED */
-	case 4031: /* ER_CLIENT_INTERACTION_TIMEOUT -- server closed an idle conn */
-		return true;
-	default:
-		break;
-	}
-	/* SQLSTATE class "08" is "connection exception"; backstops the codes. */
-	const std::string &st = e.getSQLState();
-	return st.size() >= 2 && st[0] == '0' && st[1] == '8';
-}
-
-/* Translate a JDBC SQLException into our exception hierarchy and rethrow. */
 [[noreturn]] void rethrow_sql(const char *ctx, const sql::SQLException &e)
 {
 	std::string msg = std::string(ctx) + e.what();
-	if (is_connection_lost(e))
-		throw ConnectionLost(msg);
 	if (e.getErrorCode() == 1062) /* ER_DUP_ENTRY */
-		throw DuplicateKey(msg);
-	throw std::runtime_error(msg);
+		throw DuplicateKey(msg, e.getErrorCode(), e.getSQLState());
+	throw Error(msg, e.getErrorCode(), e.getSQLState());
 }
 
 uint64_t do_execute(sql::Connection *conn, const std::string &sql,
@@ -202,8 +171,9 @@ uint64_t Database::execute(const std::string &sql,
 	ScopedConnection conn(pool_);
 	try {
 		return do_execute(conn.get(), sql, params);
-	} catch (const ConnectionLost &) {
-		conn.discard();
+	} catch (const Error &e) {
+		if (e.connectionLost())
+			conn.discard();
 		throw;
 	}
 }
@@ -215,8 +185,9 @@ uint64_t Database::insert(const std::string &sql,
 	ScopedConnection conn(pool_);
 	try {
 		return do_insert(conn.get(), sql, params);
-	} catch (const ConnectionLost &) {
-		conn.discard();
+	} catch (const Error &e) {
+		if (e.connectionLost())
+			conn.discard();
 		throw;
 	}
 }
@@ -235,7 +206,9 @@ std::vector<Row> Database::query(const std::string &sql,
 		ScopedConnection conn(pool_);
 		try {
 			return do_query(conn.get(), sql, params);
-		} catch (const ConnectionLost &) {
+		} catch (const Error &e) {
+			if (!e.connectionLost())
+				throw;
 			conn.discard();
 			if (attempt >= 1)
 				throw;
@@ -254,24 +227,35 @@ void Database::transaction(const std::function<void(Transaction &)> &fn)
 		fn(txn);
 		c->commit();
 		c->setAutoCommit(true);
-	} catch (const ConnectionLost &) {
-		/*
-		 * The connection dropped mid-transaction; the server has already
-		 * rolled the transaction back, and rollback() here would only
-		 * fail again. Discard the dead connection rather than pool it,
-		 * and do not retry -- replaying a multi-statement unit is the
-		 * caller's decision, not ours.
-		 */
-		conn.discard();
-		throw std::runtime_error(
-			"MySQL transaction failed: connection lost");
+	} catch (const Error &e) {
+		if (e.connectionLost()) {
+			/*
+			 * The connection dropped mid-transaction; the server
+			 * has already rolled the transaction back, and
+			 * rollback() here would only fail again. Discard the
+			 * dead connection rather than pool it, and do not
+			 * retry -- replaying a multi-statement unit is the
+			 * caller's decision, not ours.
+			 */
+			conn.discard();
+			throw;
+		}
+		try {
+			c->rollback();
+			c->setAutoCommit(true);
+		} catch (...) {
+			/* See below: unknown state, never pool it. */
+			conn.discard();
+		}
+		throw;
 	} catch (sql::SQLException &e) {
-		if (is_connection_lost(e)) {
+		/* From setAutoCommit() or commit() themselves. */
+		const Error err(std::string("MySQL transaction failed: ") +
+				e.what(), e.getErrorCode(), e.getSQLState());
+		if (err.connectionLost()) {
 			/* Lost during commit/setAutoCommit: same handling. */
 			conn.discard();
-			throw std::runtime_error(
-				std::string("MySQL transaction failed: ") +
-				e.what());
+			throw err;
 		}
 		try {
 			c->rollback();
@@ -288,8 +272,7 @@ void Database::transaction(const std::function<void(Transaction &)> &fn)
 			 */
 			conn.discard();
 		}
-		throw std::runtime_error(
-			std::string("MySQL transaction failed: ") + e.what());
+		throw err;
 	} catch (...) {
 		try {
 			c->rollback();
