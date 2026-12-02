@@ -26,6 +26,10 @@
 //     not when the version is dirty, has no file in DIR (the database is
 //     newer than the files), or another migration holds the lock. It
 //     exits 3 then, and lists the versions up would apply otherwise.
+//   - up runs each file's first statement on its own (headDriver), and
+//     when that statement fails on a lock wait timeout, which leaves
+//     nothing behind, it puts the version back and tries the file again
+//     a few times before it gives up.
 //   - SIGTERM stops it as SIGINT does: after the running migration.
 package main
 
@@ -38,6 +42,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -53,6 +58,15 @@ import (
 const (
 	prefetch    = 10
 	lockTimeout = 15 * time.Second
+)
+
+// How up retries a file whose first statement timed out waiting for a
+// lock: lockAttempts runs in all, lockPause apart. Each run waits up to
+// the session's lock_wait_timeout, so with a timeout of a few seconds
+// the table is free for other sessions most of the time.
+var (
+	lockAttempts = 10
+	lockPause    = 5 * time.Second
 )
 
 // exitRepair is check's status when up cannot run until the database
@@ -127,6 +141,8 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 	go func() {
 		if _, ok := <-signals; ok {
 			fmt.Fprintln(stderr, "Stopping after this running migration ...")
+			r.stopping.Store(true)
+			close(r.stop)
 			m.GracefulStop <- true
 		}
 	}()
@@ -147,6 +163,9 @@ type runner struct {
 	src source.Driver
 	db  *sql.DB
 	c   *conn
+
+	stopping atomic.Bool   // a stop was asked for
+	stop     chan struct{} // closed then
 }
 
 // open connects to the database and reads the migrations directory.
@@ -166,13 +185,13 @@ func open(path string, c *conn) (*runner, error) {
 		drv.Close()
 		return nil, err
 	}
-	m, err := migrate.NewWithInstance("file", src, "mysql", drv)
+	m, err := migrate.NewWithInstance("file", src, "mysql", headDriver{drv})
 	if err != nil {
 		src.Close()
 		drv.Close()
 		return nil, err
 	}
-	return &runner{m: m, src: src, db: db, c: c}, nil
+	return &runner{m: m, src: src, db: db, c: c, stop: make(chan struct{})}, nil
 }
 
 // execute runs the command as the CLI's upCmd, forceCmd and versionCmd
@@ -181,7 +200,7 @@ func execute(r *runner, cmd *command, stderr io.Writer) error {
 	m := r.m
 	switch cmd.name {
 	case "up":
-		if err := m.Up(); err != nil {
+		if err := r.up(stderr); err != nil {
 			if !errors.Is(err, migrate.ErrNoChange) {
 				return err
 			}
@@ -203,6 +222,46 @@ func execute(r *runner, cmd *command, stderr io.Writer) error {
 		}
 	}
 	return nil
+}
+
+// up applies the migrations as Migrate.Up, and retries a file whose
+// first statement timed out waiting for a lock (lockTimeoutInHead): Up
+// left its version dirty, but the file changed nothing, so the version
+// goes back to the one before it and Up runs again, at most
+// lockAttempts times in all. Any other failure, and a stop, end it.
+func (r *runner) up(stderr io.Writer) error {
+	for attempt := 1; ; attempt++ {
+		err := r.m.Up()
+		if err == nil || !lockTimeoutInHead(err) || attempt >= lockAttempts ||
+			r.stopping.Load() {
+			return err
+		}
+		v, dirty, verr := r.m.Version()
+		if verr != nil || !dirty {
+			return err
+		}
+		prev := -1
+		if p, perr := r.src.Prev(v); perr == nil {
+			prev = int(p)
+		} else if !errors.Is(perr, os.ErrNotExist) {
+			return err
+		}
+		back := "no version"
+		if prev >= 0 {
+			back = "version " + strconv.Itoa(prev)
+		}
+		fmt.Fprintf(stderr, "migration %d timed out waiting for a lock before it changed anything; "+
+			"back to %s, trying again in %s (attempt %d of %d)\n",
+			v, back, lockPause, attempt+1, lockAttempts)
+		if ferr := r.m.Force(prev); ferr != nil {
+			return errors.Join(err, ferr)
+		}
+		select {
+		case <-time.After(lockPause):
+		case <-r.stop:
+			return nil
+		}
+	}
 }
 
 // check reports whether up could run, as the runbook's first step
