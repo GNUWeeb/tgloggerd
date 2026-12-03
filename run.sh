@@ -357,8 +357,9 @@ apply_migrations() {
 # privileges, so a repeat run changes nothing.
 #
 # It needs MySQL root (the logger's user has no GRANT OPTION), with the
-# MYSQL_ROOT_PASSWORD the mysql service was initialized with, over TCP: the
-# image creates root@'%' unless MYSQL_ROOT_HOST says otherwise. The image has
+# MYSQL_ROOT_PASSWORD the mysql service was initialized with, over TCP, so
+# root must exist for this container's address: root@'%' as the image
+# creates it, or root@TG_DB_CLIENT_HOST (docker/mysql/init). The image has
 # no mysql client, so the migration runner applies the rendered file,
 # recording its version in a table of the web database; resetting that
 # version first makes every run apply the file in full. A failure only warns: the daemon does not need these
@@ -377,12 +378,22 @@ apply_web_grants() {
 			return 0
 		fi
 	done
+	# The host the web's user exists with ('%' or a subnet such as
+	# 10.0.88.0/255.255.255.0, env/settings.env.example): an address, a
+	# pattern or an address with its netmask, so nothing that quotes or
+	# ends the sed expression.
+	local host="${TG_DB_CLIENT_HOST:-%}"
+	if ! [[ "$host" =~ ^[A-Za-z0-9._%:/-]+$ ]]; then
+		echo "run.sh: WARNING: not applying the web table grants: TG_DB_CLIENT_HOST '$host' is not a host" >&2
+		return 0
+	fi
 
 	log "Applying the web table grants"
 	local dir rc=0
 	dir="$(mktemp -d)"
 	sed -e "s/@TG_DB_NAME@/${TG_DB_NAME}/g" \
 		-e "s/@WEB_DB_RO_USER@/${WEB_DB_RO_USER}/g" \
+		-e "s|@DB_CLIENT_HOST@|${host}|g" \
 		docker/mysql/web-grants.sql >"${dir}/1_web_grants.up.sql"
 	local db=(root "$MYSQL_ROOT_PASSWORD" "$TG_DB_HOST" "$TG_DB_PORT"
 		"$WEB_DB_APP_NAME" x-migrations-table=web_grants_version)

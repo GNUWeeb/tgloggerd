@@ -104,3 +104,33 @@ out=$(q "$ro_user" "$(val WEB_DB_RO_PASSWORD)" 'SELECT * FROM `tgxlogger`.t' 2>&
 grep -qE 'ERROR (1044|1142)' <<<"$out" ||
 	fail "the read-only user's lookalike SELECT failed for another reason: $out"
 echo "OK: the init hook quotes every value and escapes grant wildcards"
+
+# TG_DB_CLIENT_HOST: the web's users are created with it, and the image's
+# root@'%' and MYSQL_USER@'%' move to it, and no account is left with '%'
+# (MySQL turns a client away at its host check unless some account's host
+# matches its address in a form it checks there, which neither a prefix
+# length such as /24 nor a full-host netmask is). The test signs in from
+# inside the container, over TCP from 127.0.0.1, so its /24 is the host.
+docker rm -f "$NAME" >/dev/null
+echo "TG_DB_CLIENT_HOST=127.0.0.0/255.255.255.0" >>"$WORK/env"
+docker run -d --name "$NAME" --network none --env-file "$WORK/env" \
+	-v "$INIT:/docker-entrypoint-initdb.d:ro" "$IMAGE" >/dev/null
+if ! timeout 300 bash -c "until docker logs '$NAME' 2>&1 | grep -q 'ready for connections.*port: 3306'; do
+	docker inspect -f '{{.State.Running}}' '$NAME' | grep -qx true || exit 1; sleep 2; done"; then
+	docker logs "$NAME" 2>&1 | tail -20 >&2
+	fail "the server did not come up with TG_DB_CLIENT_HOST set"
+fi
+hosts=$(q root test-root "SELECT CONCAT(user, '@', host) FROM mysql.user
+	WHERE user IN ('root', 'tgloggerd', 'web''ro', 'web_app') AND host <> 'localhost'
+	ORDER BY user" | tr '\n' ' ')
+[ "$hosts" = "root@127.0.0.0/255.255.255.0 tgloggerd@127.0.0.0/255.255.255.0 web'ro@127.0.0.0/255.255.255.0 web_app@127.0.0.0/255.255.255.0 " ] ||
+	fail "the accounts are not limited to TG_DB_CLIENT_HOST: $hosts"
+[ "$(q "$ro_user" "$(val WEB_DB_RO_PASSWORD)" 'SELECT CURRENT_USER()')" = "$ro_user@127.0.0.0/255.255.255.0" ] ||
+	fail "the read-only user does not sign in from TG_DB_CLIENT_HOST"
+q "$ro_user" "$(val WEB_DB_RO_PASSWORD)" 'SHOW GRANTS' | grep -qF 'GRANT SELECT ON `tg\_logger`.*' ||
+	fail "the read-only user lost its grant with TG_DB_CLIENT_HOST"
+[ "$(q tgloggerd test-logger 'SELECT CURRENT_USER()')" = "tgloggerd@127.0.0.0/255.255.255.0" ] ||
+	fail "the logger's user does not sign in from TG_DB_CLIENT_HOST"
+q tgloggerd test-logger 'SHOW GRANTS' | grep -qE 'ON `tg\\?_logger`\.\*' ||
+	fail "the logger's user lost its database with TG_DB_CLIENT_HOST"
+echo "OK: TG_DB_CLIENT_HOST limits every account to the host given"
