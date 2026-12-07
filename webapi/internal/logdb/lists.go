@@ -9,6 +9,7 @@ import (
 	"context"
 	"database/sql"
 	"strconv"
+	"strings"
 
 	"tgloggerd/webapi/internal/scope"
 )
@@ -20,8 +21,8 @@ import (
 // ArchiveTotal is the number of rows of the entity, for a scope that
 // sees all of them; ok is false for one that does not, which gets no
 // archive total at all. It is exact when counting fits the statement
-// time limit, the table's row estimate otherwise (always for entities
-// counted by estimate).
+// time limit (an entity's browseCount, the same query as its list's
+// total), the table's row estimate otherwise.
 func ArchiveTotal(ctx context.Context, db *sql.DB, sc scope.Scope, e *Entity) (int64, bool, error) {
 	if !e.visible(sc) {
 		return 0, false, nil
@@ -29,18 +30,21 @@ func ArchiveTotal(ctx context.Context, db *sql.DB, sc scope.Scope, e *Entity) (i
 	if cond, _ := e.filter(sc); cond != "" {
 		return 0, false, nil
 	}
-	if !e.estimateBrowse {
-		n, err := countInt(ctx, db, "SELECT /*+ MAX_EXECUTION_TIME("+
-			strconv.Itoa(statementMS)+") */ COUNT(*) FROM "+e.countFromFor(""))
-		if err == nil {
-			return n, true, nil
-		}
-		if ctx.Err() != nil {
-			return 0, false, ctx.Err()
-		}
+	q := "SELECT /*+ MAX_EXECUTION_TIME(" + strconv.Itoa(statementMS) + ") */ COUNT(*) FROM " +
+		e.countFromFor("")
+	var args []any
+	if e.browseCount != nil {
+		q, args = e.browseCount(sc)
+	}
+	n, err := countInt(ctx, db, q, args...)
+	if err == nil {
+		return n, true, nil
+	}
+	if ctx.Err() != nil {
+		return 0, false, ctx.Err()
 	}
 	var est sql.NullInt64
-	err := db.QueryRowContext(ctx, "SELECT table_rows FROM information_schema.tables "+
+	err = db.QueryRowContext(ctx, "SELECT table_rows FROM information_schema.tables "+
 		"WHERE table_schema = DATABASE() AND table_name = ?", e.countTable()).Scan(&est)
 	if err != nil {
 		return 0, false, err
@@ -100,7 +104,7 @@ func FileOrigins(ctx context.Context, db *sql.DB, sc scope.Scope, ids []uint64) 
 	}
 	gf, ga := sc.GroupFilter("fm.chat_id")
 	q := "SELECT gm.file_id, gm.id, gm.chat_id, g.title, gm.sender_user_id, " +
-		"su.first_name, su.last_name, gm.content_extra " +
+		userNameCols(sc, "su", "gm.sender_user_id", "su_") + ", gm.content_extra " +
 		"FROM telegram_group_messages gm " +
 		"JOIN (SELECT fm.file_id, MIN(fm.id) AS id FROM telegram_group_messages fm " +
 		"WHERE fm.file_id IN (" + placeholders(len(ids)) + ") AND " + gf +
@@ -121,7 +125,7 @@ func FileOrigins(ctx context.Context, db *sql.DB, sc scope.Scope, ids []uint64) 
 			Extra: []byte(r.Str("content_extra"))}
 		if !r.Null("sender_user_id") {
 			o.SenderID = r.Int("sender_user_id")
-			o.Sender = DisplayName(r.Str("first_name"), r.Str("last_name"))
+			o.Sender = userNameOf(sc, r, o.SenderID, "su_")
 		}
 		out[r.Uint("file_id")] = o
 	}
@@ -191,7 +195,7 @@ func fileRoleOrigins(ctx context.Context, db *sql.DB, sc scope.Scope, ids []uint
 			if !private {
 				q = "SELECT x." + src.fileCol + " AS file_id, " + src.role + " AS role, " +
 					"gm.id, gm.chat_id, gm.content_type, g.title, gm.sender_user_id, " +
-					"su.first_name, su.last_name " +
+					userNameCols(sc, "su", "gm.sender_user_id", "su_") + " " +
 					"FROM (SELECT y." + src.fileCol + " AS fid, MIN(y.id) AS rid FROM " +
 					src.table + " y JOIN telegram_group_messages fm ON fm.id = y.group_message_id " +
 					"WHERE y." + src.fileCol + " IN (" + placeholders(len(left)) + ") AND " + gf +
@@ -227,7 +231,7 @@ func fileRoleOrigins(ctx context.Context, db *sql.DB, sc scope.Scope, ids []uint
 					o.Scope, o.ChatTitle, o.ChatKind = "group", GroupTitle(r.Str("title")), "group"
 					if !r.Null("sender_user_id") {
 						o.SenderID = r.Int("sender_user_id")
-						o.Sender = DisplayName(r.Str("first_name"), r.Str("last_name"))
+						o.Sender = userNameOf(sc, r, o.SenderID, "su_")
 					}
 				} else {
 					peer := DisplayName(r.Str("peer_first"), r.Str("peer_last"))
@@ -257,7 +261,12 @@ type FileStill struct {
 // the messages the scope sees, in one query per message table: the
 // same video sent again carries the same pictures, and a message
 // logged before the daemon stored thumbnails has none, so any visible
-// message that has one will do. A file with none is left out.
+// message that has one will do. A thumbnail from Telegram is taken
+// before a still the daemon generated (generated_from_file_id set);
+// among equals the smallest id. A video that has no Telegram picture
+// from a message of its own gets the picture a message it plays a role
+// in shows it with (roleStills), and a generated still stands in only
+// after that. A file with none is left out.
 func FileStills(ctx context.Context, db *sql.DB, sc scope.Scope, ids []uint64) (map[uint64]FileStill, error) {
 	gf, ga := sc.GroupFilter("m.chat_id")
 	return fileStills(ctx, db, ids, gf, ga, sc.SeesPrivate())
@@ -282,10 +291,16 @@ func fileStills(ctx context.Context, db *sql.DB, ids []uint64, gf string, ga []a
 	for i, id := range ids {
 		args[i] = id
 	}
+	// gen holds each file's generated still until both tables are
+	// read, so a Telegram thumbnail in either one wins over it.
+	gen := map[uint64]uint64{}
 	query := func(table, fk, filter string, fargs []any) error {
 		rs, err := db.QueryContext(ctx, "SELECT m.file_id, "+
 			"MIN(CASE WHEN mf.role = 'cover' THEN mf.file_id END) AS cover, "+
-			"MIN(CASE WHEN mf.role = 'thumbnail' THEN mf.file_id END) AS thumb, "+
+			"MIN(CASE WHEN mf.role = 'thumbnail' AND sf.generated_from_file_id IS NULL "+
+			"THEN mf.file_id END) AS thumb, "+
+			"MIN(CASE WHEN mf.role = 'thumbnail' AND sf.generated_from_file_id IS NOT NULL "+
+			"THEN mf.file_id END) AS gen_thumb, "+
 			"MAX(JSON_UNQUOTE(JSON_EXTRACT(m.content_extra, '$.minithumbnail.data'))) AS mini "+
 			"FROM "+table+" m LEFT JOIN (telegram_message_files mf "+
 			"JOIN telegram_files sf ON sf.id = mf.file_id AND sf.on_disk = 1) "+
@@ -305,8 +320,11 @@ func fileStills(ctx context.Context, db *sql.DB, ids []uint64, gf string, ga []a
 			if st.Cover == 0 {
 				st.Cover = r.Uint("cover")
 			}
-			if st.Thumbnail == 0 {
-				st.Thumbnail = r.Uint("thumb")
+			if t := r.Uint("thumb"); t != 0 && (st.Thumbnail == 0 || t < st.Thumbnail) {
+				st.Thumbnail = t
+			}
+			if g := r.Uint("gen_thumb"); g != 0 && (gen[id] == 0 || g < gen[id]) {
+				gen[id] = g
 			}
 			if st.Minithumb == "" {
 				st.Minithumb = r.Str("mini")
@@ -325,7 +343,85 @@ func fileStills(ctx context.Context, db *sql.DB, ids []uint64, gf string, ga []a
 			return nil, err
 		}
 	}
+	if err := roleStills(ctx, db, args, gf, ga, private, out); err != nil {
+		return nil, err
+	}
+	for id, g := range gen {
+		if st := out[id]; st.Thumbnail == 0 {
+			st.Thumbnail = g
+			out[id] = st
+		}
+	}
 	return out, nil
+}
+
+// roleStillCandidates are the stored pictures a video gets from a
+// message it plays a role in (rather than being its own file), as the
+// chat shows it there, with their rank (0 first): a rich block's still
+// thumbnail at its position (rich.go), an animated chat photo's still
+// photo (photoAnimation), a video link preview's cover, else the
+// preview's photo (previewMedium). A paid item, a game's animation
+// and a live photo's video have none. FK is the message table's key
+// in telegram_message_files and telegram_link_previews; the ids are
+// bound twice.
+const roleStillCandidates = "SELECT v.file_id, v.FK AS msg, 0 AS prio, st.file_id AS still " +
+	"FROM telegram_message_files v JOIN telegram_message_files st ON st.FK = v.FK AND (" +
+	"(v.role = 'rich' AND st.role = 'thumbnail' AND st.position = v.position) OR " +
+	"(v.role = 'chat_photo' AND v.position = 1 AND st.role = 'chat_photo' AND st.position = 0) OR " +
+	"(v.role = 'preview_media' AND v.position = 0 AND st.role = 'preview_media' AND st.position = 1 " +
+	"AND EXISTS (SELECT 1 FROM telegram_link_previews vp WHERE vp.FK = v.FK AND vp.type = 'video'))) " +
+	"WHERE v.file_id IN (IDS) AND v.role IN ('rich', 'chat_photo', 'preview_media') " +
+	"UNION ALL SELECT v.file_id, v.FK, 1, p.photo_file_id " +
+	"FROM telegram_message_files v JOIN telegram_link_previews p ON p.FK = v.FK " +
+	"WHERE v.file_id IN (IDS) AND v.role = 'preview_media' AND v.position = 0"
+
+// roleStills fills in the Thumbnail of the videos of out that have no
+// picture from a message of their own (fileStills), from the messages
+// filter allows that they play a role in (roleStillCandidates), the
+// private ones too if private: the best rank, then the smallest id.
+// args are the video ids. It costs one query per message table, as
+// many videos as there are.
+func roleStills(ctx context.Context, db *sql.DB, args []any, gf string, ga []any, private bool,
+	out map[uint64]FileStill) error {
+	ph := placeholders(len(args))
+	type pick struct{ prio, still uint64 }
+	best := map[uint64]pick{}
+	query := func(table, fk, filter string, fargs []any) error {
+		c := strings.NewReplacer("FK", fk, "IDS", ph).Replace(roleStillCandidates)
+		rs, err := db.QueryContext(ctx, "SELECT c.file_id, c.prio, MIN(c.still) AS still "+
+			"FROM ("+c+") c JOIN telegram_files sf ON sf.id = c.still AND sf.on_disk = 1 "+
+			"JOIN "+table+" m ON m.id = c.msg WHERE "+filter+
+			" GROUP BY c.file_id, c.prio", both(both(args, args), fargs)...)
+		if err != nil {
+			return err
+		}
+		rows, err := scanRows(rs)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			id, p := r.Uint("file_id"), pick{r.Uint("prio"), r.Uint("still")}
+			if b, ok := best[id]; !ok || p.prio < b.prio || p.prio == b.prio && p.still < b.still {
+				best[id] = p
+			}
+		}
+		return nil
+	}
+	if err := query("telegram_group_messages", "group_message_id", gf, ga); err != nil {
+		return err
+	}
+	if private {
+		if err := query("telegram_private_messages", "private_message_id", "1", nil); err != nil {
+			return err
+		}
+	}
+	for id, b := range best {
+		if st := out[id]; st.Cover == 0 && st.Thumbnail == 0 {
+			st.Thumbnail = b.still
+			out[id] = st
+		}
+	}
+	return nil
 }
 
 // ForwardOrigins names where forwarded messages came from, by message
@@ -346,7 +442,8 @@ func ForwardOrigins(ctx context.Context, db *sql.DB, sc scope.Scope, msgScope st
 		args[i] = id
 	}
 	rs, err := db.QueryContext(ctx, "SELECT fi."+fk+" AS mid, fi.origin_sender_name, "+
-		"fi.origin_chat_id, ou.first_name, ou.last_name, oc.title "+
+		"fi.origin_chat_id, fi.origin_sender_user_id, "+
+		userNameCols(sc, "ou", "fi.origin_sender_user_id", "ou_")+", oc.title "+
 		"FROM "+table+" fi LEFT JOIN telegram_users ou ON ou.id = fi.origin_sender_user_id "+
 		"LEFT JOIN `telegram_groups` oc ON oc.id = fi.origin_chat_id "+
 		"WHERE fi."+fk+" IN ("+placeholders(len(ids))+")", args...)
@@ -361,8 +458,11 @@ func ForwardOrigins(ctx context.Context, db *sql.DB, sc scope.Scope, msgScope st
 		name := r.Str("origin_sender_name")
 		switch {
 		case name != "":
-		case r.Str("first_name") != "" || r.Str("last_name") != "":
-			name = DisplayName(r.Str("first_name"), r.Str("last_name"))
+		case !r.Null("ou_first") && (!sc.SeesAllUsers() || r.Str("ou_first") != "" ||
+			r.Str("ou_last") != ""):
+			// The origin user's row: its name for the viewer, who
+			// unless it sees users in full always gets one.
+			name = userNameOf(sc, r, r.Int("origin_sender_user_id"), "ou_")
 		case !r.Null("origin_chat_id") && r.Str("title") != "" &&
 			sc.SeesChat(r.Int("origin_chat_id")):
 			name = r.Str("title")

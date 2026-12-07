@@ -41,6 +41,15 @@ an unknown id.
   chats the account is not a member of), over the daemon's per-file
   cap, or a stored row whose blob is missing on disk. Such a file is
   fetched from Telegram, below.
+- The Go service also counts a blob that is cut short as missing, as
+  the daemon does (storage-cache.md section 13.1): one of 0 bytes
+  whose row's SHA-256 is not that of empty content, or one smaller
+  than its row's `file_size` (when known; for an alias, the row whose
+  bytes are served). Blobs written before the daemon published them
+  atomically can be either after a crash or a full disk. Such a file
+  is fetched again, and the daemon replaces the blob, instead of being
+  served short. A blob larger than `file_size` is served: that size is
+  the one Telegram gave when the row was first written, never updated.
 
 ## Files not in the store
 
@@ -62,12 +71,14 @@ start or from the range's first byte for one chunk (`TG_FETCH_CHUNK`).
   full `size` from the answer, not the size of the partial file on
   disk. A media player asks for the next range as it plays or seeks.
   When the answer covers the whole file from byte 0, it is a 200.
-  `path` must name a regular file inside the TDLib directory,
-  `<TG_DATA_DIR>/tdlib/` resolved against the working directory
-  (`/workspace` in the compose deployment, as for the daemon), after
-  resolving `..` and symlinks; anything else is refused with 502 and
-  logged. The web reads `TG_DATA_DIR` from the environment it shares
-  with the daemon.
+  `path` must name a regular file inside TDLib's files directory,
+  `TG_TDLIB_FILES_DIR` when set, else `<TG_DATA_DIR>/tdlib/`, resolved
+  against the working directory (`/workspace` in the compose
+  deployment, as for the daemon), after resolving `..` and symlinks;
+  anything else is refused with 502 and logged. The web reads both
+  settings from the environment it shares with the daemon, so a change
+  of `TG_TDLIB_FILES_DIR` must reach the daemon, the web and webapi in
+  the same deploy, or the web refuses the daemon's new paths.
 
 Who may fetch is decided in one place (`src/media/Fetch.cpp`,
 `mayFetch()`), shared by this route and the chat pages:
@@ -164,6 +175,14 @@ someone asks for it:
 - `/files/<token>` itself keeps its rule: without a session small files
   only, with one (and `fetch_files`) any size, so the URL the action
   answers with works, and so does a link handed out earlier.
+- A still the daemon generated from a stored video
+  (docs/design/message-types.md, "Generated stills";
+  `generated_from_file_id` set) is never fetchable: Telegram never had
+  it, and the daemon takes it again from the video when it is evicted.
+  Not stored, it has `fetchable` false and `url` and `fetch` null for
+  every viewer, its link answers 404 "File not stored" and the action
+  410 `gone`, neither asking the daemon (which would answer 410
+  `generated`).
 
 The decision is made in one place, `Server.mayFetch()` in
 `webapi/internal/server/media.go` with `media.Policy`, which tells a
@@ -172,15 +191,19 @@ link (`/files/<token>`), a page view and the action apart.
 ## Video stills
 
 A video, animation, video note or video (.webm) sticker shows a still
-picture before it plays, from what Telegram sends; no frame is taken
-from the video itself. The daemon stores two kinds of picture with the
-message, each a file of its own in the store, under its cap and
-eviction like any other (docs/design/message-types.md section 4.3):
+picture before it plays. The daemon stores up to two kinds of picture
+with the message, each a file of its own in the store, under its cap
+and eviction like any other (docs/design/message-types.md section 4.3):
 
 - the video's cover, when its sender set one (role `cover`);
 - the thumbnail TDLib offers with most videos, when it is a still
   image (JPEG, PNG or WebP; role `thumbnail`, file_type `thumbnail`).
   Messages logged before the daemon stored thumbnails have none.
+- for a stored video with neither, a still the daemon took from the
+  video's own bytes ("Generated stills" there): a `thumbnail` too,
+  with `generated_from_file_id` set. Telegram never had it, so it is
+  never fetchable (above); a Telegram thumbnail stored later replaces
+  it.
 
 Besides those, a message logged since migration 000034 records TDLib's
 minithumbnail, a tiny blurred JPEG, in its `content_extra`.
@@ -195,11 +218,23 @@ placeholder.
 The files list's rows (FileRow) of those kinds carry `thumb` as the
 stored cover, else the stored thumbnail, of any message the viewer
 sees that carried the file (the same video sent again carries the same
-pictures), and `minithumb` likewise. `thumb` is never the video's own
+pictures), and `minithumb` likewise. A Telegram thumbnail of any of
+those messages, in either message table, comes before a generated
+still of another, and the smallest id among equals. `thumb` is never the video's own
 URL, and never an unstored picture's, so showing the list fetches
 nothing. Both are read for a whole page at once, in one query per
 message table. A thumbnail's own row is listed as a `photo`, its own
 `thumb`; the `file_type` filter still finds it as `thumbnail`.
+
+A video that no visible message carries as its own file with a picture
+(a rich message's video, an animated chat photo, a link preview's
+video) gets `thumb` from a visible message it plays a role in, as the
+chat shows it there: the stored thumbnail at its block's position
+(role `thumbnail`), the stored still photo (`chat_photo` position 0),
+or a `video` preview's stored cover (`preview_media` position 1), else
+the preview's stored photo; the smallest id among equals. A paid item,
+a game's animation and a live photo's video get none. It costs one
+more query per message table, for the whole page.
 
 ## Files list
 
@@ -343,4 +378,7 @@ headers. Where it does more, it is the standard file serving of Go's
   download link.
 - Error answers are a bare HTML page with the same heading and text,
   not the Drogon layout.
+- A stored blob cut short or empty is fetched again ("Which bytes"
+  above), by `/files/<token>` and by the "Fetch from Telegram" action;
+  Drogon serves any regular file at the blob's path as it is.
 

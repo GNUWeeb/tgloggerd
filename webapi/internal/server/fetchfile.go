@@ -74,8 +74,16 @@ func (s *Server) fetchFile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if blob.OnDisk && media.IsRegular(media.StorePath(s.media.StorageDir, blob.Hex, blob.Ext)) {
+	if blob.OnDisk && media.UsableBlob(media.StorePath(s.media.StorageDir, blob.Hex, blob.Ext),
+		blob.Hex, blob.Size) {
 		answer("stored")
+		return
+	}
+
+	// A still generated from a stored video is not on Telegram: the
+	// daemon would answer 410 "generated" without asking it.
+	if meta.Generated {
+		s.refuse(w, r, v, http.StatusGone, "gone", "fetch.gone")
 		return
 	}
 

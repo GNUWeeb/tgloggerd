@@ -8,7 +8,7 @@ import { PUBLIC_POLLS_GROUP } from './kinds.ts';
 
 type Row = { message_id: number; message_row_id: number; file_type: string; sender: { id: number | null }; chat_link: string; stored: boolean; url: string | null };
 type Files = { kinds: { kind: string; count: number | null }[]; kind: string; rows: Row[]; next_before: number | null };
-type Polls = { rows: { message_id: number; poll: { kind: string; type: string; closed: boolean; options: unknown[]; options_total: number } }[]; next_before: number | null };
+type Polls = { rows: { message_id: number; poll: { kind: string; type: string; closed: boolean; options: unknown[]; options_total: number; counts_hidden: boolean; results_missing: boolean } }[]; next_before: number | null };
 const q = (s: string) => new URLSearchParams(s);
 const files = (id: number, s = '', who: Parameters<typeof groupTabApi>[3] = 'superadmin') => groupTabApi('files', String(id), q(s), who);
 
@@ -68,17 +68,19 @@ describe('stand-in group files', () => {
 });
 
 describe('stand-in group polls', () => {
-	it('lists the sample polls newest first: regular, a closed quiz, one over 20 options', () => {
+	it('lists the sample polls newest first: regular, a closed quiz, one over 20 options, hidden counts, missing results', () => {
 		const [status, body] = groupTabApi('polls', String(FILES_GROUP.id), q(''), 'superadmin');
 		expect(status).toBe(200);
 		const p = body as Polls;
-		expect(p.rows.length).toBe(3);
+		expect(p.rows.length).toBe(5);
 		expect(p.next_before).toBeNull();
 		const ids = p.rows.map((r) => r.message_id);
 		expect([...ids].sort((a, b) => b - a)).toEqual(ids);
 		expect(p.rows.some((r) => r.poll.type === 'quiz' && r.poll.closed)).toBe(true);
 		expect(p.rows.some((r) => r.poll.options_total > 20 && r.poll.options.length === 20)).toBe(true);
 		expect(p.rows.some((r) => r.poll.type === 'regular' && !r.poll.closed)).toBe(true);
+		expect(p.rows.filter((r) => r.poll.counts_hidden).map((r) => r.poll.closed)).toEqual([false]);
+		expect(p.rows.filter((r) => r.poll.results_missing).map((r) => r.poll.closed)).toEqual([true]);
 		const none = groupTabApi('polls', String(SOME_KINDS_GROUP.id), q(''), 'superadmin')[1] as Polls;
 		expect(none.rows).toEqual([]);
 	});

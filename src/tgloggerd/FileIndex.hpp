@@ -10,6 +10,7 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include "FileIds.hpp"
 #include "models/File.hpp"
 
 namespace tgloggerd {
@@ -41,14 +42,18 @@ public:
 	}
 
 	/*
-	 * The row recorded for a file with remote id @tg_file_id and unique
-	 * id @tg_unique_id (either may be empty). A row holding the bytes is
-	 * preferred: by remote id, else by unique id (stored or not), else a
-	 * metadata-only row by remote id.
+	 * The row recorded for a file with remote id @tg_file_id, unique id
+	 * @tg_unique_id (either may be empty) and size @size (0: unknown). A
+	 * row holding the bytes is preferred: by remote id, else by unique id
+	 * (stored or not), else a metadata-only row by remote id.
+	 *
+	 * A row found only by unique id counts only if uniqueMatchHolds():
+	 * TDLib has handed over file objects carrying another file's unique
+	 * id, and linking by it alone pointed messages at another file.
 	 */
 	std::optional<models::KnownFile>
-	find(const std::string &tg_file_id,
-	     const std::string &tg_unique_id) const
+	find(const std::string &tg_file_id, const std::string &tg_unique_id,
+	     uint64_t size) const
 	{
 		std::lock_guard<std::mutex> lk(mtx_);
 		auto it = by_file_id_.end();
@@ -58,7 +63,12 @@ public:
 			return it->second;
 		if (!tg_unique_id.empty()) {
 			auto uit = by_unique_id_.find(tg_unique_id);
-			if (uit != by_unique_id_.end())
+			if (uit != by_unique_id_.end() &&
+			    ((it != by_file_id_.end() &&
+			      it->second.id == uit->second.id) ||
+			     uniqueMatchHolds(tg_file_id, tg_unique_id, size,
+					      uit->second.doc_id,
+					      uit->second.file_size)))
 				return uit->second;
 		}
 		if (it != by_file_id_.end())
@@ -66,14 +76,21 @@ public:
 		return std::nullopt;
 	}
 
-	/* Record that the file is now row @k (a store or a metadata record). */
+	/*
+	 * Record that the file is now row @k (a store or a metadata record).
+	 * A unique id that names another document than the remote id is
+	 * not recorded (fileIdsDisagree).
+	 */
 	void put(const std::string &tg_file_id, const std::string &tg_unique_id,
-		 const models::KnownFile &k)
+		 models::KnownFile k)
 	{
+		if (!k.doc_id)
+			k.doc_id = remoteDocId(tg_file_id);
 		std::lock_guard<std::mutex> lk(mtx_);
 		if (!tg_file_id.empty())
 			by_file_id_[tg_file_id] = k;
-		if (!tg_unique_id.empty())
+		if (!tg_unique_id.empty() &&
+		    !fileIdsDisagree(tg_file_id, tg_unique_id))
 			by_unique_id_[tg_unique_id] = k;
 	}
 

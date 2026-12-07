@@ -7,17 +7,35 @@
 namespace tgloggerd {
 
 void registerStatusApi(InternalApi &api,
-		       std::function<TDLib::Status()> status)
+		       std::function<TDLib::Status()> status,
+		       std::function<blob::Counters()> store,
+		       std::function<DbStatus()> db)
 {
 	api.route("GET", "/v1/status",
-		  [status = std::move(status)](const InternalApi::Request &) {
+		  [status = std::move(status), store = std::move(store),
+		   db = std::move(db)](const InternalApi::Request &) {
 		TDLib::Status st = status();
+		const blob::Counters pub = store();
+		const DbStatus d = db();
 
 		InternalApi::Response r;
 		r.body = {
 			{ "tdlib", TDLib::stateName(st.state) },
 			{ "since", st.since },
 			{ "account", nullptr },
+			{ "store", {
+				{ "cloned", pub.cloned },
+				{ "copied", pub.copied },
+				{ "skipped", pub.skipped },
+				{ "replaced", pub.replaced },
+				{ "failed", pub.failed },
+			} },
+			{ "db", {
+				{ "retries", d.retries },
+				{ "given_up", d.given_up },
+				{ "failing_since", d.failing_since },
+				{ "serial_queue", d.serial_queue },
+			} },
 		};
 		if (st.account_user_id != 0)
 			r.body["account"] = { { "user_id", st.account_user_id } };

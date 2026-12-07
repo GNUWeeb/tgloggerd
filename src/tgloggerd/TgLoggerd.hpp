@@ -5,12 +5,15 @@
 #ifndef TGLOGGERD__TGLOGGERD_HPP
 #define TGLOGGERD__TGLOGGERD_HPP
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <optional>
 #include <unordered_map>
 #include <mutex>
+#include <condition_variable>
+#include <thread>
 #include "helpers/log.h"
 #include "TDLib.hpp"
 #include "DB.hpp"
@@ -27,6 +30,7 @@ class EventBus;
 class StorageJanitor;
 class FileFetcher;
 class Contacts;
+class StillsWorker;
 
 class TgLoggerd {
 public:
@@ -40,6 +44,16 @@ public:
 private:
 	inline int initDataDir(void);
 	inline int initDataDirC(const char *dir);
+	/* A file put in the store: its digest, extension, and whether its
+	 * bytes were copied (not over the per-file cap). */
+	struct Blob {
+		std::string	sha256_hex;
+		std::string	ext;
+		bool		on_disk;
+	};
+	std::optional<Blob> putInStore(const std::string &local_path,
+				       int64_t file_size,
+				       const std::string &what);
 	std::optional<uint64_t> storeDownloadedFile(const std::string &local_path,
 						    const std::string &tg_file_id,
 						    const std::string &tg_unique_id,
@@ -101,6 +115,13 @@ private:
 	} };
 	std::unique_ptr<TDLib> tdlib_;
 	std::unique_ptr<DB> db_;
+	/*
+	 * Set while stopping once the drain has run long enough: a DB call
+	 * that waits for the server then gives up (see TG_STOP_DB_WAIT_SECS).
+	 */
+	std::atomic<bool> db_give_up_{ false };
+	/* The stop has closed TDLib already; stop() need not again. */
+	bool tdlib_closed_ = false;
 
 	/*
 	 * What the workers change in the archive, published after each write
@@ -134,11 +155,31 @@ private:
 	std::unique_ptr<ThreadPool> files_;
 
 	/*
+	 * Generates stills for stored videos without a thumbnail
+	 * (TG_GENERATE_STILLS). Uses db_ and the store, and posts its events
+	 * to serial_; start() stops it right after the janitor, before the
+	 * pools drain. Declared before janitor_, which hands it the stills
+	 * it evicts, so it outlives it. Null while off.
+	 */
+	std::unique_ptr<StillsWorker> stills_;
+
+	/*
 	 * Evicts files from the store by retention and by the total cap. Uses
-	 * db_ only; start() stops it before draining the pools. Declared after
-	 * db_ and before api_, whose storage routes call it.
+	 * db_ and stills_; start() stops it before draining the pools.
+	 * Declared after db_ and stills_ and before api_, whose storage
+	 * routes call it.
 	 */
 	std::unique_ptr<StorageJanitor> janitor_;
+	/*
+	 * Reads open polls again on a schedule (DB::listPollRereads), every
+	 * TG_POLL_REREAD_SECS; stopped with the other TDLib users.
+	 */
+	std::thread			poll_thr_;
+	std::mutex			poll_mu_;
+	std::condition_variable		poll_cv_;
+	bool				poll_stop_ = false;
+	void pollRereadLoop(int64_t interval);
+	void stopPollReread(void);
 
 	/*
 	 * Fetches files from Telegram for the API's fetch route; stopped

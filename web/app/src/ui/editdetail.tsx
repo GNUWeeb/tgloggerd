@@ -44,6 +44,14 @@ export function EditDetail({ d, text, entities, chat, v }: { d: Detail; text: st
 	return <div className="e-detail"><KindDetail d={d} text={text} entities={entities} chat={chat} v={v} /></div>;
 }
 
+// Whether the time of version e is when the logger saw it rather than
+// an edit time: a version a hidden edit brought in, which the server
+// marks observed. A message can mix dated and hidden edits, so this is
+// per version.
+export function seenAt(e: { observed?: boolean }): boolean {
+	return e.observed === true;
+}
+
 // Versions shown before the list collapses; a live location keeps one
 // a minute, so its list can run long.
 export const EDITS_SHOWN = 5;

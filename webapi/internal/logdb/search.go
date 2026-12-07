@@ -140,11 +140,35 @@ type Field struct {
 	// checked against Enum, with its values. = and in use it as it
 	// is, != negates it.
 	Pred func(sc scope.Scope, vals []string) (string, []any)
+	// Scoped Pred fields check the request scope themselves: a row
+	// that meets an = or in condition of one is within the scope. A
+	// search whose rows must all meet such a condition (one in a
+	// chain of ANDs) leaves out the entity's own scope condition,
+	// which would only test each row again: Files' role checks the
+	// message the file plays its role in, which its scope condition
+	// accepts too.
+	Scoped bool
+	// Count is the ids that meet an = or in condition of a Pred field
+	// (vals as Pred takes them), one row each, read without the
+	// entity's table: the count of a search with that condition alone
+	// and no scope condition, which would otherwise test every row
+	// of the table. nil counts through the WHERE.
+	Count func(sc scope.Scope, vals []string) (string, []any)
+	// Ordered fields have an index that reads the rows in the field's
+	// descending order, the id breaking ties (its index holds the
+	// primary key), so a page sorted by one can stop at its last row
+	// (drivenHint).
+	Ordered bool
 	// NeedsChat fields have no index of their own on a big table: a
 	// search may use one only beside a chat_id = condition that every
 	// row must meet (chatBound), so it reads one chat's rows through
 	// the chat_id indexes instead of scanning the table.
 	NeedsChat bool
+	// Limited is the Expr a scope that does not see the entity in
+	// full (Entity.full) searches and sorts by; "" is Expr. A user's
+	// name stands for "" where it may be the logging account's
+	// address-book label (ownOnly).
+	Limited string
 	// Match is the column list of a "matches" condition, the
 	// FULLTEXT index's columns; "" is Expr. A text field whose Expr
 	// wraps its column (COALESCE) names the column itself here.
@@ -192,7 +216,23 @@ const (
 	// statementMS is every search statement's time limit
 	// (MAX_EXECUTION_TIME), as in Drogon.
 	statementMS = 3000
+	// drivenRows is the deepest row (offset plus limit) a page keeps
+	// drivenHint for. Read in index order, such a page tests about
+	// rows/share rows for a condition a share of the rows meet: under
+	// a thousand stays well below reading every match of a condition
+	// a few percent of a million rows meet, past it the semijoin wins.
+	drivenRows = 1000
 )
+
+// drivenHint is the hint a Pred puts in an EXISTS whose matches are
+// many but a small share of the rows (Files' link previews), so it is
+// tested row by row as the page's ORDER BY index is read and the
+// LIMIT ends the scan. Without it the optimizer turns the EXISTS into
+// a semijoin that reads every match, looks each row up and sorts them
+// all, which is right for a count, an order no index gives or a deep
+// page: build keeps the hint only in the page statement of a shallow
+// page in an indexed order (Field.Ordered, or the id).
+const drivenHint = "/*+ NO_SEMIJOIN() */"
 
 // Cond is one condition of a search: field key, operator, value and
 // the connector to the next condition.
@@ -469,6 +509,7 @@ func parseJSONArray(raw string) ([]any, error) {
 type built struct {
 	countSQL, pageSQL string
 	where             []any // the WHERE's values, the count's values
+	count             []any // the count's values instead, when not nil
 	orderBind         any   // the relevance sort's value, or nil
 	sort, order       string
 	limit, offset     int
@@ -484,6 +525,17 @@ func (e *Entity) field(key string, internal bool) *Field {
 		}
 	}
 	return nil
+}
+
+// scoped is f as the scope searches and sorts by it: with its Limited
+// expression for a scope that does not see the entity in full.
+func (e *Entity) scoped(sc scope.Scope, f *Field) *Field {
+	if f.Limited == "" || e.isFull(sc) {
+		return f
+	}
+	c := *f
+	c.Expr = c.Limited
+	return &c
 }
 
 func opLookup(tok string) (Op, string, bool) {
@@ -508,6 +560,7 @@ func (e *Entity) chain(sc scope.Scope, conds []Cond, internal bool, exists *int,
 		if f == nil || !e.fieldVisible(sc, f) {
 			return "", nil, refuse("unknown field: '%s'", c.C)
 		}
+		f = e.scoped(sc, f)
 		op, sqlTok, ok := opLookup(c.O)
 		if !ok || f.Ops&op == 0 {
 			return "", nil, refuse("operator '%s' not allowed for field '%s'", c.O, c.C)
@@ -681,6 +734,62 @@ func (e *Entity) chatBound(req SearchRequest) error {
 	return nil
 }
 
+// scopedBy is whether every row of a search with chains meets an = or
+// in condition of a Scoped field, so the scope holds for each row
+// without the entity's scope condition. The chains are ANDed together,
+// so a condition of a chain whose connectors are all AND holds for
+// every row; one beside an OR does not. A condition chain later
+// refuses (a bad value, a field the scope does not see) fails the
+// search anyway.
+func (e *Entity) scopedBy(chains [][]Cond, internal bool) bool {
+	for _, ch := range chains {
+		allAnd := true
+		for i := range ch[:max(len(ch)-1, 0)] {
+			if ch[i].N != "AND" {
+				allAnd = false
+			}
+		}
+		if !allAnd {
+			continue
+		}
+		for _, c := range ch {
+			if f := e.field(c.C, internal); f != nil && f.Scoped && f.Pred != nil &&
+				(c.O == "=" || c.O == "in") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// alone is the Count query of a search whose only condition is an = or
+// in condition of a field with Count, under no scope condition (a scope
+// that sees every row, or one a Scoped field confines), and its values.
+// The condition was checked by chain.
+func (e *Entity) alone(sc scope.Scope, req SearchRequest, scopeCond string) (string, []any, bool) {
+	var conds []Cond
+	for _, ch := range append([][]Cond{req.Conds}, req.And...) {
+		conds = append(conds, ch...)
+	}
+	if scopeCond != "" || len(conds) != 1 {
+		return "", nil, false
+	}
+	c := conds[0]
+	f := e.field(c.C, req.Internal)
+	if f == nil || f.Count == nil || !c.HasV {
+		return "", nil, false
+	}
+	switch {
+	case c.O == "=" && !c.IsList:
+		q, a := f.Count(sc, []string{c.V})
+		return q, a, true
+	case c.O == "in" && c.IsList:
+		q, a := f.Count(sc, c.L)
+		return q, a, true
+	}
+	return "", nil, false
+}
+
 func (e *Entity) build(sc scope.Scope, req SearchRequest) (*built, error) {
 	n := len(req.Conds)
 	for _, ch := range req.And {
@@ -701,6 +810,9 @@ func (e *Entity) build(sc scope.Scope, req SearchRequest) (*built, error) {
 		chains         = append([][]Cond{req.Conds}, req.And...)
 		scopeCond, sca = e.filter(sc)
 	)
+	if scopeCond != "" && e.scopedBy(chains, req.Internal) {
+		scopeCond, sca = "", nil
+	}
 	if scopeCond != "" {
 		parts = append(parts, scopeCond)
 		binds = append(binds, sca...)
@@ -725,11 +837,11 @@ func (e *Entity) build(sc scope.Scope, req SearchRequest) (*built, error) {
 	}
 
 	b := &built{where: binds, filtered: where != "", fulltext: ftExpr != ""}
-	sortExpr := e.defSort
+	sortExpr, ordered := e.defSort, false
 	if req.Sort != "" {
 		if f := e.field(req.Sort, req.Internal); f != nil && f.Sortable &&
 			e.fieldVisible(sc, f) {
-			sortExpr, b.sort = f.Expr, f.Key
+			sortExpr, b.sort, ordered = e.scoped(sc, f).Expr, f.Key, f.Ordered
 		}
 	}
 	switch strings.ToLower(req.Order) {
@@ -757,13 +869,46 @@ func (e *Entity) build(sc scope.Scope, req SearchRequest) (*built, error) {
 	if sortExpr != e.idCol && b.orderBind == nil {
 		tiebreak = ", " + e.idCol + " DESC"
 	}
-	whereClause := ""
+	// The id's own order needs no tiebreak and an index gives it either
+	// way; another field's index gives it descending only, as the
+	// tiebreak is.
+	driven := sortExpr == e.idCol || (ordered && b.order == "DESC")
+	driven = driven && b.orderBind == nil && b.offset+b.limit <= drivenRows
+	pageWhere, countWhere := where, strings.ReplaceAll(where, drivenHint+" ", "")
+	if !driven {
+		pageWhere = countWhere
+	}
+	whereClause, countClause := "", ""
 	if where != "" {
-		whereClause = " WHERE " + where
+		whereClause, countClause = " WHERE "+pageWhere, " WHERE "+countWhere
 	}
 	countFrom := e.countFromFor(where)
-	hint := "SELECT /*+ MAX_EXECUTION_TIME(" + strconv.Itoa(statementMS) + ") */ "
-	b.countSQL = hint + "COUNT(*) AS n FROM " + countFrom + whereClause
+	hints, inner := "MAX_EXECUTION_TIME("+strconv.Itoa(statementMS)+")", "SELECT "
+	switch any, bound := engineLists(chains); {
+	case bound:
+		// Every row is in an engine id list: read them by primary
+		// key. Otherwise the range optimizer builds the list's ranges
+		// once per index that ends in the id (all of them), and a long
+		// list overflows its memory, losing every range of the table.
+		alias, _, _ := strings.Cut(e.idCol, ".")
+		hints += " INDEX(" + alias + " PRIMARY)"
+		inner = "SELECT /*+ INDEX(" + alias + " PRIMARY) */ "
+	case any:
+		// A list ORed with another condition: the primary key cannot
+		// take every row, so give the range optimizer room instead.
+		hints += " SET_VAR(range_optimizer_max_mem_size = " + strconv.Itoa(listRangeMem) + ")"
+	}
+	hint := "SELECT /*+ " + hints + " */ "
+	b.countSQL = hint + "COUNT(*) AS n FROM " + countFrom + countClause
+	if q, a, ok := e.alone(sc, req, scopeCond); ok {
+		b.countSQL, b.count = hint+"COUNT(*) AS n FROM ("+q+") ids", append([]any{}, a...)
+	} else if n == 0 && e.browseCount != nil {
+		q, a := e.browseCount(sc)
+		b.countSQL, b.count = q, append([]any{}, a...)
+	} else if n == 0 && scopeCond != "" && e.filterCount != nil {
+		q, a := e.filterCount(sc)
+		b.countSQL, b.count = hint+"COUNT(*) AS n FROM ("+q+") ids", append([]any{}, a...)
+	}
 	sel := e.sel
 	if req.Internal && e.pageSel != "" {
 		sel += ", " + e.pageSel
@@ -777,7 +922,7 @@ func (e *Entity) build(sc scope.Scope, req SearchRequest) (*built, error) {
 			// are sorted by them in full: find the page's ids with a
 			// narrow query first, and only then read their columns
 			// (whose subqueries would otherwise run for every user).
-			b.pageSQL = hint + sel + " FROM " + e.from + " JOIN (SELECT u.id AS page_id FROM " +
+			b.pageSQL = hint + sel + " FROM " + e.from + " JOIN (" + inner + "u.id AS page_id FROM " +
 				e.from + whereClause + " ORDER BY " + sortExpr + " " + b.order + tiebreak +
 				" LIMIT " + strconv.Itoa(b.limit) + " OFFSET " + strconv.Itoa(b.offset) +
 				") page ON page.page_id = u.id ORDER BY " + sortExpr + " " + b.order + tiebreak
@@ -791,10 +936,48 @@ func (e *Entity) build(sc scope.Scope, req SearchRequest) (*built, error) {
 	if b.orderBind != nil {
 		want++
 	}
-	if strings.Count(b.pageSQL, "?") != want {
+	if strings.Count(b.pageSQL, "?") != want || strings.Count(b.countSQL, "?") != len(b.countArgs()) {
 		return nil, errors.New("search: placeholders and values differ")
 	}
 	return b, nil
+}
+
+// listRangeMem is the range optimizer's memory for a search whose engine
+// id lists do not bound every row (engineLists): enough for
+// EngineMaxTotalIDs ids over every index of the table.
+const listRangeMem = 64 << 20
+
+// engineLists is whether the search's chains hold an engine id list
+// (any), and whether one chain confines every row to its lists
+// (bound): its connectors are all AND and it holds a list, or each of
+// its conditions is a list. The chains are ANDed together, so one such
+// chain is enough.
+func engineLists(chains [][]Cond) (any, bound bool) {
+	for _, ch := range chains {
+		allAnd, allLists, has := true, true, false
+		for i, c := range ch {
+			if i < len(ch)-1 && c.N != "AND" {
+				allAnd = false
+			}
+			if c.engine {
+				has = true
+			} else {
+				allLists = false
+			}
+		}
+		if has {
+			any = true
+			bound = bound || allAnd || allLists
+		}
+	}
+	return any, bound
+}
+
+func (b *built) countArgs() []any {
+	if b.count != nil {
+		return b.count
+	}
+	return b.where
 }
 
 func (b *built) pageArgs() []any {
@@ -881,12 +1064,10 @@ func searchSQL(ctx context.Context, db *sql.DB, sc scope.Scope, e *Entity, req S
 
 	// The count only feeds the pager, so it never fails the request:
 	// when it fails or runs out of time, the total is estimated below.
-	if b.filtered || !e.estimateBrowse {
-		if n, err := countInt(ctx, db, b.countSQL, b.where...); err == nil {
-			res.Total, res.TotalExact = n, true
-		} else if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
+	if n, err := countInt(ctx, db, b.countSQL, b.countArgs()...); err == nil {
+		res.Total, res.TotalExact = n, true
+	} else if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 
 	rs, err := db.QueryContext(ctx, b.pageSQL, b.pageArgs()...)

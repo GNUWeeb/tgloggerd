@@ -124,8 +124,12 @@ type Forward struct {
 
 // Edit is a version of a message before an edit.
 type Edit struct {
-	At   int64 // when the version began (unix)
-	Text string
+	At int64 // when the version began (unix)
+	// Observed is whether At is when the logger saw the version (one
+	// an edit the server hid brought in) rather than a date Telegram
+	// gave.
+	Observed bool
+	Text     string
 	// Entities are the version's text entities as stored (a JSON
 	// array, UTF-16 offsets), nil for plain text.
 	Entities    []byte
@@ -576,22 +580,31 @@ func (c Chat) topic(ctx context.Context, db *sql.DB, id int64) (*Topic, error) {
 	return &t, nil
 }
 
+// knownMembersSQL counts a group's distinct senders and admins. The
+// senders are read from the (chat_id, sender_user_id) index alone, in
+// its order, so the GROUP BY streams; the hint says so, because left
+// to itself the optimizer may pick a skip scan over every sender of
+// the archive (sender_user_id, chat_id) or the (chat_id, date) index
+// with a deduplicating temporary table, by statistics that change
+// with each recalculation. It goes on the derived table's SELECT: the
+// outer one ignores it.
+const knownMembersSQL = "SELECT COUNT(*) FROM (" +
+	"SELECT /*+ INDEX(telegram_group_messages idx_group_messages_chat_sender) */ " +
+	"sender_user_id AS uid FROM telegram_group_messages " +
+	"WHERE chat_id = ? AND sender_user_id IS NOT NULL GROUP BY sender_user_id " +
+	"UNION SELECT user_id FROM telegram_group_admins WHERE group_id = ?) known"
+
 // KnownMembers is how many people the archive has seen in a group:
 // the distinct users who sent a message there and its administrators.
 // The logger does not record Telegram's own member count, so this is
-// what the chat header can say; 0 for a private chat. The senders are
-// counted from the (chat_id, sender_user_id) index alone.
+// what the chat header can say; 0 for a private chat. It goes through
+// the count cache: it does not depend on the viewer, and every caller
+// has checked that the viewer sees the group.
 func (c Chat) KnownMembers(ctx context.Context, db *sql.DB) (int64, error) {
 	if !c.Group {
 		return 0, nil
 	}
-	var n int64
-	err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM ("+
-		"SELECT sender_user_id AS uid FROM telegram_group_messages "+
-		"WHERE chat_id = ? AND sender_user_id IS NOT NULL GROUP BY sender_user_id "+
-		"UNION SELECT user_id FROM telegram_group_admins WHERE group_id = ?) known",
-		c.ID, c.ID).Scan(&n)
-	return n, err
+	return countInt(ctx, db, knownMembersSQL, c.ID, c.ID)
 }
 
 func idList(ms []Message) string {
@@ -615,32 +628,42 @@ func (c Chat) complete(ctx context.Context, db *sql.DB, ms []Message) error {
 	return completeMessages(ctx, db, c.Group, ms)
 }
 
+// completeMessages adds the edit histories, covers and link previews
+// of ms, one query each for all of them.
+//
+// Versions are read for every row, not only those with an edit_date:
+// an edit the server hides (edit_hide) reaches the daemon with
+// edit_date 0, which it keeps, recording the replaced content as a
+// version stamped 0. Such a message has versions and edit_date 0: it
+// was edited, at a time nobody was told.
 func completeMessages(ctx context.Context, db *sql.DB, group bool, ms []Message) error {
 	t := tablesOf(group)
 	byRow := make(map[uint64]*Message, len(ms))
-	var edited []Message
 	for i := range ms {
 		byRow[ms[i].RowID] = &ms[i]
-		if ms[i].EditDate > 0 {
-			edited = append(edited, ms[i])
-		}
 	}
-	if len(edited) > 0 {
+	if len(ms) > 0 {
 		rows, err := db.QueryContext(ctx, "SELECT e."+t.fk+", e.edit_date, "+
-			"COALESCE(e.text, ''), e.entities, e.content_type, COALESCE(e.file_id, 0), "+fileColumnsOf("f")+
+			"UNIX_TIMESTAMP(e.created_at), COALESCE(e.text, ''), e.entities, e.content_type, "+
+			"COALESCE(e.file_id, 0), "+fileColumnsOf("f")+
 			", e.content_extra FROM "+t.edits+" e LEFT JOIN telegram_files f ON f.id = e.file_id "+
-			"WHERE e."+t.fk+" IN ("+idList(edited)+") ORDER BY e.id")
+			"WHERE e."+t.fk+" IN ("+idList(ms)+") ORDER BY e.id")
 		if err != nil {
 			return err
 		}
+		// replaced is when each message's latest version so far was
+		// replaced (its row written).
+		replaced := map[uint64]int64{}
 		for rows.Next() {
 			var (
-				mid    uint64
-				e      Edit
-				fileID uint64
-				f      nullFile
+				mid     uint64
+				e       Edit
+				written int64
+				fileID  uint64
+				f       nullFile
 			)
-			dest := append([]any{&mid, &e.At, &e.Text, &e.Entities, &e.ContentType, &fileID}, f.dest()...)
+			dest := append([]any{&mid, &e.At, &written, &e.Text, &e.Entities, &e.ContentType,
+				&fileID}, f.dest()...)
 			if err := rows.Scan(append(dest, &e.Extra)...); err != nil {
 				rows.Close()
 				return err
@@ -649,10 +672,19 @@ func completeMessages(ctx context.Context, db *sql.DB, group bool, ms []Message)
 				e.File = f.ref(fileID)
 			}
 			if m := byRow[mid]; m != nil {
-				// The first version began when the message was sent.
+				// A version stamped 0 began when the message was
+				// sent when it is the first; a later one came with an
+				// edit the server hid, at a time unknown, and is
+				// dated when it was seen: when the version before it
+				// was replaced.
 				if e.At == 0 {
 					e.At = m.Date
+					if len(m.Edits) > 0 {
+						e.At = replaced[mid]
+						e.Observed = true
+					}
 				}
+				replaced[mid] = written
 				m.Edits = append(m.Edits, e)
 			}
 		}

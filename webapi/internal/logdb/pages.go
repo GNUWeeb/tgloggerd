@@ -482,13 +482,16 @@ func LoadKPIs(ctx context.Context, db *sql.DB, sc scope.Scope, now int64,
 		kq{"groups", "SELECT COUNT(*) FROM telegram_groups g WHERE " + gcond,
 			"SELECT COUNT(*) FROM telegram_groups g WHERE g.created_at >= FROM_UNIXTIME(?) AND " + gcond,
 			gargs, append([]any{today}, gargs...)})
+	// Group messages: their groups' msg_count, as the list counts them
+	// (groupMessagesTotal), never millions of index entries.
+	mtotal, margs := groupMessagesTotal(sc)
 	if sc.SeesAllGroups() {
-		ks = append(ks, kq{"group_messages", "SELECT COUNT(*) FROM telegram_group_messages",
-			"SELECT COUNT(*) FROM telegram_group_messages WHERE date >= ?", nil, []any{today}})
+		ks = append(ks, kq{"group_messages", mtotal,
+			"SELECT COUNT(*) FROM telegram_group_messages WHERE date >= ?", margs, []any{today}})
 	} else {
-		ks = append(ks, kq{"group_messages", "SELECT SUM(g.msg_count) FROM telegram_groups g WHERE " + gcond,
+		ks = append(ks, kq{"group_messages", mtotal,
 			"SELECT COUNT(*) FROM telegram_group_messages m WHERE m.date >= ? AND " + cond,
-			gargs, append([]any{today}, cargs...)})
+			margs, append([]any{today}, cargs...)})
 	}
 	if sc.SeesPrivate() {
 		ks = append(ks, kq{"private_messages", "SELECT COUNT(*) FROM telegram_private_messages",

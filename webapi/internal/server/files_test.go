@@ -35,7 +35,9 @@ func newFilesEnv(t *testing.T, o mediaOpts) *mediaEnv {
 	o.cap = filesStoreCap
 	o.fixtures = []string{"sample", "files"}
 	e := newMediaEnv(t, o)
-	// The stored files' blobs, where their rows say.
+	// The stored files' blobs, where their rows say, and their rows'
+	// file_size to match: a blob smaller than that counts as cut
+	// short, and is not served.
 	for _, id := range []uint64{860001, 860005} {
 		sum := sha256.Sum256([]byte(fmt.Sprintf("files fixture %d", id)))
 		ext := map[uint64]string{860001: "jpg", 860005: "ogg"}[id]
@@ -43,7 +45,12 @@ func newFilesEnv(t *testing.T, o mediaOpts) *mediaEnv {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte(fmt.Sprintf("blob %d", id)), 0o644); err != nil {
+		blob := []byte(fmt.Sprintf("blob %d", id))
+		if err := os.WriteFile(p, blob, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.ro.Exec("UPDATE telegram_files SET file_size = ?, "+
+			"updated_at = updated_at WHERE id = ?", len(blob), id); err != nil {
 			t.Fatal(err)
 		}
 	}

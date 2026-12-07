@@ -57,7 +57,10 @@ messages), one `file_id`, `deleted_at`, `is_forwarded`,
 `is_channel_post` and `author_signature`; private rows `is_outgoing`.
 
 Side tables: `*_message_edits` (snapshot of content_type, text,
-entities and file before each edit), `*_message_fwd_info` (forward
+entities and file before each edit; an edit the server hides, which
+TDLib reports with `edit_date` 0, is kept too, stamped 0, when a later
+copy at 0 changes the kind or the text of a message of the same class
+and is no deliberate re-read), `*_message_fwd_info` (forward
 origin: user, hidden user, chat or channel, origin date and message),
 `telegram_link_previews` (one card per text message: url, title,
 description as plain text, type, flags, image file), and
@@ -103,7 +106,7 @@ service messages keep `content_type = 'service'` and get the
 |---|---|---|---|
 | messageText | partly | link preview options (disabled, forced url, size, position); entities of the preview description | text |
 | messageRichMessage | fully | stored since msg-rich-store as its blocks' plain text, a curated summary beside TDLib's JSON (section 4.2) and its media (role `rich`, section 4.3); still lost: the layout of a message whose JSON is over 256 KiB; a message TDLib delivers without all of its blocks (`is_full` false) is stored as it came and again in full once `getFullRichMessage` answers | rich |
-| messageAnimatedEmoji | not | the emoji itself: this is a text message of one emoji that TDLib reports specially | text |
+| messageAnimatedEmoji | fully | a text message of one emoji that TDLib reports specially, stored as its text; for a custom emoji also a `custom_emoji` entity over it, as on the server (taken from the sticker; a copy that comes before TDLib has the sticker keeps a stored entity, and gaining it is not an edit) | text |
 | messagePhoto | partly | spoiler, caption above media, secret flag, size, live-photo video (`video`) | photo |
 | messageVideo | partly | cover, start timestamp, other qualities, size, duration, MIME, spoiler, caption above | video |
 | messageAnimation | partly | size, duration, MIME, spoiler, caption above, secret flag | animation |
@@ -138,95 +141,108 @@ service messages keep `content_type = 'service'` and get the
 
 ### 3.3 Service messages: chat membership and settings
 
-| TDLib class | Stored | What is lost today | Planned service_type |
+Since msg-service-detail, every class here keeps its detail as curated
+keys (section 4.2.3), and the old-row repair (section 4.9) gave the rows
+stored before them their class and keys. What is still lost:
+
+| TDLib class | Stored | What is still lost | service_type |
 |---|---|---|---|
-| messageBasicGroupChatCreate | text only | title, initial members | chat_create |
-| messageSupergroupChatCreate | text only | title | chat_create |
-| messageChatChangeTitle | text only | (title is inside the description) | chat_change_title |
-| messageChatChangePhoto | fully | stored: the new photo (role `chat_photo`, section 4.3) and, since msg-chat-backgrounds, an animated photo's video; still lost: a sticker-based photo's sticker and fill | chat_change_photo |
-| messageChatDeletePhoto | fully | - | chat_delete_photo |
-| messageChatAddMembers | partly | which users were added | chat_add_members |
-| messageChatJoinByLink | fully | - | chat_join_by_link |
-| messageChatJoinByRequest | fully | - | chat_join_by_request |
-| messageChatJoinFromCommunity | fully | - (the community itself is in `telegram_communities`, section 4.13) | chat_join_from_community |
-| messageChatDeleteMember | partly | which user was removed | chat_delete_member |
-| messageChatAddedToCommunity | fully | - (the community itself is in `telegram_communities`, section 4.13) | chat_added_to_community |
-| messageChatRemovedFromCommunity | fully | - (TDLib gives no community id) | chat_removed_from_community |
-| messageChatUpgradeTo | partly | supergroup id | chat_upgrade_to |
-| messageChatUpgradeFrom | partly | old title, basic group id | chat_upgrade_from |
-| messageChatOwnerLeft | not | new owner | chat_owner_left |
-| messageChatOwnerChanged | not | new owner | chat_owner_changed |
-| messageChatHasProtectedContentToggled | not | old and new value, request message | chat_has_protected_content_toggled |
-| messageChatHasProtectedContentDisableRequested | not | expired flag | chat_has_protected_content_disable_requested |
-| messagePinMessage | partly | which message was pinned | pin_message |
-| messageScreenshotTaken | fully | - | screenshot_taken |
-| messageChatSetBackground | fully | stored since msg-chat-backgrounds: the background with its fill and pattern settings (section 4.2.3) and its wallpaper or pattern (role `background`, section 4.3), the own-only flag and the previous message; still lost: a chat theme background's colours (only the theme's name is given) | chat_set_background |
-| messageChatSetTheme | partly | the theme | chat_set_theme |
-| messageChatSetMessageAutoDeleteTime | text only | who set it (`from_user_id`) | chat_set_message_auto_delete_time |
-| messageChatBoost | partly | number of boosts | chat_boost |
-| messageForumTopicCreated | text only | icon, implicit-name flag | forum_topic_created |
-| messageForumTopicEdited | partly | new name, new icon | forum_topic_edited |
-| messageForumTopicIsClosedToggled | partly | closed or reopened | forum_topic_is_closed_toggled |
-| messageForumTopicIsHiddenToggled | partly | hidden or shown | forum_topic_is_hidden_toggled |
-| messageCustomServiceAction | fully | - | custom_service_action |
-| messageContactRegistered | fully | - | contact_registered |
-| messageSuggestProfilePhoto | fully | stored: the photo and, since msg-chat-backgrounds, an animated photo's video, as for chat_change_photo | suggest_profile_photo |
-| messageSuggestBirthdate | not | the date | suggest_birthdate |
-| messageProximityAlertTriggered | not | who, whom, distance | proximity_alert_triggered |
-| messageManagedBotCreated | not | bot and manager bot | managed_bot_created |
-| messageBotWriteAccessAllowed | not | why (web app, attachment menu, request) | bot_write_access_allowed |
-| messageUsersShared | not | shared users, button id | users_shared |
-| messageChatShared | not | shared chat, button id | chat_shared |
-| messageWebAppDataSent | not | button text | web_app_data_sent |
-| messageWebAppDataReceived | not | button text, data (bots only) | web_app_data_received |
-| messagePassportDataSent | not | element types | passport_data_sent |
-| messagePassportDataReceived | not | (bots only; encrypted, kept out on purpose) | passport_data_received |
-| messageGameScore | not | game message, score | game_score |
+| messageBasicGroupChatCreate | fully | nothing; `title` and the initial members' `user_ids` | chat_create |
+| messageSupergroupChatCreate | fully | nothing; `title` | chat_create |
+| messageChatChangeTitle | fully | nothing; the new `title` | chat_change_title |
+| messageChatChangePhoto | fully | a sticker-based photo's sticker and fill; the new photo is the `chat_photo` file (section 4.3), an animated photo's video the one at position 1 | chat_change_photo |
+| messageChatDeletePhoto | fully | nothing | chat_delete_photo |
+| messageChatAddMembers | fully | nothing; the added members' `user_ids` | chat_add_members |
+| messageChatJoinByLink | fully | nothing | chat_join_by_link |
+| messageChatJoinByRequest | fully | nothing | chat_join_by_request |
+| messageChatJoinFromCommunity | fully | nothing (the community itself is in `telegram_communities`, section 4.13) | chat_join_from_community |
+| messageChatDeleteMember | fully | nothing; the removed member's `user_id` | chat_delete_member |
+| messageChatAddedToCommunity | fully | nothing (the community itself is in `telegram_communities`, section 4.13) | chat_added_to_community |
+| messageChatRemovedFromCommunity | fully | nothing (TDLib gives no community id) | chat_removed_from_community |
+| messageChatUpgradeTo | fully | nothing; `supergroup_id` | chat_upgrade_to |
+| messageChatUpgradeFrom | fully | nothing; the old `title` and `basic_group_id` | chat_upgrade_from |
+| messageChatOwnerLeft | fully | nothing; `new_owner_user_id` | chat_owner_left |
+| messageChatOwnerChanged | fully | nothing; `new_owner_user_id` | chat_owner_changed |
+| messageChatHasProtectedContentToggled | fully | nothing | chat_has_protected_content_toggled |
+| messageChatHasProtectedContentDisableRequested | fully | nothing | chat_has_protected_content_disable_requested |
+| messagePinMessage | fully | nothing; the pinned `message_id` | pin_message |
+| messageScreenshotTaken | fully | nothing | screenshot_taken |
+| messageChatSetBackground | fully | a chat theme background's colours (TDLib gives only the theme's name); the background's fill and pattern settings are curated (section 4.2.3) and its wallpaper or pattern is the `background` file (section 4.3) | chat_set_background |
+| messageChatSetTheme | fully | nothing; the theme's name, or for a gift theme its gift | chat_set_theme |
+| messageChatSetMessageAutoDeleteTime | fully | nothing; `seconds` and `from_user_id` | chat_set_message_auto_delete_time |
+| messageChatBoost | fully | nothing; `boost_count` | chat_boost |
+| messageForumTopicCreated | fully | nothing; name, icon and the implicit-name flag (the topic itself is in `telegram_forum_topics`, section 4.5) | forum_topic_created |
+| messageForumTopicEdited | fully | nothing; the new name and icon | forum_topic_edited |
+| messageForumTopicIsClosedToggled | fully | nothing | forum_topic_is_closed_toggled |
+| messageForumTopicIsHiddenToggled | fully | nothing | forum_topic_is_hidden_toggled |
+| messageCustomServiceAction | fully | nothing | custom_service_action |
+| messageContactRegistered | fully | nothing | contact_registered |
+| messageSuggestProfilePhoto | fully | as for messageChatChangePhoto: the photo and an animated photo's video are `chat_photo` files | suggest_profile_photo |
+| messageSuggestBirthdate | fully | nothing | suggest_birthdate |
+| messageProximityAlertTriggered | fully | nothing | proximity_alert_triggered |
+| messageManagedBotCreated | fully | nothing | managed_bot_created |
+| messageBotWriteAccessAllowed | fully | nothing | bot_write_access_allowed |
+| messageUsersShared | fully | nothing | users_shared |
+| messageChatShared | fully | nothing | chat_shared |
+| messageWebAppDataSent | fully | nothing | web_app_data_sent |
+| messageWebAppDataReceived | fully | nothing (bots only) | web_app_data_received |
+| messagePassportDataSent | fully | nothing; the element `types` | passport_data_sent |
+| messagePassportDataReceived | partly | the encrypted data, kept out on purpose; only the element `types` (bots only) | passport_data_received |
+| messageGameScore | fully | nothing | game_score |
 
 ### 3.4 Service messages: calls, polls, checklists, posts
 
-| TDLib class | Stored | What is lost today | Planned service_type |
+Since msg-service-detail, every class here keeps its detail as curated
+keys (section 4.2.3), and the old-row repair (section 4.9) gave the rows
+stored before them their class and keys. What is still lost:
+
+| TDLib class | Stored | What is still lost | service_type |
 |---|---|---|---|
-| messageVideoChatScheduled | partly | call id, start date | video_chat_scheduled |
-| messageVideoChatStarted | partly | call id | video_chat_started |
-| messageVideoChatEnded | partly | duration | video_chat_ended |
-| messageInviteVideoChatParticipants | partly | call id, invited users | invite_video_chat_participants |
-| messagePollOptionAdded | not | poll message, option, text | poll_option_added |
-| messagePollOptionDeleted | not | poll message, option, text | poll_option_deleted |
-| messageChecklistTasksDone | not | checklist message, tasks marked and unmarked | checklist_tasks_done |
-| messageChecklistTasksAdded | not | checklist message, new tasks | checklist_tasks_added |
-| messageSuggestedPostApprovalFailed | not | post, price | suggested_post_approval_failed |
-| messageSuggestedPostApproved | not | post, price, send date | suggested_post_approved |
-| messageSuggestedPostDeclined | not | post, comment | suggested_post_declined |
-| messageSuggestedPostPaid | not | post, amounts | suggested_post_paid |
-| messageSuggestedPostRefunded | not | post, reason | suggested_post_refunded |
+| messageVideoChatScheduled | fully | nothing | video_chat_scheduled |
+| messageVideoChatStarted | fully | nothing | video_chat_started |
+| messageVideoChatEnded | fully | nothing | video_chat_ended |
+| messageInviteVideoChatParticipants | fully | nothing | invite_video_chat_participants |
+| messagePollOptionAdded | fully | nothing | poll_option_added |
+| messagePollOptionDeleted | fully | nothing | poll_option_deleted |
+| messageChecklistTasksDone | fully | nothing | checklist_tasks_done |
+| messageChecklistTasksAdded | fully | nothing | checklist_tasks_added |
+| messageSuggestedPostApprovalFailed | fully | nothing | suggested_post_approval_failed |
+| messageSuggestedPostApproved | fully | nothing | suggested_post_approved |
+| messageSuggestedPostDeclined | fully | nothing | suggested_post_declined |
+| messageSuggestedPostPaid | fully | nothing | suggested_post_paid |
+| messageSuggestedPostRefunded | fully | nothing | suggested_post_refunded |
 
 ### 3.5 Service messages: payments, gifts, stars
 
-| TDLib class | Stored | What is lost today | Planned service_type |
+Since msg-service-detail and msg-gifts, every class here keeps its
+detail as curated keys (section 4.2.3); the old-row repair (section
+4.9) gave the rows stored before them their class and keys. What is
+still lost:
+
+| TDLib class | Stored | What is still lost | service_type |
 |---|---|---|---|
-| messagePaymentSuccessful | partly | invoice message, currency, amount, subscription | payment_successful |
-| messagePaymentSuccessfulBot | partly | currency, amount, charge ids (payload and order info are bot-side) | payment_successful_bot |
-| messagePaymentRefunded | not | owner, currency, amount, charge ids | payment_refunded |
-| messageGiftedPremium | partly | gifter, receiver, text, price, months | gifted_premium |
-| messagePremiumGiftCode | not | creator, text, price, months, code | premium_gift_code |
-| messageGiftedStars | not | gifter, receiver, price, stars | gifted_stars |
-| messageGiftedGrams | not | gifter, receiver, amount | gifted_grams |
-| messageGiveawayCreated | not | stars | giveaway_created |
-| messageGiveawayCompleted | not | giveaway message, winners, unclaimed | giveaway_completed |
-| messageGiveawayWinners | not | chat, winners, prize | giveaway_winners |
-| messageGiveawayPrizeStars | not | stars, chat, giveaway | giveaway_prize_stars |
-| messageGift | not | gift, sender, receiver, text, flags, prices | gift |
-| messageUpgradedGift | not | unique gift, sender, receiver, origin, flags | upgraded_gift |
-| messageRefundedUpgradedGift | not | gift, sender, receiver, origin | refunded_upgraded_gift |
-| messageUpgradedGiftPurchaseOffer | not | gift, state, price, expiry | upgraded_gift_purchase_offer |
-| messageUpgradedGiftPurchaseOfferRejected | not | gift, price, offer message | upgraded_gift_purchase_offer_rejected |
-| messagePaidMessagesRefunded | not | message count, stars | paid_messages_refunded |
-| messagePaidMessagePriceChanged | not | price | paid_message_price_changed |
-| messageDirectMessagePriceChanged | not | enabled flag, price | direct_message_price_changed |
-| messageUnpaidMessagesAllowedByLink | not | the event | unpaid_messages_allowed_by_link |
-| messageTonWalletTransfer | not | sender, transaction, peer address, amount, comment | ton_wallet_transfer |
-| messageTonConnectRequest | not | session, state, dApp name, topic | ton_connect_request |
+| messagePaymentSuccessful | fully | nothing (the invoice is its own message, linked by id) | payment_successful |
+| messagePaymentSuccessfulBot | fully | the payload and order info, which only the bot sees | payment_successful_bot |
+| messagePaymentRefunded | fully | nothing | payment_refunded |
+| messageGiftedPremium | fully | nothing; its animation sticker is a `gift` file | gifted_premium |
+| messagePremiumGiftCode | partly | the code itself, never kept since anyone reading the archive could redeem it (`has_code` says there was one) | premium_gift_code |
+| messageGiftedStars | fully | nothing; its animation sticker is a `gift` file | gifted_stars |
+| messageGiftedGrams | fully | nothing; its animation sticker is a `gift` file | gifted_grams |
+| messageGiveawayCreated | fully | nothing (a giveaway without Stars has no `star_count`) | giveaway_created |
+| messageGiveawayCompleted | fully | nothing | giveaway_completed |
+| messageGiveawayWinners | fully | nothing | giveaway_winners |
+| messageGiveawayPrizeStars | fully | nothing; its animation sticker is a `gift` file | giveaway_prize_stars |
+| messageGift | fully | the gift's background colours; its sticker is a `gift` file | gift |
+| messageUpgradedGift | fully | nothing; model, symbol, backdrop and original details are curated, the model and symbol stickers `gift` files | upgraded_gift |
+| messageRefundedUpgradedGift | fully | nothing | refunded_upgraded_gift |
+| messageUpgradedGiftPurchaseOffer | fully | nothing | upgraded_gift_purchase_offer |
+| messageUpgradedGiftPurchaseOfferRejected | fully | nothing | upgraded_gift_purchase_offer_rejected |
+| messagePaidMessagesRefunded | fully | nothing | paid_messages_refunded |
+| messagePaidMessagePriceChanged | fully | nothing | paid_message_price_changed |
+| messageDirectMessagePriceChanged | fully | nothing | direct_message_price_changed |
+| messageUnpaidMessagesAllowedByLink | fully | nothing beyond the event itself | unpaid_messages_allowed_by_link |
+| messageTonWalletTransfer | fully | nothing | ton_wallet_transfer |
+| messageTonConnectRequest | fully | nothing | ton_connect_request |
 
 A gift is kept as Telegram shows it: its sticker (an upgraded gift's
 model and symbol stickers) and the animation stickers of gifted
@@ -568,7 +584,7 @@ A video note's round video is now the main file, like any other media.
 | `game` | a game's photo (position 0) and animation (position 1) |
 | `invoice` | an invoice's product photo |
 | `chat_photo` | the new photo of a chat photo change or a suggested profile photo: the still photo (largest size) at position 0 and, when the photo is animated, its MPEG-4 video at position 1 (file_type `animation`; the big animation, up to 1280x1280, else the small one, 160x160, when TDLib gives only that) |
-| `thumbnail` | the still thumbnail TDLib offers with a video, an animation, a video note or a video (.webm) sticker, when it is an image (JPEG, PNG or WebP; MPEG-4, GIF, TGS and WebM thumbnails are not stored), file_type `thumbnail`: the picture the web shows before the video plays; in a rich message, the still thumbnail of each video and animation of its blocks, at the `position` of its `rich` medium (since msg-rich-video-thumbnails) |
+| `thumbnail` | the still thumbnail TDLib offers with a video, an animation, a video note or a video (.webm) sticker, when it is an image (JPEG, PNG or WebP; MPEG-4, GIF, TGS and WebM thumbnails are not stored), file_type `thumbnail`: the picture the web shows before the video plays; in a rich message, the still thumbnail of each video and animation of its blocks, at the `position` of its `rich` medium (since msg-rich-video-thumbnails); messages logged before the daemon stored thumbnails get theirs from the opt-in thumbnail pass (section 4.9); a video with no Telegram thumbnail and no cover gets a still generated from its stored bytes (below, "Generated stills") |
 | `poll`, `preview` | reserved: poll media (msg-polls); other thumbnails (a document's, a photo's sizes) and a video's other qualities are not stored, since they repeat the media |
 | `rich` | the media inside a rich message's page blocks, `position` their order of appearance, depth first through collages, slideshows, quotes, lists, collapsible blocks, covers and embedded posts: each photo (largest size), video, animation, audio file, document and voice note, an embedded page's poster, an embedded post's author photo, the photos of related articles; not a chat link's photo (the chat's own) nor the icons inside rich text |
 | `gift` | file_type `sticker`: at position 0 the gift's sticker (gift, refunded_upgraded_gift), an upgraded gift's model sticker (upgraded_gift and the two purchase offer types), the animation sticker of gifted_premium, gifted_stars, gifted_grams and giveaway_prize_stars, or a giveaway's prize sticker; at position 1 an upgraded gift's symbol sticker. Each keeps its position when the other is missing. Not a premium_gift_code's sticker |
@@ -597,11 +613,61 @@ that replaces a file overwrites its (role, position); one that drops a
 file leaves the old row in place. See decision
 [2026-11-18-msg-message-files](decisions/2026-11-18-msg-message-files.md).
 
+#### Generated stills
+
+A video, an animation, a video note or a video (.webm) sticker whose
+bytes are stored but which has neither a cover nor a Telegram thumbnail
+gets a still taken from those bytes (decisions
+[2026-11-20-video-generated-stills](decisions/2026-11-20-video-generated-stills.md)
+and [2026-11-21-video-stills-format](decisions/2026-11-21-video-stills-format.md)):
+the frame at 1 s, or halfway into a shorter clip, fitting 320 px on its
+long side, as a JPEG (PNG for a sticker, which keeps its transparency),
+at most 200 KB.
+
+- Who: the stills service (docker-compose.yml, `docker/stills/`), ffmpeg
+  in a container of its own with no network, no secrets and the store
+  read-only, over a Unix socket shared with the daemon only. It refuses
+  paths outside the store and files with no video stream, and kills
+  ffprobe and ffmpeg after 20 s. The protocol is in
+  `docker/stills/server.py`.
+- When: the daemon's StillsWorker, behind `TG_GENERATE_STILLS` (off by
+  default; `dry` only logs how many messages and videos there are per
+  table and kind). At start it lists the stored videos whose live
+  messages need a still, newest first; a new message is looked at half
+  a minute after its main file is stored or linked, so that a Telegram
+  thumbnail stored just after the video comes first; a generated still
+  the storage janitor evicts is taken again as soon as the sweep that
+  evicted it is over (docs/design/storage-cache.md section 9.1). One
+  video at a time, about one a second, on a thread of its own: storing
+  messages never waits for it. A video the service refuses is not asked
+  for again until the next start.
+- Which: a live message of those kinds whose main file is in the store
+  (`on_disk`, with a digest) and that has no `cover` and no
+  `thumbnail`, except a thumbnail that is a generated still evicted
+  from the store (taken again) or a link whose file row is gone. The
+  pass reads the `(content_type, date)` index and the message files'
+  unique key; a new message is read by its unique key.
+- Stored: through the store's normal path, as a telegram_files row with
+  file_type `thumbnail`, `tg_file_id` `generated:<sha256>`, no
+  `tg_unique_id` and `generated_from_file_id` the video's row
+  (migration 000052). It is linked as `thumbnail`, position 0, to every
+  live message whose main file is the video, once per video: another
+  message of the same video gets the existing still linked. It replaces
+  only a generated still or a lost link, never a thumbnail from
+  Telegram, and a Telegram thumbnail stored later replaces it (the
+  normal upsert of the role).
+- Fetching: a generated still is never asked of Telegram (the fetch
+  answers 410 `generated`, docs/internal-api.md); when evicted, it is
+  taken again from the video (docs/design/storage-cache.md section
+  9.1).
+
 ### 4.4 Polls
 
-A poll changes after it is sent (votes, added options, closing), and
-TDLib announces it with `updatePoll` keyed by the poll id, not the
-message. Two tables (migration 000037):
+A poll changes after it is sent (votes, added options, closing). For a
+user account like this one TDLib announces that with
+`updateMessageContent` carrying the poll, and only for a message it has
+loaded; `updatePoll` (keyed by the poll id) is sent to bots only. Two
+tables (migration 000037):
 
     telegram_polls
       id (TDLib poll id), question, question_entities JSON,
@@ -618,11 +684,22 @@ message. Two tables (migration 000037):
 
 The message row's `content_extra` is `{"poll_id": "<id>", "has_media":
 true}`, and its `text` is the poll's description. Each ingested poll
-message and every `updatePoll` store the poll as it stands; the results
-are not versioned (the edit history stays about what the message said).
-An option that disappears from the poll is kept with `deleted_at` set.
-`updatePoll` does not carry the poll's own media, so a stored one is
-kept.
+message and every `updateMessageContent` carrying a poll store the poll
+as it stands; the results are not versioned (the edit history stays about
+what the message said). An option that disappears from the poll is kept
+with `deleted_at` set. A poll without media keeps a stored one.
+
+TDLib hides an open poll's per-option counts (and a quiz's answer) from
+an account that has not voted, so an open poll is stored with every
+option at 0 beside a real `total_voter_count`. Loading a poll message
+makes TDLib fetch the current results, so the daemon reads open polls
+again (`TG_POLL_REREAD_SECS`, every 600 s; 0 turns it off): once just
+after a timed poll's `close_date`, which gives the final results, and
+at fixed ages from the message date (1 hour, 1 day, 7 and 30 days) for
+the others, then no more; `DB::listPollRereads` picks them from MySQL
+with no state of its own. An option added or deleted (the
+`poll_option_added` and `poll_option_deleted` service messages) also
+reads the poll's message again.
 
 Media (`media` columns) use the curated shape of section 4.2.1 plus a
 `kind` (`photo`, `video`, `animation`, `audio`, `document`, `sticker`,
@@ -710,11 +787,19 @@ changes constantly on busy channels. The columns `view_count`,
 000034) hold the latest totals. Every stored copy of a message sets
 them; a copy that reports none keeps the stored ones. `reactions` is an
 array of `{emoji | custom_emoji_id | paid: true, count}`; `[]` means
-the reactions were all withdrawn. Reactions that are Saved Messages
-tags are this account's own labels and are left out.
+the reactions were all withdrawn, and NULL that the message never had
+any. Reactions that are Saved Messages tags are this account's own
+labels and are left out.
 
-Between copies, `updateMessageInteractionInfo` (all totals) and
-`updateMessageReactions` (reactions only) are coalesced per message on
+TDLib never sends an empty reaction list. When the last reaction is
+withdrawn, `updateMessageInteractionInfo` carries no info at all
+(replies, private chats, basic groups) or info without reactions
+(other supergroup messages, channel posts); both are stored as `[]`
+over a stored set. A stored copy cannot tell "none" from "not
+reported", so only these updates clear reactions.
+(`updateMessageReactions` is sent to bots only and is not handled.)
+
+Between copies, `updateMessageInteractionInfo` updates are coalesced per message on
 the TDLib loop and written in one batch every `TG_INTERACTION_FLUSH_SECS`
 (default 60; 0 keeps only the totals a stored copy carries), so a
 message changes in the database at most once per interval however busy
@@ -857,6 +942,38 @@ Such a row qualifies while it is live and its `content_extra` has no
 `blocks` key; the normal path writes that key along with the text and
 the media files, so a re-read row is not listed again, and one TDLib
 cannot return keeps its JSON. The dry run counts them as `rich`.
+
+The pass has run once over the rows stored before classification and is
+off again. Of the rows it started with,
+about 99.9 % were repaired: they now carry their class and, for service
+messages, their detail. About 0.1 % stayed as they were, because TDLib
+could no longer return their message: in groups only (no private chat
+kept any), roughly half of them `unknown` rows and half service rows,
+most of those pins, and the rest member, photo and title changes and
+video chat notices; and almost no rich rows. They keep what they had
+(the web shows them with its placeholder for an unknown kind). The pass itself
+met no flood wait: under Telegram's limits TDLib sat out the waits
+inside its requests, which is why the pass was capped at five re-reads
+a second and waits for chat rechecks.
+
+Videos, animations, video notes and video (.webm) stickers logged
+before the daemon stored their still thumbnails (role `thumbnail`,
+section 4.3) are re-read by a second opt-in pass,
+`TG_THUMBNAILS_ON_START` (`dry` only logs how many there are per table
+and kind). A message qualifies while it is live and has neither a
+`thumbnail` nor a `cover` file; a sticker counts when its stored file's
+extension is `webm` or, for one stored without its file, its curated
+`format` is `webm`. The selection reads the `(content_type, date)`
+index and the message files' unique key. Each is re-read with
+`getMessage` through the normal path, which stores the still TDLib
+offers under the store's cap and changes nothing else (no edit
+version). The pass shares the repair's part of the budget (both
+together at most 5 a second), runs once the repair queue is empty and
+waits for chat rechecks the same way. A message that got its still is
+not listed again; one whose video has no Telegram thumbnail stays a
+candidate and is re-read on every start while the flag is on, so the
+flag goes back off after a pass. The stills generated from the stored
+bytes (section 4.3, "Generated stills") cover those.
 
 ### 4.10 Forwarding to Discord
 
@@ -1043,6 +1160,35 @@ its chats and full photo in its full info (`getCommunityFullInfo`,
 There is no internal API route for communities: the rows are filled
 as the lines are logged. The web resolves a line's community from
 these tables (msg-communities).
+
+### 4.14 The size of `text` and `entities`
+
+Telegram caps a message's text, or a caption, at 8192 characters,
+counted in UTF-16 code units; the formatting (`entities`) does not
+count towards it. In UTF-8 a code unit takes at most three bytes (a
+character outside the Basic Multilingual Plane is two units in four
+bytes), so a capped text is at most 24 KiB and would fit `TEXT`. The
+`text` column of both message tables and both edit tables is
+nevertheless `MEDIUMTEXT`, on purpose:
+
+- Not every `text` is a capped message text. A rich message stores the
+  plain text of all its blocks there (section 4.2), which can run past
+  the cap, and service messages store a line the daemon writes itself.
+  A narrower column would cut those off.
+- The narrower type would save nothing. InnoDB keeps `TEXT` and
+  `MEDIUMTEXT` values alike: the same row header for the length, and
+  the same move off the row page once a row grows long (`DYNAMIC`,
+  MySQL's default row format, which the migrations do not change).
+- Changing it is expensive. Both message tables carry a `FULLTEXT`
+  index on `text`, so changing the column's type rebuilds the whole
+  table.
+
+`entities` is stored compact (`format_entities_json`): one
+`{offset, length, type}` object per entity, plus the URL, language,
+user id or custom emoji id where its type has one, not TDLib's own
+object form. A text without formatting stores SQL NULL. A text near
+the cap can still carry many entities, since they do not count
+towards it; nothing in the schema bounds their number.
 
 ## 5. Web impact (Go port)
 

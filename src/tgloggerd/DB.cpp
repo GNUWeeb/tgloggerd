@@ -6,6 +6,8 @@
 
 #include <string>
 #include <cstdint>
+#include <iterator>
+#include <unordered_set>
 #include <stdexcept>
 
 namespace tgloggerd {
@@ -57,17 +59,121 @@ std::vector<DiscordWebhook> DB::loadDiscordWebhooks(void)
 	return out;
 }
 
-std::vector<std::pair<int64_t, int64_t>> DB::listMediaMessagesWithoutFile(void)
+/*
+ * The relink selection. The rows come off the (content_type, date) index,
+ * forced: left to itself MySQL takes the deleted_at index (deleted_at IS NULL
+ * matches nearly every row) or intersects it with the file_id one, and reads
+ * almost the whole table through the primary key, where the media kinds are
+ * a small part of it.
+ */
+std::string DB::mediaWithoutFileSql(void)
 {
 	static const char *media =
 		"('photo','video','document','audio','voice','sticker','animation')";
-	auto rows = db_.query(
-		std::string("SELECT chat_id, message_id FROM telegram_group_messages"
-			    " WHERE file_id IS NULL AND deleted_at IS NULL"
-			    " AND content_type IN ") + media +
-		" UNION ALL SELECT chat_id, message_id FROM telegram_private_messages"
-		" WHERE file_id IS NULL AND deleted_at IS NULL"
-		" AND content_type IN " + media);
+	return std::string("SELECT chat_id, message_id FROM telegram_group_messages"
+			   " FORCE INDEX (idx_group_messages_ctype_date)"
+			   " WHERE file_id IS NULL AND deleted_at IS NULL"
+			   " AND content_type IN ") + media +
+	       " UNION ALL SELECT chat_id, message_id FROM telegram_private_messages"
+	       " FORCE INDEX (idx_private_messages_ctype_date)"
+	       " WHERE file_id IS NULL AND deleted_at IS NULL"
+	       " AND content_type IN " + media;
+}
+
+/*
+ * One message table's part of the poll re-read selection: poll messages off
+ * the (content_type, date) index (a few thousand rows), each joined to its
+ * poll by content_extra.poll_id. Its placeholders: the close window, then
+ * one date window per kPollRereadAges entry.
+ */
+static std::string poll_reread_part(const char *t)
+{
+	const std::string tt = t;
+	std::string s = "SELECT m.chat_id, m.message_id FROM " + tt +
+		" m FORCE INDEX (idx_" + tt.substr(sizeof("telegram_") - 1) +
+		"_ctype_date) JOIN telegram_polls p ON p.id = CAST("
+		"JSON_UNQUOTE(JSON_EXTRACT(m.content_extra, '$.poll_id'))"
+		" AS SIGNED)"
+		" WHERE m.content_type = 'poll' AND m.deleted_at IS NULL"
+		" AND p.is_closed = 0"
+		" AND ((p.close_date > ? AND p.close_date <= ?)";
+	for (size_t i = 0; i < std::size(DB::kPollRereadAges); i++)
+		s += " OR (m.date > ? AND m.date <= ?)";
+	return s + ")";
+}
+
+std::string DB::pollRereadsSql(void)
+{
+	return poll_reread_part("telegram_group_messages") + " UNION ALL " +
+	       poll_reread_part("telegram_private_messages");
+}
+
+std::vector<std::pair<int64_t, int64_t>> DB::listPollRereads(int64_t from,
+							      int64_t to)
+{
+	std::vector<mysql::Param> part = { from - kPollCloseMargin,
+					   to - kPollCloseMargin };
+	for (int64_t a : kPollRereadAges) {
+		part.emplace_back(from - a);
+		part.emplace_back(to - a);
+	}
+	std::vector<mysql::Param> params = part;
+	params.insert(params.end(), part.begin(), part.end());
+	auto rows = db_.query(pollRereadsSql(), params);
+
+	std::vector<std::pair<int64_t, int64_t>> out;
+	for (const auto &r : rows)
+		if (r[0].has_value() && r[1].has_value())
+			out.emplace_back(std::stoll(*r[0]), std::stoll(*r[1]));
+	return out;
+}
+
+std::vector<int64_t> DB::listContactBackfillUsers(size_t *exposed)
+{
+	/* Exposed senders: an index-only read of each exposed chat's
+	 * (chat_id, sender) entries, then a primary-key read per sender. */
+	auto first = db_.query(
+		"SELECT u.id FROM (SELECT DISTINCT m.sender_user_id AS uid"
+		" FROM telegram_public_groups p STRAIGHT_JOIN"
+		" telegram_group_messages m FORCE INDEX"
+		" (idx_group_messages_chat_sender) ON m.chat_id = p.group_id"
+		" WHERE m.sender_user_id IS NOT NULL) s"
+		" STRAIGHT_JOIN telegram_users u ON u.id = s.uid"
+		" WHERE u.is_contact IS NULL ORDER BY u.id");
+	auto rest = db_.query("SELECT id FROM telegram_users"
+			      " WHERE is_contact IS NULL ORDER BY id");
+
+	std::vector<int64_t> out;
+	std::unordered_set<int64_t> seen;
+	for (const auto *rows : { &first, &rest })
+		for (const auto &r : *rows)
+			if (r[0].has_value()) {
+				int64_t id = std::stoll(*r[0]);
+				if (seen.insert(id).second)
+					out.push_back(id);
+			}
+	if (exposed)
+		*exposed = first.size();
+	return out;
+}
+
+std::string DB::fileIdMatch(uint64_t id, const std::string &tg_file_id,
+			    const std::string &tg_unique_id)
+{
+	auto r = db_.query("SELECT tg_file_id = ?, COALESCE(tg_unique_id = ?, 0)"
+			   " FROM telegram_files WHERE id = ?",
+			   { tg_file_id, tg_unique_id, (int64_t)id });
+	if (r.empty())
+		return "no row";
+	const bool remote = r[0][0].value_or("0") == "1";
+	const bool unique = r[0][1].value_or("0") == "1";
+	return remote && unique ? "both" : remote ? "remote id"
+		: unique ? "unique id" : "neither";
+}
+
+std::vector<std::pair<int64_t, int64_t>> DB::listMediaMessagesWithoutFile(void)
+{
+	auto rows = db_.query(mediaWithoutFileSql());
 
 	std::vector<std::pair<int64_t, int64_t>> out;
 	out.reserve(rows.size());
@@ -87,6 +193,8 @@ std::vector<std::pair<int64_t, int64_t>> DB::listMediaMessagesWithoutFile(void)
  */
 static std::string repair_where(void)
 {
+	/* Each disjunct constrains content_type, so the (content_type, date)
+	 * index can serve the selection; keep it so when adding one. */
 	return " WHERE deleted_at IS NULL AND ((tdlib_type IS NULL"
 	       " AND content_type IN ('unknown','service'))"
 	       " OR (content_type = 'rich'"
@@ -114,6 +222,123 @@ std::vector<std::pair<int64_t, int64_t>> DB::listMessagesToRepair(void)
 static const char *message_table(bool is_group)
 {
 	return is_group ? "telegram_group_messages" : "telegram_private_messages";
+}
+
+/* (chat_id, message_id) pairs of @rows, skipping incomplete ones. */
+static size_t append_message_pairs(
+	const std::vector<mysql::Row> &rows,
+	std::vector<std::pair<int64_t, int64_t>> &out)
+{
+	size_t n = 0;
+	for (const auto &r : rows) {
+		if (!r[0].has_value() || !r[1].has_value())
+			continue;
+		out.emplace_back(std::stoll(*r[0]), std::stoll(*r[1]));
+		n++;
+	}
+	return n;
+}
+
+std::string DB::pollMessagesSql(bool is_group)
+{
+	const std::string p = is_group ? "group" : "private";
+	return std::string("SELECT chat_id, message_id FROM ") +
+	       message_table(is_group) +
+	       " FORCE INDEX (idx_" + p + "_messages_ctype_date)"
+	       " WHERE content_type = 'poll' AND deleted_at IS NULL"
+	       " ORDER BY chat_id, message_id";
+}
+
+std::vector<std::pair<int64_t, int64_t>>
+DB::listPollMessages(size_t *groups, size_t *privates)
+{
+	std::vector<std::pair<int64_t, int64_t>> out;
+	size_t g = append_message_pairs(db_.query(pollMessagesSql(true)), out);
+	size_t p = append_message_pairs(db_.query(pollMessagesSql(false)), out);
+	if (groups)
+		*groups = g;
+	if (privates)
+		*privates = p;
+	return out;
+}
+
+std::string DB::emojiRepairSql(bool is_group)
+{
+	/*
+	 * tdlib_type has no index, and content_type 'text' is most of the
+	 * table: this reads the whole table once. Left to itself the
+	 * optimizer takes the deleted_at key, a ref on NULL that nearly
+	 * every row matches, and reads the table through it.
+	 */
+	const std::string p = is_group ? "group" : "private";
+	return std::string("SELECT chat_id, message_id FROM ") +
+	       message_table(is_group) +
+	       " IGNORE INDEX (idx_" + p + "_messages_deleted_at)"
+	       " WHERE tdlib_type = 'messageAnimatedEmoji'"
+	       " AND entities IS NULL AND deleted_at IS NULL"
+	       " AND created_at < ?"
+	       " ORDER BY chat_id, message_id";
+}
+
+std::vector<std::pair<int64_t, int64_t>>
+DB::listEmojiToRepair(const std::string &before, size_t *groups,
+		      size_t *privates)
+{
+	std::vector<std::pair<int64_t, int64_t>> out;
+	size_t g = append_message_pairs(
+		db_.query(emojiRepairSql(true), { before }), out);
+	size_t p = append_message_pairs(
+		db_.query(emojiRepairSql(false), { before }), out);
+	if (groups)
+		*groups = g;
+	if (privates)
+		*privates = p;
+	return out;
+}
+
+std::string DB::sharedFileSql(bool is_group)
+{
+	const std::string t = message_table(is_group);
+	const std::string p = is_group ? "group" : "private";
+	/*
+	 * The files whose messages disagree are found first, through the
+	 * (content_type, date) index, then the later messages of each
+	 * through the file_id key (STRAIGHT_JOIN: on a small table the
+	 * optimizer would rather scan the messages). A missing key gives
+	 * NULL, which COUNT(DISTINCT) leaves out, so a message without the
+	 * detail is not compared.
+	 */
+	return "SELECT m.chat_id, m.message_id, m.content_type"
+	       " FROM (SELECT file_id, MIN(id) AS first_id"
+	       " FROM " + t + " FORCE INDEX (idx_" + p + "_messages_ctype_date)"
+	       " WHERE content_type IN ('photo', 'video', 'animation',"
+	       " 'video_note', 'voice', 'audio') AND file_id IS NOT NULL"
+	       " GROUP BY file_id"
+	       " HAVING COUNT(DISTINCT JSON_EXTRACT(content_extra,"
+	       " '$.duration')) > 1"
+	       " OR COUNT(DISTINCT JSON_EXTRACT(content_extra, '$.width'),"
+	       " JSON_EXTRACT(content_extra, '$.height')) > 1) b"
+	       " STRAIGHT_JOIN " + t + " m FORCE INDEX (fk_" + p +
+	       "_messages_file)"
+	       " ON m.file_id = b.file_id AND m.id > b.first_id"
+	       " WHERE m.deleted_at IS NULL"
+	       " ORDER BY m.chat_id, m.message_id";
+}
+
+std::vector<DB::SharedFileMessage> DB::listMessagesSharingAnotherFile(void)
+{
+	std::vector<SharedFileMessage> out;
+	for (bool is_group : { true, false }) {
+		auto rows = db_.query(sharedFileSql(is_group));
+		for (const auto &r : rows) {
+			if (!r[0].has_value() || !r[1].has_value())
+				continue;
+			out.push_back({ std::stoll(*r[0]), std::stoll(*r[1]),
+					is_group ? "group" : "private",
+					r[2].value_or("") });
+		}
+	}
+	return out;
 }
 
 /*
@@ -239,8 +464,7 @@ std::vector<int64_t> DB::restoreRecheckDeleted(
 	int64_t chat_id, bool is_group, const std::vector<int64_t> &message_ids)
 {
 	const std::string sql = std::string("UPDATE ") + message_table(is_group) +
-		" SET deleted_at = NULL,"
-		" meta = JSON_REMOVE(meta, '$.deleted_on_recheck')"
+		" SET deleted_at = NULL, meta = " + kMetaWithoutRecheckFlag +
 		" WHERE chat_id = ? AND message_id = ? AND deleted_at IS NOT NULL"
 		" AND JSON_EXTRACT(meta, '$.deleted_on_recheck') ="
 		" CAST('true' AS JSON)";
@@ -261,6 +485,77 @@ bool DB::chatKnown(int64_t chat_id)
 		? "SELECT 1 FROM telegram_users WHERE id = ?"
 		: "SELECT 1 FROM `telegram_groups` WHERE id = ?",
 		{ chat_id }).empty();
+}
+
+/*
+ * The thumbnail selection (listMessagesWithoutThumbnail) of one message
+ * table @t, whose rows telegram_message_files points at through @key:
+ * FROM and WHERE, the table aliased m. The rows come off the
+ * (content_type, date) index, forced so that a table where these kinds
+ * are common is not scanned whole; the files row is read by its primary
+ * key and only for a sticker, and the message files by their unique key
+ * (key, role, position). A sticker is a video sticker when its stored
+ * file's extension is webm (TDLib names a downloaded one so) or, for one
+ * stored without its file, when its curated detail says format webm.
+ */
+static std::string thumbnail_from(const char *t, const char *key)
+{
+	const std::string tt = t;
+	return " FROM " + tt + " m FORCE INDEX (idx_" +
+	       tt.substr(sizeof("telegram_") - 1) + "_ctype_date)"
+	       " LEFT JOIN telegram_files f"
+	       " ON f.id = m.file_id AND m.content_type = 'sticker'"
+	       " WHERE m.content_type IN"
+	       " ('video','animation','video_note','sticker')"
+	       " AND m.deleted_at IS NULL"
+	       " AND (m.content_type <> 'sticker' OR f.file_ext = 'webm'"
+	       " OR JSON_UNQUOTE(JSON_EXTRACT(m.content_extra, '$.format'))"
+	       " = 'webm')"
+	       " AND NOT EXISTS (SELECT 1 FROM telegram_message_files x"
+	       " WHERE x." + std::string(key) + " = m.id"
+	       " AND x.role IN ('thumbnail','cover'))";
+}
+
+std::string DB::thumbnailCandidatesSql(void)
+{
+	return "SELECT m.chat_id, m.message_id" +
+	       thumbnail_from("telegram_group_messages", "group_message_id") +
+	       " UNION ALL SELECT m.chat_id, m.message_id" +
+	       thumbnail_from("telegram_private_messages",
+			      "private_message_id");
+}
+
+std::vector<std::pair<int64_t, int64_t>> DB::listMessagesWithoutThumbnail(void)
+{
+	auto rows = db_.query(thumbnailCandidatesSql());
+
+	std::vector<std::pair<int64_t, int64_t>> out;
+	out.reserve(rows.size());
+	for (const auto &r : rows) {
+		if (!r[0].has_value() || !r[1].has_value())
+			continue;
+		out.emplace_back(std::stoll(*r[0]), std::stoll(*r[1]));
+	}
+	return out;
+}
+
+std::vector<std::tuple<std::string, std::string, uint64_t>>
+DB::countMessagesWithoutThumbnail(void)
+{
+	auto rows = db_.query(
+		"SELECT 'group', m.content_type, COUNT(*)" +
+		thumbnail_from("telegram_group_messages", "group_message_id") +
+		" GROUP BY m.content_type"
+		" UNION ALL SELECT 'private', m.content_type, COUNT(*)" +
+		thumbnail_from("telegram_private_messages",
+			       "private_message_id") +
+		" GROUP BY m.content_type");
+
+	std::vector<std::tuple<std::string, std::string, uint64_t>> out;
+	for (const auto &r : rows)
+		if (r[0].has_value() && r[1].has_value() && r[2].has_value())
+			out.emplace_back(*r[0], *r[1], std::stoull(*r[2]));
+	return out;
 }
 
 std::vector<std::tuple<std::string, std::string, uint64_t>>

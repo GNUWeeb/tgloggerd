@@ -57,7 +57,8 @@ public:
 	/*
 	 * Borrow a connection, blocking until one is available. The returned
 	 * connection has been verified live (see the class comment), so a
-	 * caller never receives one the server has already closed.
+	 * caller never receives one the server has already closed. A failure
+	 * to open a new one is thrown as mysql::Error (Error.hpp).
 	 */
 	std::unique_ptr<sql::Connection> acquire(void);
 
@@ -76,6 +77,7 @@ public:
 
 private:
 	std::unique_ptr<sql::Connection> create(void);
+	std::unique_ptr<sql::Connection> connect(void);
 
 	/* A pooled connection plus the moment it was last returned idle. */
 	struct Idle {

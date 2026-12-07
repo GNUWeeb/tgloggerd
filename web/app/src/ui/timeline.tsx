@@ -3,7 +3,9 @@ import type { ComponentType, ReactNode } from 'react';
 import type { Viewer } from '../page.ts';
 import { dateTime } from '../format.ts';
 
-export interface TlItem { icon: ComponentType<{ size?: number }>; tone?: 'accent' | 'info' | ''; title: ReactNode; at: string; body?: ReactNode }
+// at is null for an event with no known time; prefix goes before the
+// time ("seen").
+export interface TlItem { icon: ComponentType<{ size?: number }>; tone?: 'accent' | 'info' | ''; title: ReactNode; at: string | null; prefix?: string; body?: ReactNode }
 
 export function Timeline({ items, v, compact = false }: { items: TlItem[]; v: Viewer; compact?: boolean }) {
 	return (
@@ -14,7 +16,7 @@ export function Timeline({ items, v, compact = false }: { items: TlItem[]; v: Vi
 					<li key={i} className={`a-tl ${e.tone ? 'a-tl-' + e.tone : ''}`}>
 						<span className="a-tl-icon"><I size={14} /></span>
 						<div className="a-tl-body">
-							<div className="a-tl-title"><span>{e.title}</span><time className="a-muted a-tl-time" dateTime={e.at}>{dateTime(e.at, v)}</time></div>
+							<div className="a-tl-title"><span>{e.title}</span>{e.at && <time className="a-muted a-tl-time" dateTime={e.at}>{e.prefix ? `${e.prefix} ` : ''}{dateTime(e.at, v)}</time>}</div>
 							{e.body && <div className="a-tl-val">{e.body}</div>}
 						</div>
 					</li>
@@ -29,7 +31,8 @@ export function MonthTimeline({ items, v }: { items: TlItem[]; v: Viewer }) {
 	const label = (iso: string) => new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric', timeZone: tz }).format(new Date(iso));
 	const months: [string, TlItem[]][] = [];
 	for (const e of items) {
-		const m = label(e.at);
+		// An event with no time stays in the month before it.
+		const m = e.at ? label(e.at) : (months[months.length - 1]?.[0] ?? '');
 		const last = months[months.length - 1];
 		if (!last || last[0] !== m) months.push([m, [e]]);
 		else last[1].push(e);

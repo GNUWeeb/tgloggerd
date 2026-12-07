@@ -29,3 +29,11 @@ action (`docs/internal-api.md`, `POST /v1/users/{id}/lookup-name`):
 - A re-add hit by a flood wait of up to 30 seconds is retried, up to 3
   times; a longer one leaves the journal row, retried at the next
   lookup request and at start (backing off up to 10 minutes).
+
+Addendum 2026-12-02: users stored before this and not reported by TDLib
+since have no contact state (`is_contact` NULL); the web shows a
+stand-in for their name. `TG_CONTACT_BACKFILL_ON_START` looks them up
+once in TDLib's own database (`getUser`, no request to Telegram, 50 a
+second), senders in exposed groups first, and stores each answer as an
+`updateUser` would. A user TDLib no longer knows keeps NULL and the
+stand-in.

@@ -55,11 +55,14 @@ webapi/openapi.yaml. Where the two differ:
   and totals count only what the viewer may see: a member sees the
   users of its visible groups (senders and admins there) by id, name,
   username, type and photo only, and `fields` and `cols` list only
-  those; it sees the files sent in the messages it may see, and the
+  those; it sees the files of the messages it may see (their own files
+  and the files playing a role in them, see `role` below), and the
   messages of its visible groups. A sender chat the viewer may not see
   is shown as `{kind: "none", name: "(hidden)"}`. The table's row
-  estimate (`total_exact` false on a browse without conditions) is
-  only given to a viewer who sees the whole table.
+  estimate (`total_exact` false when counting a browse without
+  conditions failed) is only given to a viewer who sees the whole
+  table. Group messages without conditions are counted by their
+  groups' message counts, exactly, for every viewer.
 - `debug=1` is honoured for superadmins and admins.
 - `content_type` takes the kinds daemon migration 000034 appended
   (`video_note` to `unsupported`, docs/design/message-types.md section
@@ -200,6 +203,9 @@ contact), shown in the `contact_name` column; `any_name` matches either, so
 `any_name %LIKE% moe` finds a user by what they call themselves or by what
 the account calls them. Where no own name was ever seen (a contact since
 before logging began), `first_name`/`last_name` hold the contact name too.
+A member searches and sorts `first_name`, `last_name` and the users page's
+name as `''` where they are not known to be the user's own, and its `name`
+column shows a stand-in instead ([contact-names.md](contact-names.md)).
 
 Column fields on `telegram_user_extra_info` are `COALESCE`'d to their schema default, so a
 user whose extra-info row is absent (the daemon deletes all-default rows) still
@@ -266,10 +272,29 @@ one of the roles in some message the viewer sees, `!=` one that plays it in
 none; a file that is also another message's own file matches too. It is one
 or two EXISTS over the tables' file indexes (`idx_message_files_file`,
 `idx_link_previews_photo`), joined to the message for a viewer who does not see
-every chat, and counts as one EXISTS condition against the limit. The files
-page's rows (FileRow in webapi/openapi.yaml) say the role in `role`: a file
-that is no message's own file names the first visible message that carries it
-in a role, with `role: {role, message_kind}`, where `message_kind` is that
+every chat, and counts as one EXISTS condition against the limit. Such a viewer
+sees a file when it is the own file of a message it sees or plays a role in
+one, with or without a role condition, so a cover or a link preview's picture
+of a visible message is in the unfiltered list, its count, the files page's
+preview of one file (`?file=<id>`) and OR searches alike; a role file of a
+message it does not see is in none. An `=` or `in` role condition that every
+row must meet (in a chain of ANDs) already checks that, so the scope's own
+condition is left out beside it. On
+a page in an indexed order (id, `file_type`, size, hits, `created_at`,
+`updated_at`; descending, or id either way) within its first 1000 rows, the
+`link_preview` EXISTS is tested row by row as the files are read in that order
+(`NO_SEMIJOIN`), since a few percent of all files are previews' pictures; the
+count and other pages let the optimizer read every preview. A search whose only
+condition is an `=` or `in` role is counted from the role tables alone (the
+UNION of their file ids, joined to the message for a viewer who does not see
+every chat), not by testing every file; so is a search with no condition at
+all for a viewer who does not see every chat (the UNION of the visible
+messages' own file ids and of their role tables' file ids). With any other
+condition the count tests the files, and runs out of time into an estimate as
+other counts do. The
+files page's rows (FileRow in webapi/openapi.yaml) say the role in `role`: a
+file that is no message's own file names the first visible message that carries
+it in a role, with `role: {role, message_kind}`, where `message_kind` is that
 message's content type; a message's own file has `role: null`. The Drogon
 search has no such field.
 
@@ -421,8 +446,10 @@ Beside the fields of [Response](#response), with an engine configured:
   `asked`, `unavailable` (the engine fails or is down; it is then
   skipped for half a minute), `timeout` (a query took longer than
   `WEBAPI_SEARCH_ENGINE_TIMEOUT`), `behind` (the backfill has not
-  finished, or the index was not known in step with the archive for
-  `WEBAPI_SEARCH_ENGINE_MAX_LAG`), `too_many_hits` (see below).
+  finished, the index is being repaired after a restart, a resync or
+  a failed reconcile, it is being made again, or it was not known in
+  step with the archive for `WEBAPI_SEARCH_ENGINE_MAX_LAG`),
+  `too_many_hits` (see below).
   `ignored` lists the options asked for that the answer does not give.
 - `highlights` (with `highlight=1`): per row, aligned to `rows`, up to
   three fragments of its text (a user's bio, a group's description) with the matched words in
@@ -447,7 +474,8 @@ the request scope applied again.
 - Any other search (an `OR`, another column, another sort) gets the
   rows the engine finds for each `text` condition as an id list, and
   MySQL counts and pages as usual. More than 10000 rows for one
-  condition cannot be listed: MySQL answers alone (`too_many_hits`).
+  condition, or 20000 for all of them, cannot be listed: MySQL answers
+  alone (`too_many_hits`).
   `facets` are not given then (`ignored`), since the engine's per-chat
   counts would not match MySQL's total.
 
@@ -529,8 +557,8 @@ columns once, and each entry in `rows` is a **positional array aligned to
     minutes old and counted again in the background when older.
   - With no conditions, the estimate is the storage engine's row estimate for
     the table (InnoDB's `table_rows`, which can be off by a fair margin).
-    `group_messages` — millions of rows — always answers a no-condition request
-    this way, without attempting the exact count at all.
+    `group_messages` without conditions is counted by the visible groups'
+    message counts instead, which is exact and fast, so it is not estimated.
   - With conditions there is no cheap estimate, so `total` is only what the
     returned page proves: `offset` + its rows, plus one when the page is full.
     It grows as you page forward; treat it as "at least".

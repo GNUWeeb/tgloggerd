@@ -108,22 +108,20 @@ The file store as a capped cache in front of Telegram:
 Storing every kind of Telegram message faithfully:
 [design/message-types.md](design/message-types.md).
 
-- [`msg-repair-census`](todo/msg-repair-census.md): Count what the repair pass left without a kind or detail, turn it off, and adjust these items.
-
 ## Web backend in Go
 
 The web backend moves from Drogon to Go:
 [design/web-go.md](design/web-go.md).
 
-- [`mcp-token-scope`](todo/mcp-token-scope.md): Give each MCP token its own scope of federations, groups and (superadmin only) private chats.
 
 ## Web interface
 
 Accounts, roles and federations:
 [design/web-accounts.md](design/web-accounts.md).
 
-- [`video-thumbnails`](todo/video-thumbnails.md): Show a still thumbnail for every video before it is played, wherever the web shows one.
 - [`drogon-retire`](todo/drogon-retire.md): Remove the Drogon web once nothing routes to it.
 
 ## Operations
+
+- [`spdx-tags`](todo/spdx-tags.md): Give every first-party file an SPDX licence tag (deferred by the owner).
 

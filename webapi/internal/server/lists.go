@@ -921,7 +921,8 @@ func loadUsers(ctx context.Context, pr *pageRequest) (any, error) {
 		profileEngine: s.profileEngineOf(ctx, pr.scope, usersList, run)}
 	for _, r := range run.res.Rows {
 		u := listUser{ID: r.Int("id"),
-			Name:     logdb.DisplayName(r.Str("first_name"), r.Str("last_name")),
+			Name: logdb.UserNameFor(full, r.Int("id"), r.Str("first_name"), r.Str("last_name"),
+				r.Str("username"), r.Str("type"), r.Bool("own_name")),
 			Username: r.Str("username"), Type: r.Str("type"),
 			Photo: s.photoPtr(r.Uint("profile_photo_file_id"))}
 		if full {
@@ -1195,7 +1196,7 @@ func (s *Server) fileRow(sc scope.Scope, signedIn bool, r logdb.Row,
 		h = strings.ToLower(h)
 		f.SHA256 = &h
 	}
-	l := s.fileLink(sc, signedIn, f.ID, f.Size, f.Stored)
+	l := s.fileLink(sc, signedIn, f.ID, f.Size, f.Stored, r.Bool("is_generated"))
 	f.URL, f.Fetchable, f.Fetch = l.URL, l.Fetchable, l.Fetch
 	if hasThumb(f.Stored, f.FileType, f.Ext) {
 		f.Thumb = f.URL
@@ -1209,7 +1210,7 @@ func (s *Server) fileRow(sc scope.Scope, signedIn bool, r logdb.Row,
 	if st, ok := stills[f.ID]; ok {
 		// Stored, so the size does not matter.
 		if id := cmp.Or(st.Cover, st.Thumbnail); id != 0 {
-			f.Thumb = s.fileLink(sc, signedIn, id, 0, true).URL
+			f.Thumb = s.fileLink(sc, signedIn, id, 0, true, false).URL
 		}
 		// As the chat's media (mediaDetail): only valid base64.
 		if _, err := base64.StdEncoding.DecodeString(st.Minithumb); err == nil && st.Minithumb != "" {
@@ -1344,7 +1345,7 @@ func loadMessages(ctx context.Context, pr *pageRequest, l *listSpec, msgScope st
 			Date: unixTime(r.Int("date_unix")), ContentType: r.Str("content_type"),
 			Snippet: v.listSnippet(k, r.Uint("id"), r.Str("text"), r.Str("content_type"),
 				r.Str("kind_file")),
-			Edited: r.Int("edit_date") != 0, DeletedAt: dbTimePtr(r, "deleted_at"),
+			Edited: r.Bool("is_edited"), DeletedAt: dbTimePtr(r, "deleted_at"),
 			DeletedOnRecheck: !r.Null("deleted_at") && r.Bool("deleted_on_recheck")}
 		if st := r.Str("service_type"); st != "" && m.ContentType == "service" {
 			m.ServiceType = &st
@@ -1355,7 +1356,7 @@ func loadMessages(ctx context.Context, pr *pageRequest, l *listSpec, msgScope st
 			switch {
 			case !r.Null("sender_user_id"):
 				m.Sender = &listUser{ID: r.Int("sender_user_id"),
-					Name:     logdb.DisplayName(r.Str("su_first"), r.Str("su_last")),
+					Name:     logdb.GroupSenderName(sc, r),
 					Username: r.Str("su_username"), Type: r.Str("su_type"),
 					Photo: s.photoPtr(r.Uint("su_photo"))}
 				if m.Sender.Type == "" {

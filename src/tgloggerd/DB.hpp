@@ -25,6 +25,7 @@
 #include <utility>
 #include <vector>
 #include <tuple>
+#include <functional>
 #include <string>
 #include <cstdint>
 #include <mutex>
@@ -44,7 +45,8 @@ namespace tgloggerd {
 enum class MsgChange {
 	None,		/* nothing visible: a re-ingest, a repeated deletion */
 	New,		/* the row was inserted */
-	Edited,		/* a copy with a later edit_date replaced the content */
+	Edited,		/* the content was replaced: a later edit_date, or an edit
+			 * the server hid (edit_date 0), or a recheck restore */
 	Deleted,	/* deleted_at was stamped */
 };
 
@@ -107,7 +109,22 @@ struct FileStatus {
 	std::optional<uint64_t>	alias_of;	/* row holding the same bytes */
 	bool			has_unique_id = false;	/* tg_unique_id known */
 	int64_t			accessed_at = 0;	/* Unix seconds */
+	bool			generated = false;	/* see isGeneratedFileId */
 };
+
+/*
+ * The tg_file_id of a still the daemon took from a stored video
+ * ("generated:<sha256>"; telegram_files.generated_from_file_id names the
+ * video). Nothing on Telegram holds such a file, so it is never fetched:
+ * the stills pass takes it again from its video.
+ */
+constexpr const char kGeneratedFilePrefix[] = "generated:";
+
+inline bool isGeneratedFileId(const std::string &tg_file_id)
+{
+	return tg_file_id.compare(0, sizeof(kGeneratedFilePrefix) - 1,
+				  kGeneratedFilePrefix) == 0;
+}
 
 /* What the store holds: telegram_files rows with on_disk = 1. */
 struct StoreTotals {
@@ -123,6 +140,30 @@ struct EvictCandidate {
 	uint64_t	file_size = 0;
 	/* As the database printed it; the eviction guard compares it back. */
 	std::string	accessed_at;
+	/* A still generated from a video (tg_file_id generated:...). */
+	bool		generated = false;
+};
+
+/*
+ * A stored video that should get a generated still (DB::listStillCandidates):
+ * the main file of a live video, animation, video note or video sticker
+ * message that has no cover or thumbnail.
+ */
+struct StillCandidate {
+	uint64_t	video_file_id = 0;
+	std::string	kind;		/* the message's content_type */
+	double		duration = 0;	/* seconds, 0 if unknown */
+	std::string	sha256_hex;	/* the video's blob */
+	std::string	ext;		/* may be empty */
+	uint64_t	file_size = 0;	/* the video row's, 0 if unknown */
+};
+
+/* The dry run of the stills pass, per table and content_type. */
+struct StillCount {
+	std::string	table;		/* "group" or "private" */
+	std::string	kind;
+	uint64_t	messages = 0;
+	uint64_t	videos = 0;	/* distinct main files */
 };
 
 /* A file row as the on-demand fetch service needs it (FileFetcher). */
@@ -184,6 +225,19 @@ public:
 	/* Verify connectivity; throws std::runtime_error on failure. */
 	void ping(void);
 
+	/*
+	 * How the connection pool rides out a server restart
+	 * (mysql::RetryPolicy); set before the DB is shared.
+	 */
+	void setRetryPolicy(mysql::RetryPolicy p)
+	{
+		db_.setRetryPolicy(std::move(p));
+	}
+	mysql::Database::RetryStats retryStats(void) const
+	{
+		return db_.retryStats();
+	}
+
 	/* Load all enabled Discord webhook integrations (telegram_discord_webhooks). */
 	std::vector<DiscordWebhook> loadDiscordWebhooks(void);
 
@@ -219,6 +273,45 @@ public:
 	std::vector<std::pair<int64_t, int64_t>> listMediaMessagesWithoutFile(void);
 
 	/*
+	 * The users whose contact state was never reported (is_contact NULL:
+	 * not seen by TDLib since migration 000033), to be looked up again
+	 * (TDLib::backfillContacts): first those who sent messages in an
+	 * exposed group (telegram_public_groups), whose name the web shows a
+	 * stand-in for until then, then the rest by id. Each once.
+	 */
+	std::vector<int64_t> listContactBackfillUsers(size_t *exposed = nullptr);
+
+	/*
+	 * Which of @tg_file_id and @tg_unique_id telegram_files row @id
+	 * carries: "remote id", "unique id", "both" or "neither"; for the
+	 * warning about stored bytes that differ from their row's.
+	 */
+	std::string fileIdMatch(uint64_t id, const std::string &tg_file_id,
+				const std::string &tg_unique_id);
+
+	/* The statement listMediaMessagesWithoutFile runs, for its plan. */
+	static std::string mediaWithoutFileSql(void);
+
+	/*
+	 * The poll messages due to be read again between unix times @from
+	 * (excluded) and @to (included), as (chat_id, server message id):
+	 * polls still stored open (is_closed = 0, whatever close_date says)
+	 * whose message reached one of kPollRereadAges in that span, or
+	 * whose close_date passed kPollCloseMargin before it. A poll read
+	 * just after it closes gets its final results (and a quiz its
+	 * answer), which TDLib hides from an account that did not vote while
+	 * it is open; one nobody closes is read at most once per age. No
+	 * state: a run covers the span since the last one.
+	 */
+	std::vector<std::pair<int64_t, int64_t>> listPollRereads(int64_t from,
+								  int64_t to);
+	static constexpr int64_t kPollRereadAges[] = { 3600, 86400, 604800,
+						       2592000 };
+	static constexpr int64_t kPollCloseMargin = 120;
+	/* The statement listPollRereads runs, for its plan. */
+	static std::string pollRereadsSql(void);
+
+	/*
 	 * The live messages stored before content classification whose kind
 	 * or detail is missing: content_type 'unknown', or a service message,
 	 * with no tdlib_type; and the rich messages stored before their
@@ -228,10 +321,131 @@ public:
 	 */
 	std::vector<std::pair<int64_t, int64_t>> listMessagesToRepair(void);
 
+	/*
+	 * The live messages that share a telegram_files row with an earlier
+	 * message although they cannot be the same file: the messages linked
+	 * to the row disagree on their duration or on their width and height
+	 * (detail a message lacks is not compared). Matching files by unique
+	 * id alone linked such messages to another message's file. Each is
+	 * listed with its table ("group" or "private") and content_type, in
+	 * (chat, message) order; re-reading it through the normal path links
+	 * its own file, after which it is not listed again. Every message
+	 * after the row's first is listed, so one that was linked correctly
+	 * is re-read too, which leaves it as it is.
+	 */
+	struct SharedFileMessage {
+		int64_t		chat_id;
+		int64_t		message_id;
+		const char	*table;
+		std::string	content_type;
+	};
+	std::vector<SharedFileMessage> listMessagesSharingAnotherFile(void);
+	/* The statement listMessagesSharingAnotherFile runs on one table,
+	 * for its plan. */
+	static std::string sharedFileSql(bool is_group);
+
+	/*
+	 * The live poll messages of both tables, in (chat, message) order,
+	 * for a one-off re-read of every poll (TDLib::rereadPolls): polls
+	 * stored before their results were kept current hold the results
+	 * of whenever they were first read. @groups and @privates, when
+	 * given, get how many came from each table.
+	 */
+	std::vector<std::pair<int64_t, int64_t>>
+	listPollMessages(size_t *groups = nullptr, size_t *privates = nullptr);
+	/* The statement listPollMessages runs on one table, for its plan. */
+	static std::string pollMessagesSql(bool is_group);
+
+	/*
+	 * The live one-emoji messages (tdlib_type messageAnimatedEmoji)
+	 * without entities that were stored before @before (a DATETIME in
+	 * the server's time zone, as created_at), in (chat, message) order.
+	 * A custom emoji stored that way lost its id; re-reading it through
+	 * the normal path (TDLib::repairMessages) records the id. A regular
+	 * emoji has no entity and stays as it is, which is why the selection
+	 * is bounded by @before: without it every regular emoji would be
+	 * listed again on every start. @groups and @privates as for
+	 * listPollMessages.
+	 */
+	std::vector<std::pair<int64_t, int64_t>>
+	listEmojiToRepair(const std::string &before, size_t *groups = nullptr,
+			  size_t *privates = nullptr);
+	/* The statement listEmojiToRepair runs on one table, for its plan. */
+	static std::string emojiRepairSql(bool is_group);
+
 	/* How many rows listMessagesToRepair would return, per table and
 	 * content_type, for the dry run: ("group", "unknown") -> n, ... */
 	std::vector<std::tuple<std::string, std::string, uint64_t>>
 	countMessagesToRepair(void);
+
+	/*
+	 * The live messages that should show a still but have none stored:
+	 * a video, an animation, a video note or a video (.webm) sticker
+	 * with no message file of role "thumbnail" (nor "cover", which a
+	 * video shows first). Re-reading one stores the still thumbnail
+	 * TDLib offers, so a message that got one is not listed again; one
+	 * whose video has no Telegram thumbnail stays listed. Input to
+	 * TDLib::refetchThumbnails().
+	 */
+	std::vector<std::pair<int64_t, int64_t>>
+	listMessagesWithoutThumbnail(void);
+
+	/* The statement listMessagesWithoutThumbnail runs, for its plan. */
+	static std::string thumbnailCandidatesSql(void);
+
+	/* How many rows listMessagesWithoutThumbnail would return, per table
+	 * and content_type, for the dry run: ("group", "video") -> n, ... */
+	std::vector<std::tuple<std::string, std::string, uint64_t>>
+	countMessagesWithoutThumbnail(void);
+
+	/*
+	 * Generated stills (models/Stills.cpp, docs/design/message-types.md
+	 * section 4.3). The videos whose messages need a still: one entry
+	 * per video file, newest first.
+	 */
+	std::vector<StillCandidate> listStillCandidates(void);
+	/* The statement listStillCandidates runs, for its plan. */
+	static std::string stillCandidatesSql(void);
+	/* What listStillCandidates covers, for the dry run. */
+	std::vector<StillCount> countStillCandidates(void);
+	/* Video @video_file_id if some message of it still needs a still. */
+	std::optional<StillCandidate> stillCandidate(uint64_t video_file_id);
+	/* Its statement, with the video's id as both parameters. */
+	static std::string stillCandidateSql(void);
+	/* The message's video if the message needs a still. */
+	std::optional<StillCandidate>
+	stillCandidateForMessage(bool is_group, int64_t chat_id,
+				 int64_t message_id);
+	/* Its statement, with chat_id and message_id as the parameters. */
+	static std::string stillMessageSql(bool is_group);
+	/* A generated still of the video that is in the store, if any. */
+	std::optional<uint64_t> findGeneratedStill(uint64_t video_file_id);
+	/*
+	 * Record a still taken from video @video_file_id, put in the store
+	 * as @sha256_hex.@ext (@on_disk: its bytes were copied): file_type
+	 * thumbnail, tg_file_id "generated:<sha256>", no unique id. Returns
+	 * the row's id.
+	 */
+	uint64_t upsertGeneratedStill(const std::string &sha256_hex,
+				      const std::string &ext, uint64_t size,
+				      bool on_disk, uint64_t video_file_id);
+	/*
+	 * Link still @still_id as the thumbnail of every live message whose
+	 * main file is the video, keeping a thumbnail from Telegram. Returns
+	 * the affected row count (an insert 1, a replacement 2).
+	 */
+	uint64_t linkGeneratedStill(uint64_t video_file_id, uint64_t still_id);
+	/* The messages (chat_id, message_id) whose thumbnail is @still_id. */
+	std::vector<std::pair<int64_t, int64_t>>
+	listStillMessages(uint64_t still_id);
+	/*
+	 * The videos a generated still @still_id stands for: the one it was
+	 * taken from and the main file of every message it is the thumbnail
+	 * of, each once.
+	 */
+	std::vector<uint64_t> listStillVideos(uint64_t still_id);
+	/* Its statement, with still_id as all three parameters. */
+	static std::string stillVideosSql(void);
 
 	/*
 	 * What a chat recheck needs of the stored messages of @chat_id
@@ -255,12 +469,6 @@ public:
 		const std::vector<int64_t> &message_ids);
 
 	/*
-	 * Undo markDeletedOnRecheck for those of @message_ids a later
-	 * recheck found again: deleted_at back to NULL and the flag removed,
-	 * for rows that carry the flag only (a deletion Telegram reported is
-	 * never undone). Returns the ids it restored.
-	 */
-	/*
 	 * The newest message id stored for each of @chat_ids (deleted ones
 	 * too), for the recheck catch-up's gap test; a chat with nothing
 	 * stored is left out. Groups have negative ids, private chats
@@ -282,6 +490,13 @@ public:
 	size_t countStoredMessages(int64_t chat_id, bool is_group,
 				   const std::vector<int64_t> &message_ids);
 
+	/*
+	 * Undo markDeletedOnRecheck for those of @message_ids a later
+	 * recheck found again: deleted_at back to NULL and the flag removed
+	 * (kMetaWithoutRecheckFlag), for rows that carry the flag only (a
+	 * deletion Telegram reported is never undone). Returns the ids it
+	 * restored.
+	 */
 	std::vector<int64_t> restoreRecheckDeleted(
 		int64_t chat_id, bool is_group,
 		const std::vector<int64_t> &message_ids);
@@ -416,8 +631,25 @@ public:
 	/*
 	 * Insert a file, or, if a row with the same SHA-256 already exists,
 	 * bump its hit_count. Returns the telegram_files.id in both cases.
+	 * When @row_ext is given it gets the row's file_ext afterwards (empty
+	 * for none): the name its blob must have, which differs from
+	 * f.file_ext when an existing row already had one. @row_sha256 gets
+	 * the row's sha256 in hex (empty for none): f.sha256_hex unless the
+	 * row found by the file's ids holds other bytes.
 	 */
-	uint64_t upsertFile(const models::File &f);
+	uint64_t upsertFile(const models::File &f,
+			    std::string *row_ext = nullptr,
+			    std::string *row_sha256 = nullptr);
+
+	/*
+	 * Tests only: run @hook inside upsertFile's transaction between the
+	 * lookup that found no row for the file and the INSERT, where a
+	 * concurrent writer can record the same file. Empty clears it.
+	 */
+	void setUpsertFileRaceHook(std::function<void()> hook)
+	{
+		upsert_file_race_hook_ = std::move(hook);
+	}
 
 	/*
 	 * Record a file without its bytes (storage-cache.md section 6):
@@ -488,6 +720,14 @@ public:
 	 * A row of the file dated later than @date gets @date: it was dated
 	 * by when the photo was seen. Returns whether a row was added.
 	 */
+	/*
+	 * Link the video of an animated photo to its history row: the row(s)
+	 * of @owner_id whose file is the still @still_file_id get
+	 * video_file_id = @video_file_id. Returns whether a row changed.
+	 */
+	bool setPhotoHistoryVideo(int64_t owner_id, bool is_group,
+				  uint64_t still_file_id, uint64_t video_file_id);
+
 	bool ensurePhotoHistory(int64_t owner_id, bool is_group,
 				uint64_t file_id, int64_t date);
 
@@ -605,8 +845,9 @@ public:
 
 	/*
 	 * Store the latest interaction totals of a message (coalesced
-	 * updateMessageInteractionInfo and updateMessageReactions); members
-	 * left out keep what is stored. Returns whether the row exists.
+	 * updateMessageInteractionInfo); members left out keep what is
+	 * stored, and reactions_none turns a stored set into '[]'. Returns
+	 * whether the row exists.
 	 */
 	bool setMessageInteraction(int64_t chat_id, int64_t message_id,
 				   bool is_group, const models::Interaction &ia);
@@ -723,6 +964,14 @@ private:
 	 * curated keys yet (none at all, or TDLib's JSON only) agrees with
 	 * everything: gaining detail is not an edit.
 	 */
+	/*
+	 * SQL for a message's meta without the recheck flag: the object
+	 * minus '$.deleted_on_recheck', or NULL when nothing else is left
+	 * ("NULL if none"). One expression for every restore path.
+	 */
+	static constexpr const char *kMetaWithoutRecheckFlag =
+		"NULLIF(JSON_REMOVE(meta, '$.deleted_on_recheck'), JSON_OBJECT())";
+
 	static constexpr const char *kCuratedExtraSame =
 		"(COALESCE(JSON_REMOVE(content_extra, '$.tdlib',"
 		" '$.tdlib_omitted_bytes'), JSON_OBJECT()) = JSON_OBJECT() OR"
@@ -757,7 +1006,8 @@ private:
 					  const models::MessageContent &new_content,
 					  int64_t new_edit_date,
 					  bool entities_same,
-					  bool extra_same);
+					  bool extra_same,
+					  bool reread = false);
 	/*
 	 * Whether a version of a location message was recorded less than a
 	 * minute ago, so the next one is skipped: a live location moves
@@ -796,6 +1046,7 @@ private:
 	uint64_t internEndpoint(const std::string &webhook_url);
 
 	mysql::Database db_;
+	std::function<void()> upsert_file_race_hook_;
 
 	std::mutex				endpoint_mtx_;
 	std::unordered_map<std::string, uint64_t> endpoint_ids_;

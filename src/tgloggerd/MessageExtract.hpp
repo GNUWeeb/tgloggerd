@@ -328,12 +328,28 @@ std::optional<std::string> fact_check_json(const td_api::factCheck *fc);
 std::string forward_summary(const td_api::MessageContent &c);
 
 /*
- * A message's interaction totals (views, forwards, replies, reaction
- * totals), or nullopt when TDLib reports none. Reactions that are Saved
- * Messages tags are this account's own labels and are left out.
+ * A message copy's interaction totals (views, forwards, replies, reaction
+ * totals), or nullopt when it carries no interaction info. Reactions that
+ * are Saved Messages tags are this account's own labels and are left out.
+ * A copy without reactions leaves them unreported (nullopt): TDLib omits
+ * them both when there are none and when it does not show them.
  */
 std::optional<models::Interaction>
 extract_interaction(const td_api::messageInteractionInfo *info);
+
+/*
+ * What an updateMessageInteractionInfo says. TDLib never sends an empty
+ * reaction list: when the last reaction is withdrawn the update carries no
+ * info at all (replies to a message, private chats, basic groups) or info
+ * without reactions (other supergroup messages, channel posts). Both mean
+ * "no reactions now" (reactions_none). With no info at all only that is
+ * reported (reactions_only), so the counts pending for the next flush stay.
+ */
+struct InteractionReport {
+	models::Interaction	ia;
+	bool			reactions_only = false;
+};
+InteractionReport interaction_update(const td_api::messageInteractionInfo *info);
 
 /* Reaction totals as the stored JSON array, or nullopt for none. */
 std::optional<std::string>

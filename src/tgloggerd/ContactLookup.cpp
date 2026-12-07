@@ -147,6 +147,86 @@ void ContactLookup::startRestore(void)
 	restore_thread_ = std::thread([this] { restore_loop(); });
 }
 
+/*
+ * The removal failed on our side. That does not mean it did not happen: a
+ * request that timed out here is still running in TDLib, which sits out a
+ * flood wait and resends it for up to a minute, so the contact can still
+ * disappear after this. So the journal row is never dropped here. Wait for
+ * the removal to land (TDLib no longer reports a contact) or for
+ * removal_settle to pass, put the contact back, and only then let the row
+ * go. A stop cuts the wait short: the contact is put back at once and the
+ * row stays, so the restore at the next start puts it back again if the
+ * removal lands after all. Re-adding a contact that is still there only
+ * rewrites what was captured a moment ago.
+ */
+void ContactLookup::removalFailed(const ContactRecord &c,
+				  const ContactError &e)
+{
+	const int64_t user_id = c.user_id;
+	pr_warn(l_, "contacts: removing %lld failed (%s); it may still be"
+		" removed, so it is added back once that is settled",
+		(long long)user_id, e.what());
+	try {
+		journal_.markRemoved(user_id);
+	} catch (const std::exception &me) {
+		pr_warn(l_, "contacts: cannot mark %lld removed: %s",
+			(long long)user_id, me.what());
+	}
+
+	bool landed = false, stopped = false;
+	const auto settle = steady_clock::now() + cfg_.removal_settle;
+	for (;;) {
+		try {
+			if (!tg_.getUser(user_id).is_contact) {
+				landed = true;
+				break;
+			}
+		} catch (const ContactError &) {
+		}
+		if (steady_clock::now() >= settle)
+			break;
+		if (!pause(std::max(cfg_.name_poll,
+				    std::chrono::milliseconds(250)))) {
+			stopped = true;
+			break;
+		}
+	}
+
+	try {
+		readd(c);
+	} catch (const ContactError &re) {
+		try {
+			journal_.noteFailure(user_id, re.what());
+		} catch (const std::exception &) {
+		}
+		pr_error(l_, "contacts: contact %lld may be removed and is not"
+			 " added back yet: %s", (long long)user_id, re.what());
+		throw ContactError(Kind::RestorePending,
+				   std::string("the contact may be removed and"
+					       " is not added back yet: ") +
+					   re.what(),
+				   std::max(re.retryAfter(), 60));
+	}
+	if (stopped && !landed) {
+		try {
+			journal_.noteFailure(user_id, "stopped while the"
+					     " removal was unsettled");
+		} catch (const std::exception &) {
+		}
+		pr_warn(l_, "contacts: contact %lld is added back; its row stays"
+			" for the restore at start, in case the removal lands"
+			" later", (long long)user_id);
+	} else {
+		journal_.erase(user_id);
+		pr_info(l_, "contacts: contact %lld is added back after the"
+			" failed removal%s", (long long)user_id,
+			landed ? " landed" : " did not land in time");
+	}
+	throw ContactError(e.kind(), std::string("removing the contact"
+			   " failed; it is added back: ") + e.what(),
+			   e.retryAfter());
+}
+
 ContactLookup::Result ContactLookup::lookup(int64_t user_id)
 {
 	std::unique_lock<std::mutex> lk(mu_, std::try_to_lock);
@@ -205,22 +285,7 @@ ContactLookup::Result ContactLookup::lookup(int64_t user_id)
 	try {
 		tg_.removeContact(user_id);
 	} catch (const ContactError &e) {
-		/*
-		 * Refused (a flood wait, most likely). If the contact is still
-		 * there nothing changed and the journal row goes; if it cannot
-		 * be told, it stays and is re-added like any other.
-		 */
-		bool still = false;
-		try {
-			still = tg_.getUser(user_id).is_contact;
-		} catch (const ContactError &) {
-		}
-		if (still) {
-			journal_.erase(user_id);
-			throw;
-		}
-		pr_warn(l_, "contacts: removing %lld reported %s, but it is"
-			" not a contact now", (long long)user_id, e.what());
+		removalFailed(c, e);
 	}
 	try {
 		journal_.markRemoved(user_id);

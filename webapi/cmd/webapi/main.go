@@ -116,9 +116,9 @@ func run(log *slog.Logger, cfg *config.Config) error {
 	access := daemon.NewAccessReporter(dc, log)
 	go access.Run(ctx)
 
-	tdlib := media.TDLibDir(cfg.DataDir)
+	tdlib := media.TDLibDir(cfg.DataDir, cfg.TDLibFilesDir)
 	if tdlib == "" {
-		log.Warn("TG_DATA_DIR is not set; big files cannot be streamed from TDLib")
+		log.Warn("neither TG_TDLIB_FILES_DIR nor TG_DATA_DIR is set; big files cannot be streamed from TDLib")
 	}
 
 	// One subscription to the daemon's events feeds every browser's
@@ -212,7 +212,7 @@ func run(log *slog.Logger, cfg *config.Config) error {
 		},
 		Proxies:    server.TrustedProxies(cfg.TrustedProxies),
 		Live:       hub,
-		LiveCfg:    server.LiveConfig{Recheck: cfg.LiveRecheck},
+		LiveCfg:    server.LiveConfig{Recheck: cfg.LiveRecheck, Public: server.PublicLiveConfig(cfg.LivePublic)},
 		Counts:     logdb.NewCountCache(cfg.CountCache),
 		Render:     renderer,
 		Assets:     assets,
@@ -274,8 +274,9 @@ func run(log *slog.Logger, cfg *config.Config) error {
 // startSearchEngine returns the search engine for the searches, nil
 // when it is not configured, and starts its indexers when this instance
 // is the indexer: the messages', the users' and the groups'. They read
-// the tables through a pool of their own with one connection, so a
-// backfill never takes a connection the pages need, and take their
+// the tables through a pool of their own with a connection each, so a
+// backfill never takes a connection the pages need, and one indexer's
+// slow statement never holds up another's event flushes; they take their
 // events from the live hub; without one, from a hub of their own over
 // the daemon's stream, so the three hold one subscription of the
 // daemon's. Without the daemon's API the reconciles alone keep the
@@ -320,7 +321,8 @@ func startSearchEngine(ctx context.Context, log *slog.Logger, cfg *config.Config
 		return engine, nil
 	}
 	pc := cfg.RO
-	pc.Name, pc.Conns = "index", 1
+	// One connection per indexer below.
+	pc.Name, pc.Conns = "index", 3
 	pool, err := openPool(log, pc)
 	if err != nil {
 		return nil, err

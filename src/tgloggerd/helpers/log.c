@@ -78,6 +78,10 @@ void __pr_log(log_hd_t *h, int level, const char *fmt, ...)
 
 	if (!h || !h->fp)
 		return;
+	/* Lower levels are more severe: drop what is less severe than the
+	 * handle's level, so TG_LOG_LEVEL=info writes no pr_debug lines. */
+	if (level > h->log_level)
+		return;
 
 	switch (level) {
 	case PR_LOG_ERROR:

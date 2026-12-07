@@ -6,7 +6,8 @@
 # The store holds one blob per stored row, at
 #     <TG_STORAGE_DIR>/0a/53/3d/97/ed/<sha256>[.<ext>]
 # (src/tgloggerd/StoragePath.hpp, blobPath()). This script walks the store,
-# reads (id, sha256, file_ext, on_disk) of every row in one streamed SELECT and
+# reads (id, sha256, file_ext, on_disk, file_size) of every row in one streamed
+# SELECT and
 # reports:
 #
 #   orphan          a blob whose sha256 and extension match no row, by age
@@ -16,12 +17,22 @@
 #                   unlinked when it was evicted or never stored)
 #   missing         a row with on_disk = 1 whose blob is not in the store
 #                   (a row with an ext-mismatch blob is listed here too)
+#   empty           a row with on_disk = 1 whose blob is 0 bytes, while its
+#                   digest is not that of empty content: a write cut short
+#   short           a row with on_disk = 1 whose blob is smaller than the
+#                   row's file_size (when that is above 0). Smaller, not
+#                   different: the daemon records file_size from Telegram's
+#                   size when a row is first written and does not update it
 #   empty-dir       an empty fan-out directory (only the deepest one of a
 #                   chain of empty directories)
 #   bad-name        an entry that does not follow the layout (wrong directory
 #                   name or depth, a file outside the leaf level, a name that
 #                   is not <64 lowercase hex>[.<ext>], a digest that does not
 #                   match its directories, a symlink or other special file)
+#   temp            a temporary file of the daemon's blob writes,
+#                   .<sha256>[.<ext>].tmp.<pid>.<counter> at the leaf level:
+#                   one being written now, or one a crash left behind (safe
+#                   to delete once older than a day); not a bad name
 #
 # It never deletes or changes anything, in the store or in the database. It
 # reads directory entries and their metadata (lstat), never file contents,
@@ -31,7 +42,8 @@
 #
 # The summary goes to stdout. --list-dir DIR writes the full lists, one file
 # per category (orphan.tsv, ext-mismatch.tsv, unlinked-left.tsv, missing.tsv,
-# empty-dir.txt, bad-name.tsv, hash-mismatch.tsv), so that a later,
+# empty-blob.tsv, short-blob.tsv, empty-dir.txt, bad-name.tsv, temp.tsv,
+# hash-mismatch.tsv), so that a later,
 # owner-approved step can act on exactly those entries. Paths in the lists are
 # relative to the store directory.
 #
@@ -99,11 +111,18 @@ import sys
 import time
 
 SQL = ("SET SESSION TRANSACTION READ ONLY; "
-       "SELECT id, LOWER(HEX(sha256)), COALESCE(file_ext, ''), on_disk "
+       "SELECT id, LOWER(HEX(sha256)), COALESCE(file_ext, ''), on_disk, "
+       "file_size "
        "FROM telegram_files")
+
+# SHA-256 of zero bytes: a 0-byte blob under this name is a real empty file.
+EMPTY_SHA256 = ("e3b0c44298fc1c149afbf4c8996fb924"
+                "27ae41e4649b934ca495991b7852b855")
 
 HEX2 = re.compile(r"^[0-9a-f]{2}$")
 BLOB = re.compile(r"^([0-9a-f]{64})(?:\.([^./]+))?$")
+# src/tgloggerd/BlobPublish.cpp, publish(): .<blob name>.tmp.<pid>.<n>
+TEMP = re.compile(r"^\.([0-9a-f]{64})(?:\.[^./]+)?\.tmp\.[0-9]+\.[0-9]+$")
 
 DAY = 86400
 # Upper bounds of the age buckets, in seconds before the snapshot.
@@ -174,7 +193,9 @@ def run_mysql(args, cfg):
 
 
 def load_rows(args):
-    """Return (rows, snapshot, stats); rows maps sha -> (id, ext, on_disk)."""
+    """Return (rows, snapshot, stats); rows maps sha -> (id, ext, on_disk,
+    file_size or None). A rows file of 4 columns, from before file_size was
+    read, still loads; its rows then get no size check."""
     proc = None
     if args.rows == "-":
         sys.stdin.reconfigure(encoding="utf-8", errors="surrogateescape")
@@ -217,11 +238,18 @@ def load_rows(args):
         if not line:
             continue
         f = line.split("\t")
-        if len(f) != 4:
+        if len(f) == 4:
+            f.append("NULL")
+        if len(f) != 5:
             st["bad_rows"] += 1
             continue
         st["rows"] += 1
-        rid, sha, ext, on_disk = f
+        rid, sha, ext, on_disk, fsize = f
+        try:
+            fsize = int(fsize) if fsize not in ("NULL", "") else None
+        except ValueError:
+            st["bad_rows"] += 1
+            continue
         on = on_disk == "1"
         if on:
             st["on_disk"] += 1
@@ -237,7 +265,7 @@ def load_rows(args):
             continue
         ext = unescape(ext)
         ext = exts.setdefault(ext, ext)
-        rows[key] = (int(rid), ext, on)
+        rows[key] = (int(rid), ext, on, fsize)
     if proc is not None:
         proc.stdout.close()
         if proc.wait() != 0:
@@ -246,7 +274,7 @@ def load_rows(args):
         src.close()
     if st["bad_rows"]:
         die("%d malformed row line(s); expected id, hex sha256, ext, on_disk"
-            " separated by tabs" % st["bad_rows"])
+            " and file_size separated by tabs" % st["bad_rows"])
     if not st["rows"] and not args.allow_empty_rows:
         die("no rows read; refusing to call every blob an orphan"
             " (--allow-empty-rows to override)")
@@ -276,7 +304,8 @@ class Audit:
         self.ok_blobs = []  # paths of blobs matching a row, for --hash-sample
         self.lists = {k: [] for k in ("orphan", "ext-mismatch",
                                       "unlinked-left", "missing",
-                                      "empty-dir", "bad-name",
+                                      "empty-blob", "short-blob",
+                                      "empty-dir", "bad-name", "temp",
                                       "hash-mismatch")}
         self.orphan_buckets = {}
 
@@ -332,6 +361,11 @@ class Audit:
         if depth < 5:
             self.bad(e.path, "file above the leaf level", st.st_size)
             return
+        t = TEMP.match(e.name)
+        if t and t.group(1).startswith(prefix):
+            self.lists["temp"].append((self.rel(e.path), st.st_size,
+                                       int(st.st_mtime)))
+            return
         m = BLOB.match(e.name)
         if not m:
             self.bad(e.path, "name is not <sha256>[.<ext>]", st.st_size)
@@ -379,7 +413,7 @@ class Audit:
             self.orphan_buckets[b] = (n + 1, s + st.st_size)
             self.lists["orphan"].append((rel, st.st_size, int(st.st_mtime), b))
             return
-        rid, rext, on = row
+        rid, rext, on, fsize = row
         if rext != ext:
             self.lists["ext-mismatch"].append(
                 (rel, st.st_size, int(st.st_mtime), rid, rext))
@@ -389,11 +423,15 @@ class Audit:
                 (rel, st.st_size, int(st.st_mtime), rid))
             return
         self.seen.add(key)
+        if st.st_size == 0 and sha != EMPTY_SHA256:
+            self.lists["empty-blob"].append((rel, rid))
+        elif fsize and st.st_size < fsize:
+            self.lists["short-blob"].append((rel, st.st_size, fsize, rid))
         if self.args.hash_sample > 0:
             self.ok_blobs.append(path)
 
     def finish(self):
-        for key, (rid, ext, on) in self.rows.items():
+        for key, (rid, ext, on, _size) in self.rows.items():
             if on and key not in self.seen:
                 sha = key.hex()
                 parts = [sha[i * 2:i * 2 + 2] for i in range(5)]
@@ -449,8 +487,12 @@ def write_lists(d, a):
         "unlinked-left.tsv": ("path\tbytes\tmtime\trow_id",
                               a.lists["unlinked-left"]),
         "missing.tsv": ("path\trow_id", a.lists["missing"]),
+        "empty-blob.tsv": ("path\trow_id", a.lists["empty-blob"]),
+        "short-blob.tsv": ("path\tbytes\trow_file_size\trow_id",
+                           a.lists["short-blob"]),
         "empty-dir.txt": (None, a.lists["empty-dir"]),
         "bad-name.tsv": ("path\tbytes\treason", a.lists["bad-name"]),
+        "temp.tsv": ("path\tbytes\tmtime", a.lists["temp"]),
         "hash-mismatch.tsv": ("path\tactual_sha256",
                               a.lists["hash-mismatch"]),
     }
@@ -535,9 +577,15 @@ def main():
     print("on_disk = 0 left %d, %s" % (len(L["unlinked-left"]),
                                        human(size_of(L["unlinked-left"], 1))))
     print("missing blobs    %d (rows with on_disk = 1)" % len(L["missing"]))
+    print("empty blobs      %d (0 bytes, rows with on_disk = 1)"
+          % len(L["empty-blob"]))
+    print("short blobs      %d (smaller than the row's file_size)"
+          % len(L["short-blob"]))
     print("empty dirs       %d" % len(L["empty-dir"]))
     print("bad names        %d, %s" % (len(L["bad-name"]),
                                        human(size_of(L["bad-name"], 1))))
+    print("temp files       %d, %s" % (len(L["temp"]),
+                                       human(size_of(L["temp"], 1))))
     if args.hash_sample > 0:
         print("hash sample      %d hashed, %d mismatched"
               % (hashed, len(L["hash-mismatch"])))

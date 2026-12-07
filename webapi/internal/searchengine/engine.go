@@ -30,6 +30,7 @@ type Engine struct {
 
 	mu        sync.Mutex
 	state     State
+	bound     bool      // state describes the index there is (Index.describes)
 	stateAt   time.Time // when state was read
 	downUntil time.Time
 	warming   bool // StartWarmUp's queries are running
@@ -40,6 +41,7 @@ type Engine struct {
 type profileEntry struct {
 	x       *Index
 	state   ProfileState
+	bound   bool
 	stateAt time.Time
 }
 
@@ -120,8 +122,9 @@ func (e *Engine) failed(parent context.Context, what string, err error) {
 		"err", err, "for", e.o.Backoff)
 }
 
-// Ready implements logdb.Engine: the engine answers, and the index has
-// the entity's whole table and was in step within MaxLag.
+// Ready implements logdb.Engine: the engine answers, the index is the
+// one its state describes, of this layout, and it has the entity's
+// whole table, no repair is due and it was in step within MaxLag.
 func (e *Engine) Ready(ctx context.Context, entity string) (bool, string) {
 	if p := e.profiles[entity]; p != nil {
 		return e.readyProfile(ctx, p)
@@ -136,21 +139,25 @@ func (e *Engine) Ready(ctx context.Context, entity string) (bool, string) {
 		e.mu.Unlock()
 		return false, logdb.FallbackUnavailable
 	}
-	st, fresh := e.state, now.Sub(e.stateAt) < stateTTL
+	st, bound, fresh := e.state, e.bound, now.Sub(e.stateAt) < stateTTL
 	e.mu.Unlock()
 	if !fresh {
 		cctx, cancel := context.WithTimeout(ctx, e.o.Timeout)
 		s, err := e.x.LoadState(cctx)
+		if err == nil {
+			bound, err = e.x.describes(cctx, s.IndexUUID)
+		}
 		cancel()
 		if err != nil {
 			e.failed(ctx, "reading the index state", err)
 			return false, logdb.FallbackUnavailable
 		}
 		e.mu.Lock()
-		e.state, e.stateAt, st = s, now, s
+		e.state, e.bound, e.stateAt, st = s, bound, now, s
 		e.mu.Unlock()
 	}
-	if !st.table(sp).Done || now.Sub(time.Unix(st.SyncedAt, 0)) > e.o.MaxLag {
+	if !bound || !st.table(sp).Done || st.RepairDue ||
+		now.Sub(time.Unix(st.SyncedAt, 0)) > e.o.MaxLag {
 		return false, logdb.FallbackBehind
 	}
 	return true, ""
@@ -165,21 +172,24 @@ func (e *Engine) readyProfile(ctx context.Context, p *profileEntry) (bool, strin
 		e.mu.Unlock()
 		return false, logdb.FallbackUnavailable
 	}
-	st, fresh := p.state, now.Sub(p.stateAt) < stateTTL
+	st, bound, fresh := p.state, p.bound, now.Sub(p.stateAt) < stateTTL
 	e.mu.Unlock()
 	if !fresh {
 		cctx, cancel := context.WithTimeout(ctx, e.o.Timeout)
 		s, err := p.x.LoadProfileState(cctx)
+		if err == nil {
+			bound, err = p.x.describes(cctx, s.IndexUUID)
+		}
 		cancel()
 		if err != nil {
 			e.failed(ctx, "reading the index state", err)
 			return false, logdb.FallbackUnavailable
 		}
 		e.mu.Lock()
-		p.state, p.stateAt, st = s, now, s
+		p.state, p.bound, p.stateAt, st = s, bound, now, s
 		e.mu.Unlock()
 	}
-	if !st.Done || now.Sub(time.Unix(st.SyncedAt, 0)) > e.o.MaxLag {
+	if !bound || !st.Done || st.RepairDue || now.Sub(time.Unix(st.SyncedAt, 0)) > e.o.MaxLag {
 		return false, logdb.FallbackBehind
 	}
 	return true, ""
@@ -359,14 +369,18 @@ func (e *Engine) warmUp(ctx context.Context) error {
 	}
 	cctx, cancel := context.WithTimeout(ctx, e.o.WarmTimeout)
 	s, err := e.x.LoadState(cctx)
+	bound := false
+	if err == nil {
+		bound, err = e.x.describes(cctx, s.IndexUUID)
+	}
 	cancel()
 	if err != nil {
 		return fmt.Errorf("reading the index state: %w", err)
 	}
 	e.mu.Lock()
-	e.state, e.stateAt = s, time.Now()
+	e.state, e.bound, e.stateAt = s, bound, time.Now()
 	e.mu.Unlock()
-	if s == (State{}) {
+	if !bound || s.fresh() {
 		// Nothing indexed yet: searches go to MySQL as behind, and the
 		// index may not even exist.
 		return nil

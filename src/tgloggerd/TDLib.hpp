@@ -50,20 +50,6 @@ class Function;
 namespace tgloggerd {
 
 /*
- * A text message delivered to the message handler.
- *
- * It intentionally uses only plain types so that TDLib headers do not
- * leak into other tgloggerd sources.
- */
-struct TextMessage {
-	int64_t		sender_id;
-	int64_t		message_id;
-	std::string	sender_name;
-	std::string	sender_username;
-	std::string	text;
-};
-
-/*
  * A profile photo whose download has completed, ready to be stored.
  */
 struct ProfilePhoto {
@@ -276,14 +262,8 @@ public:
 	void setLogger(log_hd_t *l);
 
 	/*
-	 * Set the callback invoked for every incoming text message.
-	 */
-	void setMessageHandler(std::function<void(const TextMessage &)> cb);
-
-	/*
 	 * Set the callback invoked for every private-chat message
-	 * (new, edited, or deleted). Replaces the simpler
-	 * setMessageHandler for full private message tracking.
+	 * (new, edited, or deleted).
 	 */
 	void setPrivateMessageHandler(
 		std::function<void(const models::PrivateMessage &)> cb);
@@ -318,8 +298,10 @@ public:
 
 	/*
 	 * Set the callback invoked with a poll as it stands now: for the poll
-	 * of each ingested message (after the message handler) and for every
-	 * updatePoll, which TDLib sends as votes arrive or the poll closes.
+	 * of each ingested message (after the message handler) and of every
+	 * updateMessageContent carrying one, which is how TDLib tells a user
+	 * account that votes arrived or the poll closed (updatePoll is for
+	 * bots only, and is handled for them).
 	 */
 	void setPollHandler(std::function<void(const models::Poll &)> cb);
 
@@ -409,15 +391,16 @@ public:
 	/*
 	 * Predicate used before downloading a file (message media, a link
 	 * preview image, a user's or group's photo): given the file's remote
-	 * id and unique id (either may be empty), return the existing
-	 * telegram_files row if it is already recorded, so the file can be
-	 * linked without a re-download. The unique id matters: the same file
-	 * often comes back under a different remote id, in another message or
-	 * in a later updateUser or getChat. Runs on the loop thread.
+	 * id, unique id (either may be empty) and size (0: unknown), return
+	 * the existing telegram_files row if it is already recorded, so the
+	 * file can be linked without a re-download. The unique id matters:
+	 * the same file often comes back under a different remote id, in
+	 * another message or in a later updateUser or getChat. Runs on the
+	 * loop thread.
 	 */
 	void setFileLookup(
 		std::function<std::optional<models::KnownFile>(
-			const std::string &, const std::string &)> cb);
+			const std::string &, const std::string &, uint64_t)> cb);
 
 	/*
 	 * Set the callback invoked to link a message to a file that is already
@@ -468,6 +451,19 @@ public:
 	 */
 	void setUserFullInfoHandler(
 		std::function<void(const models::UserFullInfo &)> cb);
+
+	/*
+	 * Set the callback for the video of an animated current photo, seen
+	 * in a user's or a group's full info: @still is the photo's largest
+	 * size and @video its MPEG-4 (the big animation, else the small one),
+	 * both described for a metadata-only telegram_files row. The callee
+	 * links the video to the history row of that still. Loop thread;
+	 * keep DB work off it.
+	 */
+	void setPhotoVideoHandler(
+		std::function<void(int64_t owner_id, bool is_group,
+				   const models::File &still,
+				   const models::File &video)> cb);
 
 	/*
 	 * Set the callback invoked when a user's (big) profile photo has
@@ -583,6 +579,13 @@ public:
 	 * Request a graceful shutdown of the TDLib client.
 	 */
 	void close(void);
+
+	/*
+	 * Hand the coalesced interaction counts (views, reactions) held for
+	 * the next periodic flush to the interaction handler now, as the last
+	 * step before the writers drain at a stop. Loop thread only.
+	 */
+	void flushInteractions(void);
 
 	/*
 	 * Delete TDLib's own cached copy of a downloaded file (by its local
@@ -711,6 +714,30 @@ public:
 	void repairMessages(std::vector<std::pair<int64_t, int64_t>> msgs);
 
 	/*
+	 * Queue users whose contact state was never reported to be looked up
+	 * again (getUser, answered from TDLib's own database, at a fixed pace)
+	 * and stored as an updateUser would be; see
+	 * DB::listContactBackfillUsers. Thread-safe.
+	 */
+	void backfillContacts(std::vector<int64_t> user_ids);
+
+	/*
+	 * Queue (chat_id, server message id) pairs of poll messages to be
+	 * read again, ahead of the repair and on its budget: loading a poll
+	 * makes TDLib fetch its current results, which are then stored (see
+	 * DB::listPollRereads). Thread-safe.
+	 */
+	void rereadPolls(std::vector<std::pair<int64_t, int64_t>> msgs);
+
+	/*
+	 * Queue (chat_id, server message id) pairs to be re-fetched and stored
+	 * again so that the still thumbnail TDLib offers is stored; see
+	 * DB::listMessagesWithoutThumbnail. Shares the repair's share of the
+	 * budget and its wait for chat rechecks, and runs after it.
+	 */
+	void refetchThumbnails(std::vector<std::pair<int64_t, int64_t>> msgs);
+
+	/*
 	 * Queue a recheck of chat @chat_id around server message @around (0 =
 	 * the newest), within the limits of recheck::Queue, and say what
 	 * became of it. Thread-safe. The recheck runs on the loop thread,
@@ -766,6 +793,16 @@ public:
 	 * run. Must be called before loop().
 	 */
 	void setPruneOnStart(bool on);
+
+	/*
+	 * TDLib's files_directory: where it downloads files to. Empty (the
+	 * default) keeps them in the database directory. When set, TDLib is
+	 * also told to keep every file there (the option
+	 * store_all_files_in_files_directory), so profile photos, stickers,
+	 * thumbnails and partial downloads move too. Must be called before
+	 * loop().
+	 */
+	void setFilesDirectory(const std::string &dir);
 
 private:
 	struct Impl;

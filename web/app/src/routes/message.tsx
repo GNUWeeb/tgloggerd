@@ -16,7 +16,7 @@ import type { PageData } from '../page.ts';
 import type { ChatMedia } from '../types.ts';
 import { RichText } from '../ui/richtext.tsx';
 import { ServiceText, partsOf } from '../ui/serviceparts.tsx';
-import { EditDetail, useEditList } from '../ui/editdetail.tsx';
+import { EditDetail, seenAt, useEditList } from '../ui/editdetail.tsx';
 import { ServiceDetailView, topicInText } from '../ui/servicedetail.tsx';
 import { deletedBanner, deletedField, deletedTag } from '../ui/deletion.ts';
 import type { RouteDef } from './index.tsx';
@@ -152,14 +152,15 @@ function MessagePage({ page }: { page: PageData<MessageProps> }) {
 							{editList.more}
 							<Timeline v={v} items={[
 								...editList.shown.map((e) => ({
-									icon: Pencil, at: e.at, title: e.content_type && e.content_type !== m.content_type ? `Earlier version (${contentLabel(e.content_type)})` : 'Earlier version',
+									icon: Pencil, at: e.at, prefix: seenAt(e) ? 'seen' : undefined, title: e.content_type && e.content_type !== m.content_type ? `Earlier version (${contentLabel(e.content_type)})` : 'Earlier version',
 									body: <>
 										{e.media && <EarlierFile f={e.media} />}
 										{e.text && !richPage(e.detail) ? <RichText text={e.text} entities={e.entities} chat={chat} /> : !e.media && !e.detail && <span className="a-muted">(no text)</span>}
 										{e.detail && <EditDetail d={e.detail} text={e.text} entities={e.entities} chat={chat} v={v} />}
 									</>,
 								})),
-								...(m.edited_at ? [{ icon: Pencil, at: m.edited_at, title: 'Current version', body: <RichText text={m.text} entities={ents} chat={chat} />, tone: 'accent' as const }] : []),
+								// An edit the server hid has no time: the current version without one.
+								{ icon: Pencil, at: m.edited_at, title: 'Current version', body: <RichText text={m.text} entities={ents} chat={chat} />, tone: 'accent' as const },
 							]} />
 						</Card>
 					)}
@@ -172,7 +173,7 @@ function MessagePage({ page }: { page: PageData<MessageProps> }) {
 						[null, 'Message ID', m.message_id, true],
 						[null, 'Type', contentLabel(m.content_type)],
 						[null, 'Sent', dateTime(m.date, v)],
-						m.edited_at ? [null, 'Edited', dateTime(m.edited_at, v)] : null,
+						m.edited_at ? [null, 'Edited', dateTime(m.edited_at, v)] : m.edited ? [null, 'Edited', <span className="a-muted">time not known</span>] : null,
 						m.deleted_at ? [null, deletedField(m), dateTime(m.deleted_at, v)] : null,
 						m.media ? [null, 'File', <Link to={`/files?view=list&file=${m.media.file_id}`} className="a-rowlink">file #{fmt(m.media.file_id)}</Link>] : null,
 						m.forwarded ? [null, 'Forwarded from', fromLink] : null,

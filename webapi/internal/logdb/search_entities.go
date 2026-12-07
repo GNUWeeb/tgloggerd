@@ -8,6 +8,7 @@ package logdb
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"tgloggerd/webapi/internal/scope"
@@ -38,12 +39,18 @@ type Entity struct {
 	defOrder  string
 	fields    []Field
 	cols      []Col
-	// estimateBrowse: a search without conditions is never counted
-	// exactly; it reports the table's row estimate (millions of rows).
-	estimateBrowse bool
+	// browseCount is the count of a search without conditions, a
+	// query answering one number within the scope, read without the
+	// entity's table (millions of rows); nil counts through the WHERE.
+	browseCount func(sc scope.Scope) (string, []any)
 	// filter is the scope's condition over the entity's rows, with
 	// its values; "" when the scope sees every row.
 	filter func(sc scope.Scope) (string, []any)
+	// filterCount is the ids filter accepts, one row each, read
+	// without the entity's table: the count of a search with no
+	// condition under a scope that has one, which would otherwise
+	// test filter on every row. nil counts through the WHERE.
+	filterCount func(sc scope.Scope) (string, []any)
 	// full is whether the scope sees the rows in full; nil is always.
 	// Otherwise only the fields and columns in limited are there.
 	full    func(sc scope.Scope) bool
@@ -92,6 +99,13 @@ func exists(key, label, table, column, extra string, ops Op) Field {
 		ExCol: column, ExExtra: extra, Ops: ops}
 }
 
+// ordered marks a field an index gives the descending order of
+// (Field.Ordered).
+func ordered(f Field) Field {
+	f.Ordered = true
+	return f
+}
+
 // withMatch gives a text field's "matches" conditions their FULLTEXT
 // column (Field.Match).
 func withMatch(f Field, column string) Field {
@@ -102,6 +116,22 @@ func withMatch(f Field, column string) Field {
 func internal(f Field) Field {
 	f.internal = true
 	return f
+}
+
+// limitedTo gives a field the expression it stands for under a scope
+// that does not see the entity in full (Field.Limited).
+func limitedTo(f Field, expr string) Field {
+	f.Limited = expr
+	return f
+}
+
+// ownOnly is expr, a text of the telegram_users row joined as alias,
+// where its first and last name are the user's own (OwnNameSQL), else
+// "": what a viewer who does not see users in full may search and sort
+// a name by, so the logging account's address-book labels match
+// nothing for it. alias and expr are constants.
+func ownOnly(alias, expr string) string {
+	return "IF(" + OwnNameSQL(alias) + ", " + expr + ", '')"
 }
 
 // needsChat marks a field usable only within one chat (Field.NeedsChat).
@@ -130,8 +160,10 @@ func both(a, b []any) []any {
 // --- users -------------------------------------------------------------
 
 // searchUserSelect is the users query's columns; the photo is
-// profile_photo_file_id, the current username username.
+// profile_photo_file_id, the current username username, and own_name
+// whether first and last name are the user's own (OwnNameSQL).
 const searchUserSelect = "u.id, u.first_name, u.last_name, u.type, u.is_verified, " +
+	"(u.own_name_known = 1 AND u.is_contact IS NOT NULL) AS own_name, " +
 	"u.is_premium, u.is_scam, u.is_fake, u.is_support, " +
 	"u.profile_photo_file_id, u.created_at, u.updated_at, " +
 	"u.msg_count AS msg_count, u.contact_first_name, u.contact_last_name, " +
@@ -194,8 +226,10 @@ var Users = &Entity{
 	defOrder:  "DESC",
 	fields: []Field{
 		col("id", "u.id", Int, "User ID", intOps, true),
-		col("first_name", "u.first_name", Text, "First name", textOps, true),
-		col("last_name", "u.last_name", Text, "Last name", textOps, false),
+		limitedTo(col("first_name", "u.first_name", Text, "First name", textOps, true),
+			ownOnly("u", "u.first_name")),
+		limitedTo(col("last_name", "u.last_name", Text, "Last name", textOps, false),
+			ownOnly("u", "u.last_name")),
 		col("any_name", "CONCAT_WS(' ', u.first_name, u.last_name, "+
 			"COALESCE(u.contact_first_name,''), COALESCE(u.contact_last_name,''))",
 			Text, "Name (own or contact)", likeOps, false),
@@ -245,8 +279,9 @@ var Users = &Entity{
 			"x.phone_number", "", existsPos),
 		// The users page's: the own name as one string, and the
 		// language, sortable.
-		internal(col("full_name", "TRIM(CONCAT_WS(' ', u.first_name, u.last_name))",
-			Text, "Name", textOps, false)),
+		internal(limitedTo(col("full_name", "TRIM(CONCAT_WS(' ', u.first_name, u.last_name))",
+			Text, "Name", textOps, false),
+			ownOnly("u", "TRIM(CONCAT_WS(' ', u.first_name, u.last_name))"))),
 		internal(col("lang", "COALESCE(e.language_code,'')", Text, "Language",
 			textOps, true)),
 	},
@@ -287,11 +322,12 @@ var Users = &Entity{
 		"username": true, "type": true, "has_photo": true,
 		"photo": true, "name": true,
 	},
-	cells: func(_ scope.Scope, r Row) map[string]any {
+	cells: func(sc scope.Scope, r Row) map[string]any {
 		return map[string]any{
-			"photo":               photoID(r.Uint("profile_photo_file_id")),
-			"id":                  r.Int("id"),
-			"name":                esc(DisplayName(r.Str("first_name"), r.Str("last_name"))),
+			"photo": photoID(r.Uint("profile_photo_file_id")),
+			"id":    r.Int("id"),
+			"name": esc(UserNameFor(sc.SeesAllUsers(), r.Int("id"), r.Str("first_name"),
+				r.Str("last_name"), r.Str("username"), r.Str("type"), r.Bool("own_name"))),
 			"contact_name":        esc(ContactName(r)),
 			"username":            esc(r.Str("username")),
 			"type":                r.Str("type"),
@@ -427,36 +463,37 @@ func HumanSize(n uint64) string {
 }
 
 // Files are the file store's rows. A scope that does not see every
-// group and private chat sees the files sent in the messages it may
-// see.
+// group and private chat sees the files of the messages it may see:
+// their own files and the files playing a role in them (filesFilter).
 var Files = &Entity{
 	Name: "files",
 	from: "telegram_files f",
 	sel: "f.id, f.file_type, f.file_ext, f.orig_file_name, " +
 		"f.file_size, f.hit_count, f.on_disk, f.created_at, " +
-		"f.accessed_at, f.tg_file_id, HEX(f.sha256) AS sha256_hex",
+		"f.accessed_at, f.tg_file_id, HEX(f.sha256) AS sha256_hex, " +
+		"f.generated_from_file_id IS NOT NULL AS is_generated",
 	idCol:    "f.id",
 	defSort:  "f.id",
 	defOrder: "DESC",
 	fields: []Field{
 		col("id", "f.id", Int, "File ID", intOps, true),
-		enum(col("file_type", "f.file_type", Enum, "Type", enumOps, true),
-			"photo,video,document,audio,voice,sticker,animation,video_note,thumbnail,unknown"),
+		ordered(enum(col("file_type", "f.file_type", Enum, "Type", enumOps, true),
+			"photo,video,document,audio,voice,sticker,animation,video_note,thumbnail,unknown")),
 		col("name", "f.orig_file_name", Text, "Name", textOps, true),
 		col("ext", "COALESCE(f.file_ext,'')", Text, "Extension", textOps, true),
-		col("size", "f.file_size", Int, "Size", intOps, true),
-		col("hits", "f.hit_count", Int, "Hits", intOps, true),
+		ordered(col("size", "f.file_size", Int, "Size", intOps, true)),
+		ordered(col("hits", "f.hit_count", Int, "Hits", intOps, true)),
 		col("stored", "f.on_disk", Bool, "Stored", boolOps, false),
 		col("tg_file_id", "f.tg_file_id", Text, "TG file id", textOps, false),
 		// The digest through UNHEX(?), so the unique index is used;
 		// exact only, and bad hex matches nothing.
 		{Key: "sha256", Label: "SHA-256", Type: Text, Expr: "f.sha256",
 			Ops: OpEQ | OpNE, Bind: "UNHEX(?)"},
-		col("created_at", "f.created_at", Datetime, "Created", dtOps, true),
-		col("updated_at", "f.updated_at", Datetime, "Updated", dtOps, true),
+		ordered(col("created_at", "f.created_at", Datetime, "Created", dtOps, true)),
+		ordered(col("updated_at", "f.updated_at", Datetime, "Updated", dtOps, true)),
 		col("accessed_at", "f.accessed_at", Datetime, "Last access", dtOps, true),
 		{Key: "role", Label: "Role in a message", Type: Enum, Enum: FileRoles,
-			Ops: enumOps, Pred: fileRolePred},
+			Ops: enumOps, Pred: fileRolePred, Scoped: true, Count: fileRoleCount},
 	},
 	cols: []Col{
 		{"thumb", "", "filethumb", ""},
@@ -472,7 +509,8 @@ var Files = &Entity{
 		{"tg_file_id", "Telegram file ID", "fileid", ""},
 		{"sha256", "SHA-256", "hash", ""},
 	},
-	filter: filesFilter,
+	filter:      filesFilter,
+	filterCount: filesFilterCount,
 	cells: func(_ scope.Scope, r Row) map[string]any {
 		return map[string]any{
 			"thumb":       photoID(r.Uint("id")),
@@ -491,6 +529,14 @@ var Files = &Entity{
 	},
 }
 
+// filesFilter is Files' scope condition: the file is the own file of a
+// message the scope sees, or plays a role in one (fileRolePred with
+// every role). A cover, a still thumbnail or a link preview's picture
+// is seldom any message's own file, and the chat views show it with
+// its message, so the list, its count, the preview of one file and an
+// OR search all take it as visible as the role filter does. Each
+// EXISTS reads its table through its file index, so a page in id
+// order tests a row in a few lookups.
 func filesFilter(sc scope.Scope) (string, []any) {
 	if sc.SeesAllGroups() && sc.SeesPrivate() {
 		return "", nil
@@ -502,7 +548,26 @@ func filesFilter(sc scope.Scope) (string, []any) {
 		cond += " OR EXISTS (SELECT 1 FROM telegram_private_messages fp " +
 			"WHERE fp.file_id = f.id)"
 	}
-	return cond, a
+	rc, ra := fileRolePred(sc, nil)
+	return cond + " OR " + rc, append(a, ra...)
+}
+
+// filesFilterCount is the ids filesFilter accepts, read from the
+// message and role tables alone (Entity.filterCount): the UNION of the
+// visible messages' own files and of fileRoleCount with every role.
+// It reads the visible messages' file ids once instead of testing each
+// file with four EXISTS, and needs no telegram_files row: the tables'
+// file columns are foreign keys to it.
+func filesFilterCount(sc scope.Scope) (string, []any) {
+	gf, a := sc.GroupFilter("fm.chat_id")
+	q := "SELECT fm.file_id AS id FROM telegram_group_messages fm " +
+		"WHERE fm.file_id IS NOT NULL AND " + gf
+	if sc.SeesPrivate() {
+		q += " UNION SELECT fp.file_id FROM telegram_private_messages fp " +
+			"WHERE fp.file_id IS NOT NULL"
+	}
+	rc, ra := fileRoleCount(sc, nil)
+	return q + " UNION " + rc, append(a, ra...)
 }
 
 // FileRoles are the roles a file can play in a message beside being its
@@ -513,16 +578,68 @@ const FileRoles = "cover,live_video,paid,preview,poll,game,invoice,chat_photo,th
 	"rich,gift,background,preview_media,link_preview"
 
 // fileRolePred is Files' role condition: the file plays one of roles in
-// a message the scope sees. Each table is read through its file index
-// (idx_message_files_file, idx_link_previews_photo), so the condition
-// costs one lookup per row it tests. A scope that does not see every
-// chat joins the message to check its chat, as filesFilter does.
+// a message the scope sees, or any role for nil roles. Each table is
+// read through its file index (idx_message_files_file,
+// idx_link_previews_photo), so the condition costs one lookup per row
+// it tests. A scope that does not see every chat joins the message to
+// check its chat, as filesFilter does. The role's own message is what
+// makes the file visible, so a search that every row meets this
+// condition with needs no filesFilter beside it (Scoped): that adds
+// only lookups, since every such row meets filesFilter too.
+//
+// A few percent of the files are link previews' pictures, too many to
+// read and sort them all for every page (the semijoin the optimizer
+// would choose), so that EXISTS carries drivenHint. The roles of
+// telegram_message_files are each a small share and keep the
+// semijoin.
 func fileRolePred(sc scope.Scope, roles []string) (string, []any) {
 	var (
-		mf    []string
-		lp    bool
 		parts []string
 		args  []any
+	)
+	for _, t := range fileRoleTables(sc, roles) {
+		parts = append(parts, "EXISTS (SELECT "+t.hint+"1 FROM "+t.from+" WHERE "+t.col+
+			" = f.id"+t.cond+")")
+		args = append(args, t.args...)
+	}
+	return strings.Join(parts, " OR "), args
+}
+
+// fileRoleCount is the ids fileRolePred matches, read from the role
+// tables alone: the count of a search with no other condition
+// (Field.Count). It reads a few rows per file with a role instead of
+// testing every file, and needs no telegram_files row: both tables'
+// file columns are foreign keys to it.
+func fileRoleCount(sc scope.Scope, roles []string) (string, []any) {
+	var (
+		parts []string
+		args  []any
+	)
+	for _, t := range fileRoleTables(sc, roles) {
+		parts = append(parts, "SELECT DISTINCT "+t.col+" AS id FROM "+t.from+" WHERE "+t.col+
+			" IS NOT NULL"+t.cond)
+		args = append(args, t.args...)
+	}
+	return strings.Join(parts, " UNION "), args
+}
+
+// roleTable is one table of the role conditions: its FROM (alias x,
+// joined to the message for a scope that does not see every chat), its
+// file column, the hint of its EXISTS ("" or drivenHint and a space)
+// and its condition beyond the file, with its values.
+type roleTable struct {
+	from, col, hint, cond string
+	args                  []any
+}
+
+// fileRoleTables is the tables holding roles, those of
+// telegram_message_files first and link_preview after; nil roles is
+// every role, with no condition on telegram_message_files' role.
+func fileRoleTables(sc scope.Scope, roles []string) []roleTable {
+	var (
+		mf  []string
+		lp  = roles == nil
+		out []roleTable
 	)
 	for _, r := range roles {
 		if r == "link_preview" {
@@ -545,22 +662,27 @@ func fileRolePred(sc scope.Scope, roles []string) (string, []any) {
 		}
 		return join, cond + ")", ga
 	}
+	if roles == nil {
+		join, cond, ca := visible()
+		out = append(out, roleTable{from: "telegram_message_files x" + join, col: "x.file_id",
+			cond: cond, args: ca})
+	}
 	if len(mf) > 0 {
 		join, cond, ca := visible()
-		parts = append(parts, "EXISTS (SELECT 1 FROM telegram_message_files x"+join+
-			" WHERE x.file_id = f.id AND x.role IN ("+placeholders(len(mf))+")"+cond+")")
+		t := roleTable{from: "telegram_message_files x" + join, col: "x.file_id",
+			cond: " AND x.role IN (" + placeholders(len(mf)) + ")" + cond}
 		for _, r := range mf {
-			args = append(args, r)
+			t.args = append(t.args, r)
 		}
-		args = append(args, ca...)
+		t.args = append(t.args, ca...)
+		out = append(out, t)
 	}
 	if lp {
 		join, cond, ca := visible()
-		parts = append(parts, "EXISTS (SELECT 1 FROM telegram_link_previews x"+join+
-			" WHERE x.photo_file_id = f.id"+cond+")")
-		args = append(args, ca...)
+		out = append(out, roleTable{from: "telegram_link_previews x" + join,
+			col: "x.photo_file_id", hint: drivenHint + " ", cond: cond, args: ca})
 	}
-	return strings.Join(parts, " OR "), args
+	return out
 }
 
 // --- messages ----------------------------------------------------------
@@ -643,11 +765,35 @@ const TDLibTypes = "messageText,messageRichMessage,messageAnimation,messageAudio
 	"messageWebAppDataSent,messageWebAppDataReceived,messagePassportDataSent," +
 	"messagePassportDataReceived,messageProximityAlertTriggered,messageUnsupported"
 
+// GroupSenderName is the name of a GroupMessages row's sender user for
+// the viewer (UserNameFor).
+func GroupSenderName(sc scope.Scope, r Row) string {
+	return UserNameFor(sc.SeesAllUsers(), r.Int("sender_user_id"), r.Str("su_first"),
+		r.Str("su_last"), r.Str("su_username"), r.Str("su_type"), r.Bool("su_own"))
+}
+
 func nameCols(r Row, first, last string) string {
 	return esc(DisplayName(r.Str(first), r.Str(last)))
 }
 
 func sentAt(r Row) string { return r.Str("sent_at") }
+
+// editedFilter and editedCol say whether a message row m was edited:
+// it has an edit date, or earlier versions in versions (whose column
+// fk names the row). An edit the server hides (edit_hide) leaves
+// edit_date 0, and the daemon records the content it replaced as a
+// version stamped 0. The filter reads the version table once into a
+// lookup (it is small) rather than probing it for every row scanned;
+// the column, read for a page's rows only, probes it.
+func editedFilter(versions, fk string) string {
+	return "(m.edit_date <> 0 OR m.id IN (SELECT /*+ SUBQUERY(MATERIALIZATION) */ ev." + fk +
+		" FROM " + versions + " ev))"
+}
+
+func editedCol(versions, fk string) string {
+	return "(m.edit_date <> 0 OR EXISTS (SELECT 1 FROM " + versions + " ev WHERE ev." + fk +
+		" = m.id)) AS is_edited"
+}
 
 // kindSummaryCols are what the message lists summarise a row without
 // text by: its content_extra (kind_extra) and its file's name
@@ -672,7 +818,9 @@ var PrivateMessages = &Entity{
 		"(SELECT un.username FROM telegram_user_usernames un " +
 		"WHERE un.user_id = m.chat_id AND un.kind='active' " +
 		"ORDER BY un.position LIMIT 1) AS peer_username",
-	pageSel: "m.date AS date_unix, m.edit_date, u.type AS peer_type, m.service_type, " +
+	pageSel: "m.date AS date_unix, " +
+		editedCol("telegram_private_message_edits", "private_message_id") +
+		", u.type AS peer_type, m.service_type, " +
 		deletedOnRecheck + " AS deleted_on_recheck, " + kindSummaryCols,
 	idCol:    "m.id",
 	defSort:  "m.date",
@@ -693,7 +841,8 @@ var PrivateMessages = &Entity{
 		col("deleted", "m.deleted_at", Bool, "Deleted", nullOps, false),
 		col("date", "m.date", Int, "Sent", intOps, true),
 		col("created_at", "m.created_at", Datetime, "Logged", dtOps, true),
-		internal(col("is_edited", "(m.edit_date <> 0)", Bool, "Edited", boolOps, false)),
+		internal(col("is_edited", editedFilter("telegram_private_message_edits",
+			"private_message_id"), Bool, "Edited", boolOps, false)),
 	},
 	cols: []Col{
 		{"user", "User", "party", ""},
@@ -724,6 +873,20 @@ var PrivateMessages = &Entity{
 	},
 }
 
+// groupMessagesTotal is the query of how many group messages the scope
+// sees: the sum of their groups' msg_count. It is exact: the daemon
+// raises a group's msg_count in the transaction that stores each of
+// its messages, every message's chat has a group row (a foreign key),
+// and no code removes message rows. Anything that ever does (a manual
+// cleanup) must lower msg_count with it; scripts/prefill_msg_count.py
+// recounts it. One query text for the lists, their archive total and
+// the dashboard, so the count cache answers them all at once.
+func groupMessagesTotal(sc scope.Scope) (string, []any) {
+	gcond, gargs := sc.GroupFilter("g.id")
+	return "SELECT /*+ MAX_EXECUTION_TIME(" + strconv.Itoa(statementMS) + ") */ " +
+		"SUM(g.msg_count) AS n FROM telegram_groups g WHERE " + gcond, gargs
+}
+
 // GroupMessages are the groups' messages, limited by GroupFilter. Only
 // indexed columns are searchable through the API: the table holds
 // millions of rows.
@@ -739,21 +902,23 @@ var GroupMessages = &Entity{
 		"m.content_type, m.text, m.deleted_at, " +
 		"FROM_UNIXTIME(m.date) AS sent_at, " +
 		"g.title AS group_title, g.photo_file_id AS group_photo, " +
-		"su.first_name AS su_first, su.last_name AS su_last, " +
+		"su.first_name AS su_first, su.last_name AS su_last, su.type AS su_type, " +
+		"(su.own_name_known = 1 AND su.is_contact IS NOT NULL) AS su_own, " +
 		"su.profile_photo_file_id AS su_photo, " +
 		"(SELECT un.username FROM telegram_user_usernames un " +
 		"WHERE un.user_id = m.sender_user_id AND un.kind='active' " +
 		"ORDER BY un.position LIMIT 1) AS su_username, " +
 		"sg.title AS sg_title, sg.photo_file_id AS sg_photo",
-	pageSel: "m.date AS date_unix, m.edit_date, su.type AS su_type, m.service_type, " +
+	pageSel: "m.date AS date_unix, " +
+		editedCol("telegram_group_message_edits", "group_message_id") + ", m.service_type, " +
 		deletedOnRecheck + " AS deleted_on_recheck, " +
 		"(SELECT gu.username FROM telegram_group_usernames gu " +
 		"WHERE gu.group_id = m.sender_chat_id AND gu.kind='active' " +
 		"ORDER BY gu.position LIMIT 1) AS sg_username, " + kindSummaryCols,
-	idCol:          "m.id",
-	defSort:        "m.date",
-	defOrder:       "DESC",
-	estimateBrowse: true,
+	idCol:       "m.id",
+	defSort:     "m.date",
+	defOrder:    "DESC",
+	browseCount: groupMessagesTotal,
 	fields: []Field{
 		col("text", "m.text", FullText, "Text", OpMatch, false),
 		enum(col("content_type", "m.content_type", Enum, "Content type", enumOps, false),
@@ -769,7 +934,8 @@ var GroupMessages = &Entity{
 		// The messages page's flags; not indexed, so the statement
 		// time limit bounds a search by them alone.
 		internal(col("is_forwarded", "m.is_forwarded", Bool, "Forwarded", boolOps, false)),
-		internal(col("is_edited", "(m.edit_date <> 0)", Bool, "Edited", boolOps, false)),
+		internal(col("is_edited", editedFilter("telegram_group_message_edits",
+			"group_message_id"), Bool, "Edited", boolOps, false)),
 	},
 	cols: []Col{
 		{"group", "Group", "party", ""},
@@ -792,7 +958,7 @@ var GroupMessages = &Entity{
 		switch {
 		case !r.Null("sender_user_id"):
 			sender = party{Kind: "user", ID: r.Int("sender_user_id"),
-				Name:     nameCols(r, "su_first", "su_last"),
+				Name:     esc(GroupSenderName(sc, r)),
 				Username: esc(r.Str("su_username")), Photo: photoID(r.Uint("su_photo"))}
 		case !r.Null("sender_chat_id") && sc.SeesGroup(r.Int("sender_chat_id")):
 			sender = party{Kind: "group", ID: r.Int("sender_chat_id"),

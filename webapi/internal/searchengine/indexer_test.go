@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"testing"
 	"time"
 
@@ -87,7 +88,8 @@ func TestIndexerBackfillResumes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Group != (TableState{NextID: 8}) || st.Private != (TableState{NextID: 6, Done: true}) {
+	if !reflect.DeepEqual(st.Group, TableState{NextID: 8}) ||
+		!reflect.DeepEqual(st.Private, TableState{NextID: 6, Done: true}) {
 		t.Fatalf("after two batches: %+v", st)
 	}
 	if n := allDocs(t, x, ScopeGroup); n != 6 {
@@ -272,5 +274,152 @@ func TestIndexerReconcileRepairs(t *testing.T) {
 	}
 	if s := stale(); len(s) != 0 {
 		t.Errorf("after the reconcile: %v", s)
+	}
+}
+
+// An edit the daemon logged late carries Telegram's older edit date,
+// outside any window of edit dates; its version row, logged with it,
+// still brings the reconcile to it when its event was lost.
+func TestIndexerReconcileLateEdit(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t, testdb.Logger, "sample")
+	x := testIndex(t)
+	ctx := context.Background()
+	ix := NewIndexer(db.DB, x, nil, IndexerOptions{Log: quiet, Pause: time.Millisecond, Batch: 2})
+	if err := ix.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Edited an hour ago on Telegram, logged only now, no event.
+	old := time.Now().Add(-time.Hour).Unix()
+	exec(t, db, "INSERT INTO telegram_group_message_edits (group_message_id, content_type, "+
+		"text, edit_date) SELECT id, content_type, text, edit_date FROM "+
+		"telegram_group_messages WHERE id IN (2, 4)")
+	exec(t, db, "UPDATE telegram_group_messages SET text = 'logged late', edit_date = ? "+
+		"WHERE id IN (2, 4)", old)
+	exec(t, db, "INSERT INTO telegram_private_message_edits (private_message_id, "+
+		"content_type, text, edit_date) SELECT id, content_type, text, edit_date FROM "+
+		"telegram_private_messages WHERE id = 3")
+	exec(t, db, "UPDATE telegram_private_messages SET text = 'logged late too', "+
+		"edit_date = ? WHERE id = 3", old)
+	if err := ix.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{"g-2": "logged late", "g-4": "logged late",
+		"p-3": "logged late too"} {
+		if d, _ := getDoc(t, x, id); d.Text != want {
+			t.Errorf("%s: %q, want %q", id, d.Text, want)
+		}
+	}
+}
+
+// An edit the server hid (edit_hide) leaves edit_date at 0, which no
+// window of edit dates finds; the version the daemon records for it,
+// stamped 0, still brings the reconcile to it when its event was lost.
+func TestIndexerReconcileHiddenEdit(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t, testdb.Logger, "sample")
+	x := testIndex(t)
+	ctx := context.Background()
+	ix := NewIndexer(db.DB, x, nil, IndexerOptions{Log: quiet, Pause: time.Millisecond})
+	if err := ix.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// As the daemon stores a hidden edit (Message.cpp): the replaced
+	// content as a version stamped 0, the new one at edit_date 0.
+	exec(t, db, "INSERT INTO telegram_group_message_edits (group_message_id, content_type, "+
+		"text, edit_date) SELECT id, content_type, text, 0 FROM telegram_group_messages "+
+		"WHERE id = 2")
+	exec(t, db, "UPDATE telegram_group_messages SET text = 'edited out of sight' WHERE id = 2")
+	exec(t, db, "INSERT INTO telegram_private_message_edits (private_message_id, "+
+		"content_type, text, edit_date) SELECT id, content_type, text, 0 FROM "+
+		"telegram_private_messages WHERE id = 3")
+	exec(t, db, "UPDATE telegram_private_messages SET text = 'hidden too' WHERE id = 3")
+	if err := ix.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{"g-2": "edited out of sight", "p-3": "hidden too"} {
+		if d, _ := getDoc(t, x, id); d.Text != want || d.EditDate != 0 {
+			t.Errorf("%s: %q at %d, want %q at 0", id, d.Text, d.EditDate, want)
+		}
+	}
+}
+
+// A message a recheck marked deleted and a later copy brought back has
+// its deleted_at cleared without a version row or a newer edit date;
+// the reconcile still rewrites its document when the event was lost,
+// whether the indexer saw it deleted in a reconcile, through an event,
+// or (a state from before the watch list) only in the table.
+func TestIndexerReconcileRestored(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t, testdb.Logger, "sample")
+	x := testIndex(t)
+	ctx := context.Background()
+	ix := NewIndexer(db.DB, x, nil, IndexerOptions{Log: quiet, Pause: time.Millisecond})
+	if err := ix.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	markDeleted := func(where string) {
+		exec(t, db, "UPDATE telegram_group_messages SET deleted_at = NOW(), meta = "+
+			"JSON_SET(COALESCE(meta, JSON_OBJECT()), '$.deleted_on_recheck', CAST('true' AS JSON)) "+
+			"WHERE "+where)
+	}
+	restore := func(where string) {
+		// As the daemon undoes a recheck's deletion (GroupMessage.cpp).
+		exec(t, db, "UPDATE telegram_group_messages SET deleted_at = NULL, "+
+			"meta = NULLIF(JSON_REMOVE(meta, '$.deleted_on_recheck'), JSON_OBJECT()) WHERE "+where)
+	}
+	deleted := func(id string) bool {
+		d, ok := getDoc(t, x, id)
+		if !ok {
+			t.Fatalf("%s has no document", id)
+		}
+		return d.Deleted
+	}
+
+	// Seen deleted by a reconcile (the deleted rows' window) and by
+	// an event; then back, and both events lost.
+	markDeleted("id IN (2, 3)")
+	if err := ix.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	markDeleted("id = 4")
+	ix.event(live.Event{Kind: live.KindMessageDeleted, ChatID: -1001000000001, MessageID: 410004 << 20})
+	ix.flush(ctx)
+	for _, id := range []string{"g-2", "g-3", "g-4"} {
+		if !deleted(id) {
+			t.Fatalf("%s not deleted", id)
+		}
+	}
+	restore("id IN (2, 4)")
+	if err := ix.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]bool{"g-2": false, "g-3": true, "g-4": false} {
+		if deleted(id) != want {
+			t.Errorf("%s deleted %v, want %v", id, !want, want)
+		}
+	}
+	if st := ix.st.Group.Rechecked; !reflect.DeepEqual(st, []int64{3}) {
+		t.Errorf("still watched: %v, want [3]", st)
+	}
+
+	// A state from before the list: read from the table once, then
+	// watched as before.
+	ix.st.Group.Rechecked, ix.st.Group.RecheckedSeeded = nil, false
+	if err := ix.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st := ix.st.Group; !reflect.DeepEqual(st.Rechecked, []int64{3}) || !st.RecheckedSeeded {
+		t.Errorf("after the seed: %+v", st)
+	}
+	restore("id = 3")
+	if err := ix.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if deleted("g-3") {
+		t.Errorf("g-3 still deleted")
+	}
+	if st := ix.st.Group; len(st.Rechecked) != 0 {
+		t.Errorf("still watched: %v", st.Rechecked)
 	}
 }

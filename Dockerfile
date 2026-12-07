@@ -8,9 +8,21 @@
 # docker-compose.yml) and compiled by run.sh on container start, so editing
 # the source never requires rebuilding this image. Both the daemon and the
 # web app run from this same image.
-FROM ubuntu:24.04
+#
+# Ubuntu 26.04 is the base for its OpenSSL 3.5, the current long-term-support
+# series; 3.0, which Ubuntu 24.04 ships, is out of upstream support.
+FROM ubuntu:26.04
 
 ENV DEBIAN_FRONTEND=noninteractive
+
+# CMake 4.x refuses to configure a project that declares a minimum version
+# below 3.5. MySQL Connector/C++ configures its bundled protobuf as an
+# external build whose CMakeLists.txt declares cmake_minimum_required(3.1),
+# so the daemon's tree would not configure at all. CMake reads this variable
+# from the environment, which also reaches that nested configure; it applies
+# the 3.5 policies to such projects instead of stopping. Projects that
+# declare 3.5 or later are unaffected.
+ENV CMAKE_POLICY_VERSION_MINIMUM=3.5
 
 # Toolchain + dependencies for BOTH components:
 #
@@ -39,15 +51,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # golang-migrate applies the SQL migrations on container start. The release
 # tarball's binary already bundles the MySQL driver, so it is not built
-# from source.
+# from source. Like Go below, the tarball is checked against a pinned
+# checksum, so a release asset replaced after the pin fails the build
+# instead of being installed. MIGRATE_SHA256 is the tarball's entry in the
+# release's published sha256sum.txt; it changes with MIGRATE_VERSION.
 ARG MIGRATE_VERSION=v4.18.1
+ARG MIGRATE_SHA256=2a08137b4720aa457bc760540723e313783f1fab27473463bdcc5fc2e9252959
 RUN set -eux; \
 	wget -qO /tmp/migrate.tgz \
 		"https://github.com/golang-migrate/migrate/releases/download/${MIGRATE_VERSION}/migrate.linux-amd64.tar.gz"; \
+	echo "${MIGRATE_SHA256}  /tmp/migrate.tgz" | sha256sum -c -; \
 	mkdir -p /tmp/migrate; \
-	tar -xzf /tmp/migrate.tgz -C /tmp/migrate; \
-	mv "$(find /tmp/migrate -type f -name 'migrate*' | head -n1)" /usr/local/bin/migrate; \
-	chmod +x /usr/local/bin/migrate; \
+	tar -xzf /tmp/migrate.tgz -C /tmp/migrate migrate; \
+	install -m 0755 /tmp/migrate/migrate /usr/local/bin/migrate; \
 	rm -rf /tmp/migrate /tmp/migrate.tgz; \
 	migrate -version
 

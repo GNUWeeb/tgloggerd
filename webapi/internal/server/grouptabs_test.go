@@ -234,9 +234,15 @@ func TestGroupFilesSenders(t *testing.T) {
 		if got := sender(role, 60); got != `{"id":-1001000000060,"name":"Tabs Lab","photo":null,"username":""}` {
 			t.Errorf("%s, the group itself: %s", role, got)
 		}
-		if got := sender(role, 58); got != `{"id":9299000004,"name":"Andi Santoso","photo":null,"username":""}` {
-			t.Errorf("%s, Andi: %s", role, got)
-		}
+	}
+	// Andi has not been reported since contacts were told apart
+	// (is_contact NULL): only a viewer who sees users in full gets the
+	// stored name, a member a stand-in.
+	if got := sender("admin", 58); got != `{"id":9299000004,"name":"Andi Santoso","photo":null,"username":""}` {
+		t.Errorf("admin, Andi: %s", got)
+	}
+	if got := sender("member", 58); got != `{"id":9299000004,"name":"User #9299000004","photo":null,"username":""}` {
+		t.Errorf("member, Andi: %s", got)
 	}
 	if got := sender("admin", 59); got != fmt.Sprintf(`{"id":9299000001,"name":"Dewi Kusuma","photo":%q,"username":"dewikusuma"}`, photoOf(dewiPhoto)) {
 		t.Errorf("admin, Dewi: %s", got)
@@ -315,14 +321,20 @@ func TestGroupPolls(t *testing.T) {
 		open["options_total"] != 2.0 || js(open["options"]) != `[{"correct":false,"percent":57,"text":"Rice","voters":4},{"correct":false,"percent":43,"text":"Noodles","voters":3}]` {
 		t.Errorf("open poll %s", js(open))
 	}
-	// Stored open, but past its close date: closed.
-	if pl := poll(71); pl["closed"] != true || pl["close_date"] != iso(1794931200-100) {
+	if open["counts_hidden"] != false || open["results_missing"] != false {
+		t.Errorf("open poll flags %s", js(open))
+	}
+	// Stored open, but past its close date: closed, its final results
+	// not recorded.
+	if pl := poll(71); pl["closed"] != true || pl["close_date"] != iso(1794931200-100) ||
+		pl["results_missing"] != true || pl["counts_hidden"] != false {
 		t.Errorf("past close date %s", js(pl))
 	}
 	quiz := poll(72)
 	opts := quiz["options"].([]any)
 	if quiz["type"] != "quiz" || quiz["closed"] != true || len(opts) != 20 || quiz["options_total"] != 25.0 ||
-		quiz["explanation"] != "The second one." {
+		quiz["explanation"] != "The second one." || quiz["results_missing"] != false ||
+		quiz["counts_hidden"] != false {
 		t.Errorf("quiz %s", js(quiz))
 	}
 	for i, o := range opts {
@@ -356,6 +368,44 @@ func TestGroupPolls(t *testing.T) {
 	g := tabRows(tabProps(t, e, "admin", fmt.Sprintf("/groups/%d/polls", gnuWeeb)))
 	if len(g) != 1 || g[0]["message_row_id"] != 6201.0 {
 		t.Errorf("GNU/Weeb polls %v", g)
+	}
+}
+
+// An open poll counted voters but shows 0 on every option still in it:
+// TDLib hid the option counts from the logging account, which never
+// votes, and the poll says so rather than showing 0%. A removed option
+// does not count, nor does a poll nobody voted in.
+func TestGroupPollCountsHidden(t *testing.T) {
+	t.Parallel()
+	e := newAdminEnv(t, tabsFixture)
+	if _, err := e.ro.Exec("UPDATE telegram_poll_options SET voter_count = 0, " +
+		"vote_percentage = 0 WHERE poll_id IN (5560001, 5560002)"); err != nil {
+		t.Fatal(err)
+	}
+	// A removed option with votes; 5560002 now has no voters at all.
+	if _, err := e.ro.Exec("INSERT INTO telegram_poll_options (poll_id, option_id, " +
+		"position, text, voter_count, vote_percentage, deleted_at) VALUES " +
+		"(5560001, 'c', 2, 'Soup', 5, 100, NOW())"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.ro.Exec("UPDATE telegram_polls SET total_voter_count = 0 " +
+		"WHERE id = 5560002"); err != nil {
+		t.Fatal(err)
+	}
+	next := fmt.Sprint(int64(tabsMsgID(101)))
+	at := map[int]map[string]any{}
+	for i, r := range tabRows(tabProps(t, e, "admin", tabsPath("polls", "before="+next))) {
+		at[[]int{74, 73, 72, 71, 70}[i]], _ = r["poll"].(map[string]any)
+	}
+	if pl := at[70]; pl == nil || pl["counts_hidden"] != true || pl["total_voters"] != 7.0 ||
+		pl["results_missing"] != false {
+		t.Errorf("hidden counts %s", js(pl))
+	}
+	if pl := at[71]; pl == nil || pl["counts_hidden"] != false || pl["results_missing"] != true {
+		t.Errorf("no voters %s", js(pl))
+	}
+	if pl := at[72]; pl == nil || pl["counts_hidden"] != false {
+		t.Errorf("quiz %s", js(pl))
 	}
 }
 

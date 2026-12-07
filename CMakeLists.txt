@@ -13,6 +13,11 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS ON)
 
+# Write build/compile_commands.json for clangd and other tools. A normal
+# variable, so the empty cache entry TDLib's build loads does not turn it
+# off for our own targets.
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
 if(NOT CMAKE_BUILD_TYPE)
 	set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Build type" FORCE)
 endif()
@@ -72,6 +77,7 @@ add_executable(tgloggerd
 	src/tgloggerd/models/Emoji.cpp
 	src/tgloggerd/models/Community.hpp
 	src/tgloggerd/models/Community.cpp
+	src/tgloggerd/models/Stills.cpp
 	src/tgloggerd/models/Backfill.cpp
 	src/tgloggerd/helpers/common.c
 	src/tgloggerd/helpers/common.h
@@ -79,6 +85,8 @@ add_executable(tgloggerd
 	src/tgloggerd/helpers/log.h
 	src/tgloggerd/ThreadPool.cpp
 	src/tgloggerd/ThreadPool.hpp
+	src/tgloggerd/BlobPublish.cpp
+	src/tgloggerd/BlobPublish.hpp
 	src/tgloggerd/PhotoApi.cpp
 	src/tgloggerd/PhotoApi.hpp
 	src/tgloggerd/EmojiApi.cpp
@@ -108,6 +116,7 @@ add_executable(tgloggerd
 	src/tgloggerd/FetchState.hpp
 	src/tgloggerd/FileFetcher.cpp
 	src/tgloggerd/FileFetcher.hpp
+	src/tgloggerd/FileIds.hpp
 	src/tgloggerd/FileIndex.hpp
 	src/tgloggerd/ChatRef.cpp
 	src/tgloggerd/ChatRef.hpp
@@ -133,8 +142,15 @@ add_executable(tgloggerd
 	src/tgloggerd/StorageJanitor.hpp
 	src/tgloggerd/StorageApi.cpp
 	src/tgloggerd/StorageApi.hpp
+	src/tgloggerd/StillsClient.cpp
+	src/tgloggerd/StillsClient.hpp
+	src/tgloggerd/StillsWorker.cpp
+	src/tgloggerd/StillsWorker.hpp
 	src/tgloggerd/StatusApi.cpp
 	src/tgloggerd/StatusApi.hpp
+	src/tgloggerd/Shutdown.cpp
+	src/tgloggerd/Shutdown.hpp
+	src/tgloggerd/MessageIds.hpp
 	src/tgloggerd/StoreHolds.hpp
 	src/tgloggerd/tgloggerd_extern.cpp
 	src/tgloggerd/tgloggerd_extern.h
@@ -152,7 +168,14 @@ target_compile_options(tgloggerd PRIVATE
 # headers can be included from TDLib.cpp. connector-jdbc is the MySQL
 # Connector/C++ legacy JDBC library. OpenSSL::Crypto provides SHA-256 for
 # hashing downloaded files.
-find_package(OpenSSL REQUIRED)
+#
+# 3.5 at least: 1.1.1 and earlier carry the OpenSSL/SSLeay licence, which
+# no version of the GPL can be combined with, and 3.0 to 3.4 are out of
+# upstream support; 3.5 is the long-term-support series
+# (docs/licensing-open-issues.md, item 1). TDLib's own find_package(OpenSSL)
+# runs first and caches what it finds, so this also checks the library TDLib
+# links.
+find_package(OpenSSL 3.5 REQUIRED)
 # libcurl (HTTPS) for the Discord webhook forwarder.
 find_package(CURL REQUIRED)
 # libsodium: the daemon mints the web's /files/<token> URLs for Discord
@@ -166,7 +189,9 @@ find_package(Threads REQUIRED)
 # The internal API (src/tgloggerd/InternalApi.cpp) serves HTTP with
 # Boost.Beast/Asio, which are header-only: nothing links a Boost binary.
 # Only InternalApi.cpp includes them. Its JSON is nlohmann-json.
-find_package(Boost QUIET)
+# CONFIG: Boost's own BoostConfig.cmake. CMake 3.30 and later deprecate the
+# FindBoost module (policy CMP0167) and warn on every configure that uses it.
+find_package(Boost CONFIG QUIET)
 if(NOT Boost_FOUND)
 	# Ubuntu's libboost-dev does not always ship a CMake config; the
 	# headers are all that is needed, so locate them directly.
@@ -179,6 +204,15 @@ endif()
 find_package(nlohmann_json 3 REQUIRED)
 target_link_libraries(tgloggerd PRIVATE Td::TdStatic tdjson_private connector-jdbc OpenSSL::Crypto CURL::libcurl ${SODIUM_LIBRARIES} Threads::Threads nlohmann_json::nlohmann_json)
 target_include_directories(tgloggerd PRIVATE ${SODIUM_INCLUDE_DIRS} ${Boost_INCLUDE_DIRS})
+
+# The logger writes a line only at or above its level (helpers/log.c); not
+# part of the default build:
+#   cmake --build build --target log_level_test && build/log_level_test
+add_executable(log_level_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/log_level_test.c
+	src/tgloggerd/helpers/log.c)
+target_include_directories(log_level_test PRIVATE src)
+target_compile_options(log_level_test PRIVATE -Wall -Wextra)
 
 # BotWatch over a fake read of the bots; not part of the default build:
 #   cmake --build build --target bot_watch_test && build/bot_watch_test
@@ -358,6 +392,312 @@ target_include_directories(chat_recheck_db_test PRIVATE src)
 target_compile_options(chat_recheck_db_test PRIVATE -Wall -Wextra)
 target_link_libraries(chat_recheck_db_test PRIVATE connector-jdbc
 	nlohmann_json::nlohmann_json Threads::Threads)
+
+# The video of an animated profile or group photo in the photo history,
+# against a throwaway MySQL with every migration applied
+# (TGL_TEST_MYSQL_* in the test's header); not part of the default build:
+#   cmake --build build --target photo_history_db_test && build/photo_history_db_test
+add_executable(photo_history_db_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/photo_history_db_test.cpp
+	src/tgloggerd/DB.cpp
+	${TGLOGGERD_MODEL_SOURCES}
+	src/mysql/ConnectionPool.cpp
+	src/mysql/Database.cpp)
+target_include_directories(photo_history_db_test PRIVATE src)
+target_compile_options(photo_history_db_test PRIVATE -Wall -Wextra)
+target_link_libraries(photo_history_db_test PRIVATE connector-jdbc
+	nlohmann_json::nlohmann_json Threads::Threads)
+
+# Which messages the old-row thumbnail pass re-reads, and the plan of
+# that read, against a throwaway MySQL with every migration applied
+# (TGL_TEST_MYSQL_* as community_db_test); not part of the default build:
+#   cmake --build build --target thumbnails_db_test && build/thumbnails_db_test
+add_executable(thumbnails_db_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/thumbnails_db_test.cpp
+	src/tgloggerd/DB.cpp
+	${TGLOGGERD_MODEL_SOURCES}
+	src/mysql/ConnectionPool.cpp
+	src/mysql/Database.cpp)
+target_include_directories(thumbnails_db_test PRIVATE src)
+target_compile_options(thumbnails_db_test PRIVATE -Wall -Wextra)
+target_link_libraries(thumbnails_db_test PRIVATE connector-jdbc
+	nlohmann_json::nlohmann_json Threads::Threads)
+
+# A stored file's row and its blob agree on the extension (models/File.cpp),
+# against a throwaway MySQL with every migration applied (TGL_TEST_MYSQL_*
+# as community_db_test); not part of the default build:
+#   cmake --build build --target file_ext_db_test && build/file_ext_db_test
+add_executable(file_ext_db_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/file_ext_db_test.cpp
+	src/tgloggerd/BlobPublish.cpp
+	src/tgloggerd/DB.cpp
+	${TGLOGGERD_MODEL_SOURCES}
+	src/mysql/ConnectionPool.cpp
+	src/mysql/Database.cpp)
+target_include_directories(file_ext_db_test PRIVATE src)
+target_compile_options(file_ext_db_test PRIVATE -Wall -Wextra)
+target_link_libraries(file_ext_db_test PRIVATE connector-jdbc
+	nlohmann_json::nlohmann_json Threads::Threads)
+
+# Which row a file goes to when a row with its unique id exists
+# (models/File.cpp), against a throwaway MySQL with every migration
+# applied (TGL_TEST_MYSQL_* as community_db_test); not part of the
+# default build:
+#   cmake --build build --target file_unique_db_test && build/file_unique_db_test
+add_executable(file_unique_db_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/file_unique_db_test.cpp
+	src/tgloggerd/DB.cpp
+	${TGLOGGERD_MODEL_SOURCES}
+	src/mysql/ConnectionPool.cpp
+	src/mysql/Database.cpp)
+target_include_directories(file_unique_db_test PRIVATE src)
+target_compile_options(file_unique_db_test PRIVATE -Wall -Wextra)
+target_link_libraries(file_unique_db_test PRIVATE connector-jdbc
+	nlohmann_json::nlohmann_json Threads::Threads)
+
+# Which messages are linked to another message's file (DB.cpp), against
+# a throwaway MySQL with every migration applied (TGL_TEST_MYSQL_* as
+# community_db_test); not part of the default build:
+#   cmake --build build --target shared_file_db_test && build/shared_file_db_test
+add_executable(shared_file_db_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/shared_file_db_test.cpp
+	src/tgloggerd/DB.cpp
+	${TGLOGGERD_MODEL_SOURCES}
+	src/mysql/ConnectionPool.cpp
+	src/mysql/Database.cpp)
+target_include_directories(shared_file_db_test PRIVATE src)
+target_compile_options(shared_file_db_test PRIVATE -Wall -Wextra)
+target_link_libraries(shared_file_db_test PRIVATE connector-jdbc
+	nlohmann_json::nlohmann_json Threads::Threads)
+
+# ContactLookup over a fake Telegram and journal; not part of the
+# default build:
+#   cmake --build build --target contact_lookup_test && build/contact_lookup_test
+add_executable(contact_lookup_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/contact_lookup_test.cpp
+	src/tgloggerd/ContactLookup.cpp
+	src/tgloggerd/models/ContactName.cpp
+	src/tgloggerd/helpers/log.c)
+target_include_directories(contact_lookup_test PRIVATE src)
+target_compile_options(contact_lookup_test PRIVATE -Wall -Wextra)
+target_link_libraries(contact_lookup_test PRIVATE Threads::Threads)
+
+# One real StorageJanitor sweep against a throwaway MySQL with every
+# migration applied (TGL_TEST_MYSQL_*); not part of the default build:
+#   cmake --build build --target janitor_db_test && build/janitor_db_test
+add_executable(janitor_db_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/janitor_db_test.cpp
+	src/tgloggerd/StorageJanitor.cpp
+	src/tgloggerd/BlobPublish.cpp
+	src/tgloggerd/DB.cpp
+	${TGLOGGERD_MODEL_SOURCES}
+	src/mysql/ConnectionPool.cpp
+	src/mysql/Database.cpp
+	src/tgloggerd/helpers/log.c)
+target_include_directories(janitor_db_test PRIVATE src)
+target_compile_options(janitor_db_test PRIVATE -Wall -Wextra)
+target_link_libraries(janitor_db_test PRIVATE connector-jdbc
+	OpenSSL::Crypto nlohmann_json::nlohmann_json Threads::Threads)
+
+# The document a TDLib file id names (FileIds.hpp); not part of the
+# default build:
+#   cmake --build build --target file_ids_test && build/file_ids_test
+add_executable(file_ids_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/file_ids_test.cpp)
+target_include_directories(file_ids_test PRIVATE src)
+target_compile_options(file_ids_test PRIVATE -Wall -Wextra)
+
+# Which recorded row the in-memory file index (FileIndex.hpp) links a
+# file to; not part of the default build:
+#   cmake --build build --target file_index_test && build/file_index_test
+add_executable(file_index_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/file_index_test.cpp)
+target_include_directories(file_index_test PRIVATE src)
+target_compile_options(file_index_test PRIVATE -Wall -Wextra)
+
+# The TDLib message id helpers (MessageIds.hpp); not part of the default
+# build:
+#   cmake --build build --target message_ids_test && build/message_ids_test
+add_executable(message_ids_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/message_ids_test.cpp)
+target_include_directories(message_ids_test PRIVATE src)
+target_compile_options(message_ids_test PRIVATE -Wall -Wextra)
+
+# What an interaction update is stored as, over hand-built TDLib objects;
+# not part of the default build:
+#   cmake --build build --target interaction_test && build/interaction_test
+add_executable(interaction_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/interaction_test.cpp
+	src/tgloggerd/MessageExtract.cpp)
+target_include_directories(interaction_test PRIVATE src)
+target_compile_options(interaction_test PRIVATE -Wall -Wextra)
+target_link_libraries(interaction_test PRIVATE Td::TdStatic tdjson_private
+	nlohmann_json::nlohmann_json Threads::Threads)
+
+# The flush of interaction totals against a throwaway MySQL with every
+# migration applied (TGL_TEST_MYSQL_*); not part of the default build:
+#   cmake --build build --target interaction_db_test && build/interaction_db_test
+add_executable(interaction_db_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/interaction_db_test.cpp
+	src/tgloggerd/DB.cpp
+	${TGLOGGERD_MODEL_SOURCES}
+	src/mysql/ConnectionPool.cpp
+	src/mysql/Database.cpp)
+target_include_directories(interaction_db_test PRIVATE src)
+target_compile_options(interaction_db_test PRIVATE -Wall -Wextra)
+target_link_libraries(interaction_db_test PRIVATE connector-jdbc
+	nlohmann_json::nlohmann_json Threads::Threads)
+
+# A message that is one emoji, over hand-built TDLib objects; not part of
+# the default build:
+#   cmake --build build --target animated_emoji_test && build/animated_emoji_test
+add_executable(animated_emoji_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/animated_emoji_test.cpp
+	src/tgloggerd/MessageExtract.cpp)
+target_include_directories(animated_emoji_test PRIVATE src)
+target_compile_options(animated_emoji_test PRIVATE -Wall -Wextra)
+target_link_libraries(animated_emoji_test PRIVATE Td::TdStatic tdjson_private
+	nlohmann_json::nlohmann_json Threads::Threads)
+
+# A custom emoji's entity across copies and content updates, against a
+# throwaway MySQL with every migration applied (TGL_TEST_MYSQL_*); not part
+# of the default build:
+#   cmake --build build --target animated_emoji_db_test && build/animated_emoji_db_test
+add_executable(animated_emoji_db_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/animated_emoji_db_test.cpp
+	src/tgloggerd/DB.cpp
+	${TGLOGGERD_MODEL_SOURCES}
+	src/mysql/ConnectionPool.cpp
+	src/mysql/Database.cpp)
+target_include_directories(animated_emoji_db_test PRIVATE src)
+target_compile_options(animated_emoji_db_test PRIVATE -Wall -Wextra)
+target_link_libraries(animated_emoji_db_test PRIVATE connector-jdbc
+	nlohmann_json::nlohmann_json Threads::Threads)
+
+# Which polls are read again, against a throwaway MySQL with every
+# migration applied (TGL_TEST_MYSQL_*); not part of the default build:
+#   cmake --build build --target poll_db_test && build/poll_db_test
+add_executable(poll_db_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/poll_db_test.cpp
+	src/tgloggerd/DB.cpp
+	${TGLOGGERD_MODEL_SOURCES}
+	src/mysql/ConnectionPool.cpp
+	src/mysql/Database.cpp)
+target_include_directories(poll_db_test PRIVATE src)
+target_compile_options(poll_db_test PRIVATE -Wall -Wextra)
+target_link_libraries(poll_db_test PRIVATE connector-jdbc
+	nlohmann_json::nlohmann_json Threads::Threads)
+
+# Edits the server hid (edit_date 0), against a throwaway MySQL with
+# every migration applied (TGL_TEST_MYSQL_*); not part of the default
+# build:
+#   cmake --build build --target hidden_edit_db_test && build/hidden_edit_db_test
+add_executable(hidden_edit_db_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/hidden_edit_db_test.cpp
+	src/tgloggerd/DB.cpp
+	${TGLOGGERD_MODEL_SOURCES}
+	src/mysql/ConnectionPool.cpp
+	src/mysql/Database.cpp)
+target_include_directories(hidden_edit_db_test PRIVATE src)
+target_compile_options(hidden_edit_db_test PRIVATE -Wall -Wextra)
+target_link_libraries(hidden_edit_db_test PRIVATE connector-jdbc
+	nlohmann_json::nlohmann_json Threads::Threads)
+
+# Which users the contact backfill looks up, against a throwaway MySQL
+# with every migration applied (TGL_TEST_MYSQL_*); not part of the
+# default build:
+#   cmake --build build --target contact_backfill_db_test && build/contact_backfill_db_test
+add_executable(contact_backfill_db_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/contact_backfill_db_test.cpp
+	src/tgloggerd/DB.cpp
+	${TGLOGGERD_MODEL_SOURCES}
+	src/mysql/ConnectionPool.cpp
+	src/mysql/Database.cpp)
+target_include_directories(contact_backfill_db_test PRIVATE src)
+target_compile_options(contact_backfill_db_test PRIVATE -Wall -Wextra)
+target_link_libraries(contact_backfill_db_test PRIVATE connector-jdbc
+	nlohmann_json::nlohmann_json Threads::Threads)
+
+# The order and bounds of the daemon's stop over a fake TDLib; not part
+# of the default build:
+#   cmake --build build --target shutdown_test && build/shutdown_test
+add_executable(shutdown_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/shutdown_test.cpp
+	src/tgloggerd/Shutdown.cpp)
+target_include_directories(shutdown_test PRIVATE src)
+target_compile_options(shutdown_test PRIVATE -Wall -Wextra)
+target_link_libraries(shutdown_test PRIVATE Threads::Threads)
+
+# The MySQL wrapper's error classes (and later its retry) against a
+# throwaway MySQL (TGL_TEST_MYSQL_*); not part of the default build:
+#   cmake --build build --target mysql_db_test && build/mysql_db_test
+add_executable(mysql_db_test EXCLUDE_FROM_ALL
+	src/mysql/tests/mysql_db_test.cpp
+	src/mysql/ConnectionPool.cpp
+	src/mysql/Database.cpp)
+target_include_directories(mysql_db_test PRIVATE src)
+target_compile_options(mysql_db_test PRIVATE -Wall -Wextra)
+target_link_libraries(mysql_db_test PRIVATE connector-jdbc Threads::Threads)
+
+# The daemon's side of the stills service's protocol, against a stand-in
+# service on a Unix socket; not part of the default build:
+#   cmake --build build --target stills_client_test && build/stills_client_test
+add_executable(stills_client_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/stills_client_test.cpp
+	src/tgloggerd/StillsClient.cpp)
+target_include_directories(stills_client_test PRIVATE src)
+target_compile_options(stills_client_test PRIVATE -Wall -Wextra)
+target_link_libraries(stills_client_test PRIVATE
+	nlohmann_json::nlohmann_json Threads::Threads)
+
+# How a blob gets into the file store: clone or copy through a temporary
+# file, the size rule, a write cut short; TGL_TEST_STORE_DIR on btrfs for
+# the clone check and TGL_TEST_XDEV_DIR on another mount for the copy
+# across mounts (the test's header); not part of the default build:
+#   cmake --build build --target blob_publish_test && build/blob_publish_test
+add_executable(blob_publish_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/blob_publish_test.cpp
+	src/tgloggerd/BlobPublish.cpp)
+target_include_directories(blob_publish_test PRIVATE src)
+target_compile_options(blob_publish_test PRIVATE -Wall -Wextra)
+target_link_libraries(blob_publish_test PRIVATE Threads::Threads)
+
+# Which videos the generated-still pass takes a still of, how a still is
+# recorded and linked, and the plan of the pass's read, against a
+# throwaway MySQL with every migration applied (TGL_TEST_MYSQL_* as
+# community_db_test); not part of the default build:
+#   cmake --build build --target stills_db_test && build/stills_db_test
+add_executable(stills_db_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/stills_db_test.cpp
+	src/tgloggerd/DB.cpp
+	${TGLOGGERD_MODEL_SOURCES}
+	src/mysql/ConnectionPool.cpp
+	src/mysql/Database.cpp)
+target_include_directories(stills_db_test PRIVATE src)
+target_compile_options(stills_db_test PRIVATE -Wall -Wextra)
+target_link_libraries(stills_db_test PRIVATE connector-jdbc
+	nlohmann_json::nlohmann_json Threads::Threads)
+
+# The generated-still pass end to end: StillsWorker (and a
+# StorageJanitor evicting a still) against a throwaway MySQL with every
+# migration applied and a running stills service (TGL_TEST_STILLS_* in
+# the test's header); not part of the default build:
+#   cmake --build build --target stills_worker_test && build/stills_worker_test
+add_executable(stills_worker_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/stills_worker_test.cpp
+	src/tgloggerd/StillsWorker.cpp
+	src/tgloggerd/StorageJanitor.cpp
+	src/tgloggerd/BlobPublish.cpp
+	src/tgloggerd/StillsClient.cpp
+	src/tgloggerd/DB.cpp
+	${TGLOGGERD_MODEL_SOURCES}
+	src/mysql/ConnectionPool.cpp
+	src/mysql/Database.cpp
+	src/tgloggerd/helpers/log.c)
+target_include_directories(stills_worker_test PRIVATE src)
+target_compile_options(stills_worker_test PRIVATE -Wall -Wextra)
+target_link_libraries(stills_worker_test PRIVATE connector-jdbc
+	OpenSSL::Crypto nlohmann_json::nlohmann_json Threads::Threads)
 
 # discordd -- the Discord daemon (logs Discord messages, forwards them to
 # Telegram). Added last: it links Td::TdStatic and connector-jdbc from the

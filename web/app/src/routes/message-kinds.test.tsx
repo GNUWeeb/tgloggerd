@@ -4,7 +4,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { fireEvent, screen, within } from '@testing-library/react';
 import { fakeApi, fixture, renderPage, setup } from '../test/page.tsx';
-import { FORUM_GROUP, KINDS_GROUP, TOPICS, sampleOf } from '../../standin/kinds.ts';
+import { ALL, FORUM_GROUP, KINDS_GROUP, TOPICS, sampleOf } from '../../standin/kinds.ts';
 import { chatStream } from '../../../mockup/src/data/messages.js';
 import type { MessageProps } from './message.tsx';
 
@@ -30,6 +30,19 @@ describe('the message page of a kind', () => {
 		expect(kv('Views')).toBe('1,534');
 		expect(kv('Forwards')).toBe('12');
 		expect(kv('Replies')).toBe('4');
+	});
+
+	it('shows a poll whose counts were hidden without them', () => {
+		open(sampleId((s) => s.content_type === 'poll' && (s.detail?.(ALL) as { counts_hidden?: boolean }).counts_hidden === true));
+		const card = document.querySelector<HTMLElement>('.a-msgkind')!;
+		expect(card.querySelector('.k-bar')).toBeNull();
+		expect(card.textContent).not.toContain('%');
+		expect(within(card).getByText(/^Results hidden/)).toBeTruthy();
+	});
+
+	it('says a poll closed by its date has no final results recorded', () => {
+		open(sampleId((s) => s.content_type === 'poll' && (s.detail?.(ALL) as { results_missing?: boolean }).results_missing === true));
+		expect(within(document.querySelector<HTMLElement>('.a-msgkind')!).getByText(/final results were not recorded/)).toBeTruthy();
 	});
 
 	it('keeps a checklist\'s title in its card', () => {

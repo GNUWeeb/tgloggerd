@@ -3,6 +3,7 @@
 /.env
 /.env.before-split
 /env/*.env
+/env/*.cnf
 /task.md
 /Td/
 *.so
@@ -12,3 +13,6 @@
 *.log
 /.claude/
 /webapi/build/
+/compile_commands.json
+/.clangd
+/.cache/

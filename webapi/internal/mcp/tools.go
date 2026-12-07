@@ -8,6 +8,8 @@ package mcp
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,6 +24,10 @@ type telegram struct {
 	db      *sql.DB
 	fileURL func(id int64) string
 	now     func() time.Time
+	// self is the logging account's Telegram user id, 0 while unknown
+	// (private.go).
+	self    func() int64
+	private privateSources
 }
 
 // Instructions is what initialize tells the client about the server.
@@ -34,9 +40,11 @@ const Instructions = "Read-only access to a Telegram message archive. Only " +
 // NewTelegramServer is the MCP server of the Telegram archive, reading
 // the logger's schema through db. fileURL makes the absolute
 // /files/<token> link of a stored file, "" when no public base URL is
-// configured (the link is then left out).
-func NewTelegramServer(db *sql.DB, fileURL func(id uint64) string) *Server {
-	t := &telegram{db: db, now: time.Now}
+// configured (the link is then left out). self is the logging
+// account's Telegram user id, 0 while unknown, given as the sender of
+// the private messages it sent; nil knows none.
+func NewTelegramServer(db *sql.DB, fileURL func(id uint64) string, self func() int64) *Server {
+	t := &telegram{db: db, now: time.Now, self: self}
 	t.fileURL = func(id int64) string {
 		if id == 0 || fileURL == nil {
 			return ""
@@ -253,6 +261,11 @@ func (t *telegram) histList(ctx context.Context, out map[string]any, key, stmt, 
 
 func (t *telegram) listGroups(ctx context.Context, args map[string]any) (any, error) {
 	limit := clampLimit(args)
+	rd, err := t.readable(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cond, binds := rd.groupCond("g.id")
 	stmt := "SELECT g.id, g.title, g.type, g.msg_count, " +
 		"g.description, " +
 		"gf.id AS photo_file_id, gf.on_disk AS photo_on_disk, " +
@@ -262,9 +275,9 @@ func (t *telegram) listGroups(ctx context.Context, args map[string]any) (any, er
 		"FROM `telegram_groups` g " +
 		"LEFT JOIN telegram_files gf " +
 		"  ON gf.id = g.photo_file_id WHERE 1=1" +
-		groupGate +
+		cond +
 		" ORDER BY g.msg_count DESC LIMIT " + strconv.Itoa(limit)
-	rows, err := execTool(ctx, t.db, stmt, nil, queryFailed)
+	rows, err := execTool(ctx, t.db, stmt, binds, queryFailed)
 	if err != nil {
 		return nil, err
 	}
@@ -291,7 +304,22 @@ func (t *telegram) listGroups(ctx context.Context, args map[string]any) (any, er
 		}
 		groups = append(groups, j)
 	}
-	return map[string]any{"groups": groups, "count": len(groups)}, nil
+	out := map[string]any{"groups": groups, "count": len(groups)}
+	// Only a token whose scope holds private chats sees the key, so
+	// every other answer stays as it was.
+	if len(rd.private) > 0 {
+		pcs, err := t.privateChats(ctx, rd.private)
+		if err != nil {
+			return nil, err
+		}
+		out["private_chats"] = pcs
+		out["private_chats_note"] = "This token may also read these private " +
+			"chats: pass a chat_id as group_id to the message tools " +
+			"(search, recent, get messages, message history, popular " +
+			"words, senders, count user messages). Searching or listing " +
+			"recent messages without a group_id covers groups only."
+	}
+	return out, nil
 }
 
 func (t *telegram) listGroupsTool() Tool {
@@ -326,19 +354,36 @@ func (t *telegram) getGroup(ctx context.Context, args map[string]any) (any, erro
 			return nil, toolErr("group_ids accepts at most " + strconv.Itoa(maxBatchIDs) +
 				" ids per call")
 		}
-		groups, missing := []any{}, []any{}
+		// Each id once, in the order first given: a repeated id
+		// would repeat every statement of the group.
+		var ids []int64
+		seen := map[int64]bool{}
 		for _, e := range a {
 			g, ok := intValue(e)
 			if !ok {
 				return nil, toolErr("group_ids must contain integers")
 			}
-			// One unreadable id must not sink the batch.
-			one, err := t.getGroupOne(ctx, g)
+			if !seen[g] {
+				seen[g] = true
+				ids = append(ids, g)
+			}
+		}
+		rd, err := t.readable(ctx)
+		if err != nil {
+			return nil, err
+		}
+		groups, missing := []any{}, []any{}
+		for _, g := range ids {
+			// One unreadable id must not sink the batch; a query
+			// that fails (a timeout) does, rather than call a
+			// readable group missing.
+			one, err := t.getGroupOne(ctx, g, rd)
+			var nf *groupNotFound
+			if errors.As(err, &nf) {
+				missing = append(missing, g)
+				continue
+			}
 			if err != nil {
-				if _, isTool := err.(*ToolError); isTool {
-					missing = append(missing, g)
-					continue
-				}
 				return nil, err
 			}
 			groups = append(groups, one)
@@ -354,11 +399,22 @@ func (t *telegram) getGroup(ctx context.Context, args map[string]any) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	return t.getGroupOne(ctx, gid)
+	rd, err := t.readable(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return t.getGroupOne(ctx, gid, rd)
 }
 
-func (t *telegram) getGroupOne(ctx context.Context, gid int64) (map[string]any, error) {
+// groupNotFound is getGroupOne's answer for a group that is not
+// readable, told apart from a query that failed.
+type groupNotFound struct{ ToolError }
+
+func (e *groupNotFound) Unwrap() error { return &e.ToolError }
+
+func (t *telegram) getGroupOne(ctx context.Context, gid int64, rd readable) (map[string]any, error) {
 	bind := strconv.FormatInt(gid, 10)
+	cond, cbinds := rd.groupCond("g.id")
 	rows, err := execTool(ctx, t.db,
 		"SELECT /*+ MAX_EXECUTION_TIME(5000) */ "+
 			"g.id, g.title, g.type, g.description, "+
@@ -368,16 +424,14 @@ func (t *telegram) getGroupOne(ctx context.Context, gid int64) (map[string]any, 
 			"FROM `telegram_groups` g "+
 			"LEFT JOIN telegram_files gf "+
 			"  ON gf.id = g.photo_file_id "+
-			"WHERE g.id = ? "+
-			"  AND g.id IN (SELECT group_id "+
-			"               FROM telegram_public_groups)",
-		[]any{bind}, queryFailed)
+			"WHERE g.id = ?"+cond,
+		append([]any{bind}, cbinds...), queryFailed)
 	if err != nil {
 		return nil, err
 	}
 	if len(rows) == 0 {
-		return nil, toolErr("no readable group with id " + bind + "; see " +
-			"telegram_list_groups for what is available")
+		return nil, &groupNotFound{ToolError{"no readable group with id " + bind + "; see " +
+			"telegram_list_groups for what is available"}}
 	}
 	r := rows[0]
 	out := map[string]any{
@@ -420,9 +474,11 @@ func (t *telegram) getGroupOne(ctx context.Context, gid int64) (map[string]any, 
 	}
 	out["usernames"] = names
 
-	// Covered by (chat_id, sender_user_id), migration 000023.
+	// Covered by (chat_id, sender_user_id), migration 000023, which
+	// the hint names: left alone the optimizer may pick a skip scan
+	// over every sender of the archive (sender_user_id, chat_id).
 	sr, err := execTool(ctx, t.db,
-		"SELECT /*+ MAX_EXECUTION_TIME(5000) */ "+
+		"SELECT /*+ MAX_EXECUTION_TIME(5000) "+chatSenderHint+" */ "+
 			"COUNT(DISTINCT m.sender_user_id) AS n "+
 			"FROM telegram_group_messages m "+
 			"WHERE m.chat_id = ? "+
@@ -493,7 +549,8 @@ func (t *telegram) getGroupTool() Tool {
 					"). Returns {groups, missing_ids} " +
 					"instead of a single group object; " +
 					"unreadable ids are reported rather than " +
-					"failing the batch.",
+					"failing the batch. A repeated id is looked " +
+					"up once.",
 			},
 		}),
 		Handler: t.getGroup,
@@ -515,14 +572,11 @@ func (t *telegram) getGroupHistory(ctx context.Context, args map[string]any) (an
 	}
 	out := map[string]any{"group_id": gid}
 	// The gate, once, before any history is read.
-	ok, err := execTool(ctx, t.db,
-		"SELECT 1 FROM telegram_public_groups "+
-			"WHERE group_id = ? LIMIT 1",
-		[]any{bind}, queryFailed)
+	rd, err := t.readable(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if len(ok) == 0 {
+	if !rd.hasGroup(gid) {
 		return nil, toolErr("no readable group with id " + bind +
 			"; see telegram_list_groups for what is available")
 	}
@@ -570,7 +624,7 @@ func (t *telegram) getGroupHistory(ctx context.Context, args map[string]any) (an
 		rows, err := execTool(ctx, t.db,
 			"SELECT h.user_id, h.action, h.status, h.custom_title, "+
 				"h.is_anonymous, h.created_at, "+
-				"u.first_name, u.last_name, "+
+				ownNameCols("u")+", "+
 				usernameSubq("h.user_id")+" AS username "+
 				"FROM telegram_group_admin_hist h "+
 				"LEFT JOIN telegram_users u ON u.id = h.user_id "+
@@ -675,6 +729,11 @@ func (t *telegram) listGroupAdmins(ctx context.Context, args map[string]any) (an
 	}
 	// The gate as a WHERE condition: an unexposed group has no rows,
 	// exactly as if it had no admins.
+	rd, err := t.readable(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cond, cbinds := rd.groupCond("a.group_id")
 	stmt := "SELECT /*+ MAX_EXECUTION_TIME(5000) */ " +
 		"a.user_id, a.status, a.custom_title, " +
 		"a.joined_date, a.is_anonymous, " +
@@ -687,18 +746,16 @@ func (t *telegram) listGroupAdmins(ctx context.Context, args map[string]any) (an
 		"a.can_manage_video_chats, a.can_post_stories, " +
 		"a.can_edit_stories, a.can_delete_stories, " +
 		"a.can_manage_direct_messages, a.can_manage_tags, " +
-		"u.first_name, u.last_name, u.type, " +
+		ownNameCols("u") + ", u.type, " +
 		"u.is_verified, u.is_premium, " +
 		usernameSubq("a.user_id") + " AS username " +
 		"FROM telegram_group_admins a " +
 		"LEFT JOIN telegram_users u ON u.id = a.user_id " +
-		"WHERE a.group_id = ? " +
-		"  AND a.group_id IN (SELECT group_id " +
-		"                     FROM telegram_public_groups) " +
+		"WHERE a.group_id = ?" + cond + " " +
 		"ORDER BY (a.status = 'creator') DESC, " +
 		"         a.joined_date ASC " +
 		"LIMIT " + strconv.Itoa(clampLimit(args))
-	rows, err := execTool(ctx, t.db, stmt, []any{strconv.FormatInt(gid, 10)}, queryFailed)
+	rows, err := execTool(ctx, t.db, stmt, append([]any{strconv.FormatInt(gid, 10)}, cbinds...), queryFailed)
 	if err != nil {
 		return nil, err
 	}
@@ -760,19 +817,15 @@ func (t *telegram) listGroupAdminsTool() Tool {
 // ---- telegram_list_recent_messages ----
 
 func (t *telegram) listRecentMessages(ctx context.Context, args map[string]any) (any, error) {
-	exposed, err := t.exposedGroups(ctx)
+	g, err := t.msgGate(ctx, args)
 	if err != nil {
 		return nil, err
 	}
-	groups := exposed
-	if g, ok := intValue(args["group_id"]); ok {
-		// An unexposed group simply has no rows to offer.
-		groups = nil
-		for _, e := range exposed {
-			if e == g {
-				groups = append(groups, g)
-			}
-		}
+	// The gate's own list: an unreadable group simply has no rows to
+	// offer.
+	var groups []int64
+	for _, b := range g.binds {
+		groups = append(groups, b.(int64))
 	}
 	o, err := parseRowOpts(args)
 	if err != nil {
@@ -783,7 +836,7 @@ func (t *telegram) listRecentMessages(ctx context.Context, args map[string]any) 
 	if err != nil {
 		return nil, err
 	}
-	out, err := t.listRecent(ctx, groups, limit, offset, &o)
+	out, err := t.listRecent(ctx, g.src, groups, limit, offset, &o)
 	if err != nil {
 		return nil, err
 	}
@@ -826,27 +879,34 @@ func (t *telegram) listGroupSenders(ctx context.Context, args map[string]any) (a
 	// Aggregate first, decorate second: the inner statement is covered
 	// by (chat_id, sender_user_id), or (chat_id, date, sender_user_id)
 	// with a date range; the joins run over at most limit rows. A NULL
-	// sender is the chat itself (a channel post, an anonymous admin).
-	// No hint inside: MySQL ignores it in a derived table.
-	inner := "SELECT m.sender_user_id AS uid, COUNT(1) AS n " +
-		"FROM telegram_group_messages m " +
+	// sender is the chat itself (a channel post, an anonymous admin);
+	// in a private chat the logging account's messages count as its
+	// own once its id is known (private.go), before that as NULL. No
+	// hint inside: MySQL ignores it in a derived table.
+	g, err := t.chatGate(ctx, gid, true)
+	if err != nil {
+		return nil, err
+	}
+	src := g.src
+	inner := "SELECT " + src.sender + " AS uid, COUNT(1) AS n " +
+		"FROM " + src.table + " m " +
 		"WHERE m.chat_id = ? " +
-		"  AND m.sender_user_id IS NOT NULL " +
-		"  AND m.chat_id IN (SELECT group_id " +
-		"                    FROM telegram_public_groups)" +
+		"  AND " + src.sender + " IS NOT NULL" +
+		g.sql +
 		dr.sql +
-		" GROUP BY m.sender_user_id " +
+		" GROUP BY " + src.sender + " " +
 		"ORDER BY n DESC LIMIT " + strconv.Itoa(limit) +
 		" OFFSET " + strconv.Itoa(offset)
 	stmt := "SELECT /*+ MAX_EXECUTION_TIME(5000) */ " +
-		"s.uid, s.n, u.first_name, u.last_name, " +
+		"s.uid, s.n, " + ownNameCols("u") + ", " +
 		"u.type, u.is_verified, u.is_premium, " +
 		"u.msg_count AS total_msgs, " +
 		usernameSubq("s.uid") + " AS username " +
 		"FROM (" + inner + ") s " +
 		"LEFT JOIN telegram_users u ON u.id = s.uid " +
 		"ORDER BY s.n DESC"
-	binds := append([]any{strconv.FormatInt(gid, 10)}, dr.binds...)
+	binds := append([]any{strconv.FormatInt(gid, 10)}, g.binds...)
+	binds = append(binds, dr.binds...)
 	rows, err := execTool(ctx, t.db, stmt, binds, queryFailed)
 	if err != nil {
 		return nil, err
@@ -874,13 +934,18 @@ func (t *telegram) listGroupSenders(ctx context.Context, args map[string]any) (a
 	}
 	dr.stamp(out)
 	if b, ok := boolArg(args, "include_total"); ok && b {
-		csql := "SELECT /*+ MAX_EXECUTION_TIME(5000) */ " +
-			"COUNT(DISTINCT m.sender_user_id) AS n " +
-			"FROM telegram_group_messages m " +
+		// Without a date range a group's senders are counted from
+		// (chat_id, sender_user_id), as the group's details count them.
+		hint := ""
+		if src == groupSource && dr.sql == "" {
+			hint = " " + chatSenderHint
+		}
+		csql := "SELECT /*+ MAX_EXECUTION_TIME(5000)" + hint + " */ " +
+			"COUNT(DISTINCT " + src.sender + ") AS n " +
+			"FROM " + src.table + " m " +
 			"WHERE m.chat_id = ? " +
-			"  AND m.sender_user_id IS NOT NULL " +
-			"  AND m.chat_id IN (SELECT group_id " +
-			"                    FROM telegram_public_groups)" +
+			"  AND " + src.sender + " IS NOT NULL" +
+			g.sql +
 			dr.sql
 		cr, err := execTool(ctx, t.db, csql, binds, "count failed")
 		if err != nil {
@@ -952,15 +1017,19 @@ func (t *telegram) countUserMessages(ctx context.Context, args map[string]any) (
 	if err != nil {
 		return nil, err
 	}
+	g, err := t.chatGate(ctx, gid, true)
+	if err != nil {
+		return nil, err
+	}
 	stmt := "SELECT /*+ MAX_EXECUTION_TIME(5000) */ " +
 		"COUNT(1) AS n, MIN(m.date) AS first_date, " +
 		"MAX(m.date) AS last_date " +
-		"FROM telegram_group_messages m " +
-		"WHERE m.chat_id = ? AND m.sender_user_id = ? " +
-		"  AND m.chat_id IN (SELECT group_id " +
-		"                    FROM telegram_public_groups)" +
+		"FROM " + g.src.table + " m " +
+		"WHERE m.chat_id = ? AND " + g.src.sender + " = ?" +
+		g.sql +
 		dr.sql
-	binds := append([]any{strconv.FormatInt(gid, 10), strconv.FormatInt(uid, 10)}, dr.binds...)
+	binds := append([]any{strconv.FormatInt(gid, 10), strconv.FormatInt(uid, 10)}, g.binds...)
+	binds = append(binds, dr.binds...)
 	out := map[string]any{"group_id": gid, "user_id": uid}
 	rows, err := execTool(ctx, t.db, stmt, binds, queryFailed)
 	if err != nil {
@@ -977,17 +1046,19 @@ func (t *telegram) countUserMessages(ctx context.Context, args map[string]any) (
 	}
 	dr.stamp(out)
 
-	// A zero alone is ambiguous: say when the group is not exposed.
-	if n == 0 {
-		g, err := execTool(ctx, t.db,
-			"SELECT 1 AS x FROM "+
-				"telegram_public_groups WHERE "+
-				"group_id = ?",
-			[]any{strconv.FormatInt(gid, 10)}, queryFailed)
+	// A zero alone is ambiguous: say when the group is not readable.
+	if n == 0 && g.nothing {
+		rd, err := t.readable(ctx)
 		if err != nil {
 			return nil, err
 		}
-		if len(g) == 0 {
+		if rd.exposed[gid] {
+			out["note"] = "That group is outside this " +
+				"token's scope, so the count is " +
+				"zero regardless of what the " +
+				"user posted. See " +
+				"telegram_list_groups."
+		} else {
 			out["note"] = "That group is not exposed to " +
 				"MCP, so the count is zero " +
 				"regardless of what the user " +
@@ -998,7 +1069,7 @@ func (t *telegram) countUserMessages(ctx context.Context, args map[string]any) (
 
 	// Decoration only, never a failure of the count.
 	if u, err := queryRows(ctx, t.db,
-		"SELECT u.first_name, u.last_name, "+
+		"SELECT "+ownNameCols("u")+", "+
 			"(SELECT x.username FROM "+
 			"  telegram_user_usernames x "+
 			"  WHERE x.user_id = u.id AND "+
@@ -1107,7 +1178,7 @@ func (t *telegram) popularWords(ctx context.Context, args map[string]any) (any, 
 	// date, not message_id: the range is on date, so
 	// (chat_id, date, sender_user_id) supplies the order too.
 	stmt := "SELECT /*+ MAX_EXECUTION_TIME(5000) */ m.text " +
-		"FROM telegram_group_messages m " +
+		"FROM " + g.src.table + " m " +
 		"WHERE m.chat_id = ? AND m.text IS NOT NULL " +
 		"  AND m.content_type <> 'service'" +
 		g.sql + dr.sql +
@@ -1238,20 +1309,20 @@ func (t *telegram) popularWordsTool() Tool {
 // ---- telegram_search_messages ----
 
 func (t *telegram) searchMessages(ctx context.Context, args map[string]any) (any, error) {
+	// group_id is folded into the gate, one constant list for the
+	// optimiser instead of two conditions; the gate also picks the
+	// table, whose columns the filter is written in.
+	g, err := t.msgGate(ctx, args)
+	if err != nil {
+		return nil, err
+	}
 	var c compiled
 	if v, ok := args["filter"]; ok {
-		var err error
-		if c, err = compile(msgSchema, v); err != nil {
+		if c, err = compile(g.src.schema, v); err != nil {
 			return nil, err
 		}
 	}
-	q := &queryReq{whereExtra: c.sql, binds: c.binds}
-	var err error
-	// group_id is folded into the gate, one constant list for the
-	// optimiser instead of two conditions.
-	if q.gate, err = t.msgGate(ctx, args); err != nil {
-		return nil, err
-	}
+	q := &queryReq{whereExtra: c.sql, binds: c.binds, gate: g}
 	if q.order, err = parseOrder(args, c.ftExpr); err != nil {
 		return nil, err
 	}
@@ -1343,7 +1414,7 @@ func (t *telegram) searchMessagesTool() Tool {
 
 // editsForRows is every edit snapshot of a set of already authorised
 // message rows, by row, in one statement for the whole batch.
-func (t *telegram) editsForRows(ctx context.Context, rowIDs []int64) (map[int64][]any, error) {
+func (t *telegram) editsForRows(ctx context.Context, src *msgSource, rowIDs []int64) (map[int64][]any, error) {
 	out := map[int64][]any{}
 	if len(rowIDs) == 0 {
 		return out, nil
@@ -1353,18 +1424,18 @@ func (t *telegram) editsForRows(ctx context.Context, rowIDs []int64) (map[int64]
 		binds[i] = strconv.FormatInt(id, 10)
 	}
 	stmt := "SELECT /*+ MAX_EXECUTION_TIME(5000) */ " +
-		"e.group_message_id, e.content_type, e.text, e.edit_date, " +
+		"e." + src.editKey + " AS owner_id, e.content_type, e.text, e.edit_date, " +
 		"e.created_at, " +
 		"f.id AS file_id, f.file_type, f.file_size, f.on_disk " +
-		"FROM telegram_group_message_edits e " +
+		"FROM " + src.edits + " e " +
 		"LEFT JOIN telegram_files f ON f.id = e.file_id " +
-		"WHERE e.group_message_id IN (" + placeholders(len(rowIDs), ",") + ") ORDER BY e.id ASC"
+		"WHERE e." + src.editKey + " IN (" + placeholders(len(rowIDs), ",") + ") ORDER BY e.id ASC"
 	rows, err := execTool(ctx, t.db, stmt, binds, queryFailed)
 	if err != nil {
 		return nil, err
 	}
 	for _, e := range rows {
-		owner := e.i64("group_message_id")
+		owner := e.i64("owner_id")
 		v := map[string]any{
 			"content_type": e.str("content_type"),
 			"text":         e.str("text"),
@@ -1427,8 +1498,8 @@ func (t *telegram) getMessages(ctx context.Context, args map[string]any) (any, e
 	var rowIDs []int64
 	seen := map[int64]bool{}
 	if !g.nothing {
-		stmt := msgSelect +
-			"FROM telegram_group_messages m " + msgJoins +
+		stmt := g.src.selectCols +
+			"FROM " + g.src.table + " m " + g.src.joins +
 			"WHERE m.chat_id = ? AND m.message_id IN (" + placeholders(len(want), ",") + ")" +
 			g.sql + " ORDER BY m.message_id ASC"
 		rows, err := execTool(ctx, t.db, stmt, append(binds, g.binds...), queryFailed)
@@ -1456,7 +1527,7 @@ func (t *telegram) getMessages(ctx context.Context, args map[string]any) (any, e
 		}
 	}
 	if withHistory {
-		byOwner, err := t.editsForRows(ctx, rowIDs)
+		byOwner, err := t.editsForRows(ctx, g.src, rowIDs)
 		if err != nil {
 			return nil, err
 		}
@@ -1550,10 +1621,10 @@ func (t *telegram) getMessageHistory(ctx context.Context, args map[string]any) (
 	rows, err := execTool(ctx, t.db,
 		"SELECT /*+ MAX_EXECUTION_TIME(5000) */ "+
 			"m.id, m.content_type, m.text, m.date, "+
-			"m.edit_date, m.deleted_at, m.sender_user_id, "+
-			"FROM_UNIXTIME(m.date) AS sent_at, "+
+			"m.edit_date, m.deleted_at, "+g.src.sender+" AS sender_user_id, "+
+			"FROM_UNIXTIME(m.date) AS sent_at"+g.src.outgoingCol()+", "+
 			"f.id AS file_id, f.file_type, f.file_size, f.on_disk "+
-			"FROM telegram_group_messages m "+
+			"FROM "+g.src.table+" m "+
 			"LEFT JOIN telegram_files f ON f.id = m.file_id "+
 			"WHERE m.chat_id = ? AND m.message_id = ?"+g.sql,
 		binds, queryFailed)
@@ -1584,6 +1655,9 @@ func (t *telegram) getMessageHistory(ctx context.Context, args map[string]any) (
 		"is_deleted":     deleted,
 		"current":        cur,
 	}
+	if _, ok := r["is_outgoing"]; ok {
+		out["is_outgoing"] = r.i64("is_outgoing") != 0
+	}
 	if edited {
 		out["last_edit_date"] = r.i64("edit_date")
 	}
@@ -1599,7 +1673,7 @@ func (t *telegram) getMessageHistory(ctx context.Context, args map[string]any) (
 			return nil, toolErr(`"format" must be "full" or "diff"`)
 		}
 	}
-	n, err := t.msgHistVersions(ctx, out, r.i64("id"), format == "diff", r.str("text"))
+	n, err := t.msgHistVersions(ctx, g.src, out, r.i64("id"), format == "diff", r.str("text"))
 	if err != nil {
 		return nil, err
 	}
@@ -1621,14 +1695,15 @@ func (t *telegram) getMessageHistory(ctx context.Context, args map[string]any) (
 // msgHistVersions adds one message's earlier versions, oldest first, in
 // full or as diffs between consecutive versions ending at the current
 // text, and returns how many there are.
-func (t *telegram) msgHistVersions(ctx context.Context, out map[string]any, rowID int64, asDiff bool, current string) (int, error) {
+func (t *telegram) msgHistVersions(ctx context.Context, src *msgSource, out map[string]any, rowID int64,
+	asDiff bool, current string) (int, error) {
 	rows, err := execTool(ctx, t.db,
 		"SELECT e.content_type, e.text, e.edit_date, "+
 			"e.created_at, "+
 			"f.id AS file_id, f.file_type, f.file_size, f.on_disk "+
-			"FROM telegram_group_message_edits e "+
+			"FROM "+src.edits+" e "+
 			"LEFT JOIN telegram_files f ON f.id = e.file_id "+
-			"WHERE e.group_message_id = ? ORDER BY e.id ASC",
+			"WHERE e."+src.editKey+" = ? ORDER BY e.id ASC",
 		[]any{strconv.FormatInt(rowID, 10)}, queryFailed)
 	if err != nil {
 		return 0, err
@@ -1747,9 +1822,10 @@ func (t *telegram) getUser(ctx context.Context, args map[string]any) (any, error
 		return nil, err
 	}
 	bind := strconv.FormatInt(uid, 10)
+	cond, cargs := reachOf(ctx).userCond("u.id")
 	rows, err := execTool(ctx, t.db,
 		"SELECT /*+ MAX_EXECUTION_TIME(5000) */ "+
-			"u.id, u.first_name, u.last_name, u.type, "+
+			"u.id, "+ownNameCols("u")+", u.type, "+
 			"u.profile_photo_file_id, u.accent_color_id, "+
 			"u.is_verified, u.is_scam, u.is_fake, "+
 			"u.is_premium, u.is_support, "+
@@ -1767,11 +1843,12 @@ func (t *telegram) getUser(ctx context.Context, args map[string]any) (any, error
 			"  ON e.user_id = u.id "+
 			"LEFT JOIN telegram_files pf "+
 			"  ON pf.id = u.profile_photo_file_id "+
-			"WHERE u.id = ?",
-		[]any{bind}, queryFailed)
+			"WHERE u.id = ?"+cond,
+		append([]any{bind}, cargs...), queryFailed)
 	if err != nil {
 		return nil, err
 	}
+	// A user the token's owner does not see answers as an unknown one.
 	if len(rows) == 0 {
 		return nil, toolErr("no user with id " + bind + " in the archive")
 	}
@@ -1896,6 +1973,19 @@ func (t *telegram) getUserHistory(ctx context.Context, args map[string]any) (any
 		return nil, err
 	}
 	out := map[string]any{"user_id": uid}
+	// A user the token's owner does not see answers as an unknown one:
+	// every category empty.
+	if seen, err := t.seesUser(ctx, uid); err != nil || !seen {
+		if err != nil {
+			return nil, err
+		}
+		for i, k := range []string{"names", "usernames", "bios", "phone_numbers", "photos"} {
+			if want[i] {
+				out[k] = []any{}
+			}
+		}
+		return out, nil
+	}
 	if want[0] {
 		if err := t.histList(ctx, out, "names",
 			"SELECT first_name, last_name, created_at FROM "+
@@ -1962,6 +2052,19 @@ func (t *telegram) getUserHistory(ctx context.Context, args map[string]any) (any
 	return out, nil
 }
 
+// seesUser is whether the token's owner sees user uid on the web
+// (Reach.userCond), true when it sees every user. An id the archive
+// does not hold is not seen.
+func (t *telegram) seesUser(ctx context.Context, uid int64) (bool, error) {
+	cond, args := reachOf(ctx).userCond("u.id")
+	if cond == "" {
+		return true, nil
+	}
+	rows, err := execTool(ctx, t.db, "SELECT u.id FROM telegram_users u WHERE u.id = ?"+cond,
+		append([]any{uid}, args...), queryFailed)
+	return len(rows) > 0, err
+}
+
 func (t *telegram) getUserHistoryTool() Tool {
 	return Tool{
 		Name:  "telegram_get_user_history",
@@ -2018,8 +2121,14 @@ func (t *telegram) getUsers(ctx context.Context, args map[string]any) (any, erro
 	if err != nil {
 		return nil, err
 	}
+	// Only the users the token's owner sees on the web.
+	where, binds := c.sql, c.binds
+	if cond, args := reachOf(ctx).userCond("u.id"); cond != "" {
+		where = "(" + c.sql + ")" + cond
+		binds = append(slices.Clip(c.binds), args...)
+	}
 	stmt := "SELECT /*+ MAX_EXECUTION_TIME(5000) */ " +
-		"u.id, u.first_name, u.last_name, u.type, " +
+		"u.id, " + ownNameCols("u") + ", u.type, " +
 		"u.msg_count, u.is_verified, u.is_premium, " +
 		"u.is_scam, u.is_fake, u.created_at, " +
 		"COALESCE(e.bio,'') AS bio, " +
@@ -2032,11 +2141,11 @@ func (t *telegram) getUsers(ctx context.Context, args map[string]any) (any, erro
 		"LEFT JOIN telegram_user_usernames un " +
 		"  ON un.user_id = u.id AND un.kind = 'active' " +
 		"  AND un.position = 0 " +
-		"WHERE " + c.sql +
+		"WHERE " + where +
 		" ORDER BY u.msg_count DESC LIMIT " +
 		strconv.Itoa(clampLimit(args)) + " OFFSET " +
 		strconv.Itoa(offset)
-	rows, err := execTool(ctx, t.db, stmt, c.binds, queryFailed)
+	rows, err := execTool(ctx, t.db, stmt, binds, queryFailed)
 	if err != nil {
 		return nil, err
 	}

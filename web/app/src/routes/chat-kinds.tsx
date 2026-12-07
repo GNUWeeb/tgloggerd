@@ -218,13 +218,16 @@ export function KindDetail({ d, text, entities, chat, v, tdlib, full = false, pa
 				<div className="k-card k-poll">
 					<div className="k-question"><RichText text={d.question} entities={d.question_entities} chat={chat} /></div>
 					<div className="c-sub">{label}{d.multiple ? ' . several answers' : ''}{d.closed ? ' . closed' : d.close_date ? ` . closes ${dateTime(d.close_date, v)}` : ''}</div>
-					<ul className="k-options">{d.options.map((o, i) => (
-						<li key={i} className={o.correct ? 'correct' : ''} title={`${fmt(o.voters)} ${o.voters === 1 ? 'vote' : 'votes'}`}>
-							<span className="k-opt"><span>{o.text}{o.correct && <Check size={13} className="k-right" aria-label="correct answer" />}</span><span className="num">{o.percent}%</span></span>
-							<span className="k-bar"><span style={{ width: `${o.percent}%` }} /></span>
+					{/* Hidden counts are unknown, not 0: no percentages or bars. */}
+					<ul className={d.counts_hidden ? 'k-options k-hidden' : 'k-options'}>{d.options.map((o, i) => (
+						<li key={i} className={o.correct ? 'correct' : ''} title={d.counts_hidden ? undefined : `${fmt(o.voters)} ${o.voters === 1 ? 'vote' : 'votes'}`}>
+							<span className="k-opt"><span>{o.text}{o.correct && <Check size={13} className="k-right" aria-label="correct answer" />}</span>{!d.counts_hidden && <span className="num">{o.percent}%</span>}</span>
+							{!d.counts_hidden && <span className="k-bar"><span style={{ width: `${o.percent}%` }} /></span>}
 						</li>
 					))}</ul>
 					<div className="c-sub">{fmt(d.total_voters)} {d.total_voters === 1 ? 'vote' : 'votes'}{more > 0 ? ` . ${fmt(more)} more option${more === 1 ? '' : 's'} not shown` : ''}</div>
+					{d.counts_hidden && <div className="c-sub k-pollnote">Results hidden: Telegram shows the counts per option only to those who voted.</div>}
+					{d.results_missing && <div className="c-sub k-pollnote">Closed by its date, but the final results were not recorded (yet): these are the last counts seen while it was open.</div>}
 					{d.explanation && <div className="k-explain"><RichText text={d.explanation} entities={d.explanation_entities} chat={chat} /></div>}
 				</div>
 			);

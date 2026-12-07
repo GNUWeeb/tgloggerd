@@ -71,7 +71,8 @@ func (d *photoDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			list = `{"outcome":"ok","message":"","total":0,"photos":[]}`
 		}
 		io.WriteString(w, list)
-	case r.URL.Path == "/v1/files/851002/fetch", r.URL.Path == "/v1/files/851004/fetch":
+	case r.URL.Path == "/v1/files/851002/fetch", r.URL.Path == "/v1/files/851004/fetch",
+		r.URL.Path == "/v1/files/851101/fetch":
 		// Fetched now; its bytes turn out to be 851001's.
 		io.WriteString(w, `{"state":"stored","id":851001}`)
 	case r.URL.Path == "/v1/files/access":
@@ -151,7 +152,14 @@ func newPhotoListEnv(t *testing.T) *photoListEnv {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p, []byte("photo 851001"), 0o644); err != nil {
+	blob := []byte("photo 851001")
+	if err := os.WriteFile(p, blob, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Its row's file_size to match: a blob smaller than that counts as
+	// cut short, and is not served.
+	if _, err := ro.Exec("UPDATE telegram_files SET file_size = ?, updated_at = updated_at "+
+		"WHERE id = 851001", len(blob)); err != nil {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))

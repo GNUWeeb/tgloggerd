@@ -48,6 +48,9 @@ public:
 	/* Stop accepting, drain queued jobs, then join. Idempotent. */
 	void shutdown(void);
 
+	/* Jobs queued and not yet started. */
+	size_t size(void);
+
 private:
 	void run(void);
 

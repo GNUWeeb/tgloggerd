@@ -190,7 +190,7 @@ function messageRow(m) {
 		id: m.id, scope: m.scope, message_id: m.message_id, date: iso(m.date), chat: chatRef(m.chat),
 		sender: m.is_outgoing ? null : userSummary(s, false), content_type: ct,
 		snippet: k ? k.text || `[${ct}]` : m.content_type === 'service' ? m.text : m.text || m.media?.name || `[${m.content_type}]`,
-		forwarded: m.forward?.from ?? null, edited: !!m.edits, deleted_at: m.deleted_at ? iso(m.deleted_at) : null, ...recheckFlag(m),
+		forwarded: m.forward?.from ?? null, edited: !!m.edits || !!k?.edits, deleted_at: m.deleted_at ? iso(m.deleted_at) : null, ...recheckFlag(m),
 		...(svc ? { service_type: svc } : {}),
 	};
 }
@@ -855,8 +855,9 @@ export function load(url: string, persona: Persona): Loaded {
 		if (path === '/mcp-admin/tokens') {
 			const tokens = mcpMine(s).sort((a, b) => b.id - a.id);
 			return { route: 'mcp_tokens', status: 200, props: {
-				tokens: tokens.map((t) => ({ id: t.id, name: t.name, owner: mcpPerson(t.owner), minted_by: mcpPerson(t.minted_by), created: iso(t.created), last_used: t.last_used ? iso(t.last_used) : null, revoked: t.revoked ? iso(t.revoked) : null })),
+				tokens: tokens.map((t) => ({ id: t.id, name: t.name, owner: mcpPerson(t.owner), minted_by: mcpPerson(t.minted_by), created: iso(t.created), last_used: t.last_used ? iso(t.last_used) : null, revoked: t.revoked ? iso(t.revoked) : null, scope: mcpScopeOf(t, s) })),
 				owners: mcpOwners(s).map((a) => mcpPerson(a.id)),
+				scope_options: mcpScopeOptions(s),
 				can_transfer: s.role === 'superadmin',
 			} };
 		}
@@ -1114,17 +1115,27 @@ const groupHistory = (g) => getGroupHistory(g).map((e, i) => ({ kind: e.kind, at
 // current photo its history lacks (set after the newest change the
 // archive recorded), which still comes first.
 const currentMissing = (owner) => Math.abs(owner.id) % 3 === 0;
+// Animated photos, as Go gives them (video_url, video_file_id), by the
+// photo change's index: some have their video (served as the stand-in
+// serves every file, so it does not play), a few have one that cannot
+// be served (a file id, no URL), the rest none. The current photo the
+// history lacks is animated for every other owner.
+function photoVideo(id: number, i: number) {
+	if (i % 4 === 0) return { video_url: `/files/standin-${id * 10 + 1}`, video_file_id: id * 10 + 1 };
+	if (i % 8 === 3) return { video_url: null, video_file_id: id * 10 + 1 };
+	return { video_url: null, video_file_id: null };
+}
 function photosOf(owner, history) {
 	const events = history.map((e, i) => ({ e, i })).filter((x) => x.e.kind === 'photo');
 	const items = events.filter((x) => photoSet(x.i)).map((x) => {
 		const id = photoId(owner, x.i);
-		return { id, at: iso(x.e.at), url: photoUrl(id, x.i), file_id: id };
+		return { id, at: iso(x.e.at), url: photoUrl(id, x.i), file_id: id, ...photoVideo(id, x.i) };
 	});
 	if (currentMissing(owner)) {
 		const id = photoId(owner, 99);
 		const last = events[0] ? Date.parse(iso(events[0].e.at)) : Date.parse('2026-11-01T00:00:00Z');
 		const at = new Date(last + 3600e3).toISOString().replace(/\.\d+Z$/, 'Z');
-		return { items: [{ id, at, url: `/files/standin-${id}`, file_id: id }, ...items], current_id: id };
+		return { items: [{ id, at, url: `/files/standin-${id}`, file_id: id, ...photoVideo(id, Math.abs(owner.id) % 2 === 0 ? 0 : 1) }, ...items], current_id: id };
 	}
 	const newest = events[0];
 	return { items, current_id: newest && photoSet(newest.i) ? photoId(owner, newest.i) : null };
@@ -1207,6 +1218,105 @@ function managesMcp(s, owner: number) {
 // accounts that may hold tokens and that it manages, by username.
 const mcpOwners = (s) => accounts.filter((a) => a.active && (a.role !== 'member' || a.abilities.includes('mcp_tokens')) && managesMcp(s, a.id)).sort((a, b) => a.username.localeCompare(b.username));
 const mcpMine = (s) => mcpToks.filter((t) => managesMcp(s, t.owner));
+
+// Each token's scope (McpScopeEntry): federations, groups and, given by
+// a superadmin, private chats. None reads every exposed group. An entry
+// is kept when it stops reaching anything, inactive: a deleted
+// federation (named ""), a group not exposed, a private chat on a token
+// whose owner is not a superadmin. The unnamed token is all inactive: a
+// federation since deleted and a private chat from an earlier owner.
+type McpScopeRef = { kind: 'federation' | 'group' | 'private'; id: number };
+const MCP_SCOPES: Record<number, McpScopeRef[]> = {
+	1: [{ kind: 'private', id: users[0].id }],
+	2: [{ kind: 'federation', id: 1 }, { kind: 'group', id: groups[0].id }, { kind: 'group', id: groups[1].id }],
+	4: [{ kind: 'federation', id: 9 }, { kind: 'group', id: groups[9].id }, { kind: 'private', id: users[1].id }],
+};
+// A private chat works only on a token a superadmin owns, or one with
+// no owner record (the superadmins').
+const superOwned = (owner: number) => owner === 0 || accounts.some((a) => a.id === owner && a.role === 'superadmin' && a.active);
+const MCP_KINDS = ['federation', 'group', 'private'];
+// Why an entry is inactive (McpScopeInactiveReason), the first that
+// applies, as Go decides it: a group not exposed, then outside what a
+// member or admin owner sees (its grants; not hidden from it); a
+// federation deleted, then reaching no group the owner sees; a private
+// chat on a token no superadmin owns, then of a user the archive does
+// not know. null when active. A group the viewer cannot see, or a
+// federation with groups it can see none of, is sent as
+// hidden_from_viewer with active null, whatever its real state.
+// Whether a federation is hidden from the viewer: it has groups
+// (Default's are those in no other federation), exposed or not, and the
+// viewer sees none of them. An empty federation never is.
+const fedHiddenFrom = (s, f) => { const its = fedGroups(f); return its.length > 0 && !its.some((g) => s.group(g)); };
+const mcpScopeOf = (t, s) => {
+	const o = accounts.find((a) => a.id === t.owner);
+	const grants = o && o.role === 'member' ? o.grants : null;
+	// An admin owner's token reaches no group hidden from that admin
+	// (decisions/2026-11-22-mcp-token-owner-view.md).
+	const hidden: number[] = o && o.role === 'admin' ? o.restrict?.hide_groups ?? [] : [];
+	return [...(MCP_SCOPES[t.id] ?? [])].sort((x, y) => MCP_KINDS.indexOf(x.kind) - MCP_KINDS.indexOf(y.kind) || x.id - y.id).map((e) => {
+		let name = '', why: string | null = null;
+		if (e.kind === 'federation') {
+			const f = fedById(e.id);
+			// A federation with groups the viewer can see none of tells it
+			// nothing either, exposed or not, so withdrawing one changes
+			// nothing the viewer sees.
+			if (f && fedHiddenFrom(s, f)) return { ...e, name: '', active: null, inactive_reason: 'hidden_from_viewer' };
+			name = f?.name ?? '';
+			// A member's token: a federation holding a granted group; an
+			// admin's: one with an exposed group not hidden from it.
+			const outside = f && ((grants && !grants.some((g) => g.fed === e.id && g.groupIds.length))
+				|| (o?.role === 'admin' && !fedGroups(f).some((g) => mcpExposed.some((x) => x.group.id === g.id) && !hidden.includes(g.id))));
+			why = !f ? 'federation_deleted' : outside ? 'outside_owner_grants' : null;
+		} else if (e.kind === 'group') {
+			const g = getGroup(e.id);
+			// A group hidden from the viewer tells it nothing: no title,
+			// active null, whatever its real state
+			// (decisions/2026-11-22-mcp-scope-hidden-entries.md).
+			if (g && !s.group(g)) return { ...e, name: '', active: null, inactive_reason: 'hidden_from_viewer' };
+			name = g?.title ?? '';
+			const notExposed = !g || !mcpExposed.some((x) => x.group.id === e.id);
+			const outside = (grants && !grants.some((x) => x.groupIds.includes(e.id))) || hidden.includes(e.id);
+			why = notExposed ? 'not_exposed' : outside ? 'outside_owner_grants' : null;
+		} else {
+			const u = getUser(e.id);
+			name = u?.name ?? '';
+			why = !superOwned(t.owner) ? 'private_not_superadmin' : !u ? 'user_unknown' : null;
+		}
+		return { ...e, name, active: why === null, inactive_reason: why };
+	});
+};
+// What the token form may offer: the federations not hidden from the
+// viewer, the exposed groups it sees, and private chats to a superadmin.
+const mcpScopeOptions = (s) => ({
+	// A federation hidden from the viewer is not offered.
+	federations: allFeds().filter((f) => !fedHiddenFrom(s, f)).map((f) => ({ id: f.id, name: f.name })),
+	groups: mcpExposed.filter((e) => s.group(e.group)).map((e) => ({ id: e.group.id, name: e.group.title })),
+	private: s.role === 'superadmin',
+});
+// A scope as written for a token of `owner`: [200, refs], else the
+// refusal. A private chat is a superadmin's alone, and only on a token
+// a superadmin owns (403 with the reason); a bad entry or more than 200
+// is 400. A group or federation the token already holds (`held`) is
+// kept even when it is hidden from the viewer, so an edit round-trips
+// it; a new one is not. Duplicates are kept once.
+function checkMcpScope(s, raw, owner: number, held: McpScopeRef[] = []): [number, McpScopeRef[] | { error: string; message: string }] {
+	const bad = (message: string): [number, { error: string; message: string }] => [400, { error: 'bad_request', message }];
+	if (!Array.isArray(raw)) return bad('A scope is a list of federations, groups and private chats.');
+	if (raw.length > 200) return bad('A scope holds at most 200 entries.');
+	const out: McpScopeRef[] = [];
+	for (const e of raw) {
+		if (!e || !MCP_KINDS.includes(e.kind) || !Number.isInteger(e.id)) return bad('A scope entry is a federation, a group or a private chat.');
+		if (e.kind === 'federation' && !held.some((h) => h.kind === 'federation' && h.id === e.id)) { const f = fedById(e.id); if (!f || fedHiddenFrom(s, f)) return bad('No such federation.'); }
+		if (e.kind === 'group' && !held.some((h) => h.kind === 'group' && h.id === e.id)) { const g = e.id < 0 && getGroup(e.id); if (!g || !s.group(g)) return bad('No such group.'); }
+		if (e.kind === 'private') {
+			if (e.id <= 0 || !getUser(e.id)) return bad('No such private chat.');
+			if (s.role !== 'superadmin') return [403, { error: 'forbidden', message: 'Only a superadmin can give a token a private chat.' }];
+			if (!superOwned(owner)) return [403, { error: 'forbidden', message: 'A private chat can be given only to a token a superadmin owns.' }];
+		}
+		if (!out.some((x) => x.kind === e.kind && x.id === e.id)) out.push({ kind: e.kind, id: e.id });
+	}
+	return [200, out];
+}
 
 // A federation's details page (FederationDetailProps), for a superadmin
 // (every federation) or an admin of it; null for anyone else. Its groups
@@ -1568,8 +1678,11 @@ export function adminApi(method: string, p: string, body, persona: Persona): [nu
 			// The viewer when left out, else one of the owners it may mint for.
 			const owner = body.owner_id ?? s.acct.id;
 			if (!mcpOwners(s).some((a) => a.id === owner)) return [400, { error: 'bad_request', message: 'This account cannot own a token you mint.', field: 'owner_id' }];
+			const [st, scope] = checkMcpScope(s, body.scope ?? [], owner);
+			if (st !== 200) return [st, scope];
 			const id = Math.max(...mcpToks.map((t) => t.id)) + 1;
 			mcpToks.push({ id, name, owner, minted_by: s.acct.id, created: '2026-11-17 16:00:00', last_used: '', revoked: null });
+			if ((scope as McpScopeRef[]).length) MCP_SCOPES[id] = scope as McpScopeRef[];
 			return [201, { id, token: 'tgmcp_standin_' + id + '_shown_once' }];
 		}
 		// Moving a token to another owner is a superadmin's alone.
@@ -1581,11 +1694,23 @@ export function adminApi(method: string, p: string, body, persona: Persona): [nu
 			// It keeps working, and keeps who minted it.
 			t.owner = body.owner_id; return [204, null];
 		}
-		// A revoked token can be renamed too; the name is cut to 64.
+		// A revoked token can be renamed too; the name is cut to 64. The
+		// name, the scope or both change; the scope is replaced whole.
 		if (!m[2]) {
-			const name = String(body.name ?? '').trim().slice(0, 64);
-			if (!name) return [400, { error: 'bad_request', message: 'A name is required.', field: 'name' }];
-			t.name = name; return [204, null];
+			if (body.name === undefined && body.scope === undefined) return [400, { error: 'bad_request', message: 'A name or a scope is required.', field: 'name' }];
+			// A name is checked only when one is sent: a scope alone may
+			// be written to a token that has none.
+			const name = body.name === undefined ? t.name : String(body.name).trim().slice(0, 64);
+			if (body.name !== undefined && !name) return [400, { error: 'bad_request', message: 'A name is required.', field: 'name' }];
+			let scope: McpScopeRef[] | undefined;
+			if (body.scope !== undefined) {
+				const [st, out] = checkMcpScope(s, body.scope, t.owner, MCP_SCOPES[t.id] ?? []);
+				if (st !== 200) return [st, out];
+				scope = out as McpScopeRef[];
+			}
+			t.name = name;
+			if (scope) MCP_SCOPES[t.id] = scope;
+			return [204, null];
 		}
 		t.revoked = '2026-11-17 16:00:00'; return [204, null];
 	}
@@ -1762,7 +1887,8 @@ export function liveChange(kind: string, b: { chat_id?: number; message_id?: num
 // Whether a persona may see an event (web-live.md section 3).
 export function liveVisible(persona: Persona, e: { kind: string; chat_id?: number; user_id?: number; bot_id?: number }): boolean {
 	const s = scopeOf(persona);
-	if (s.role === 'public') return false;
+	// Signed out: only the chat events of exposed groups.
+	if (s.role === 'public') return (e.kind.startsWith('message.') || e.kind === 'file.stored') && e.chat_id !== undefined && exposedGroup(e.chat_id);
 	if (e.bot_id !== undefined) return botsFor(persona).some((b) => b.id === e.bot_id);
 	if (e.chat_id !== undefined) {
 		if (e.chat_id < 0) { const g = getGroup(e.chat_id); return !!g && s.group(g); }
@@ -1770,6 +1896,11 @@ export function liveVisible(persona: Persona, e: { kind: string; chat_id?: numbe
 	}
 	if (e.user_id !== undefined) { const u = getUser(e.user_id); return !!u && s.user(u); }
 	return true;
+}
+
+// Whether a group is exposed, for the signed-out live stream.
+export function exposedGroup(id: number): boolean {
+	return id < 0 && !!getGroup(id)?.exposed;
 }
 
 // A group the persona may see, for the pin endpoint.

@@ -102,7 +102,7 @@ change.
 | 404 | `not_found` | Unknown file or user id, or no such endpoint. |
 | 405 | `method_not_allowed` | The path exists under another method; `Allow` lists them. |
 | 409 | `not_a_contact`, `unsupported` | The operation does not apply to this user as they are (see the endpoint). |
-| 410 | `gone` | The file is gone from Telegram or not accessible to the account. |
+| 410 | `gone`, `generated` | The file is gone from Telegram or not accessible to the account; `generated`: the file is a still the daemon took from a stored video, which Telegram never had. |
 | 413 | `too_large` | Request body over 64 KiB. The connection is closed. |
 | 416 | `bad_range` | A fetch's `offset` is at or past the end of the file. |
 | 429 | `rate_limited`, `flood_wait` | The daemon's own limit for the operation, or Telegram's flood wait. Comes with `Retry-After` (seconds). Not retried by the daemon. |
@@ -124,7 +124,11 @@ answers at once in every state, also while the client is not
 authorized.
 
     200 {"tdlib": "ready", "since": 1763400000,
-         "account": {"user_id": 7000000001}}
+         "account": {"user_id": 7000000001},
+         "store": {"cloned": 5120, "copied": 3, "skipped": 41,
+                   "replaced": 1, "failed": 0},
+         "db": {"retries": 12, "given_up": 0, "failing_since": 0,
+                "serial_queue": 3}}
 
 - `tdlib`: `ready` while the client is authorized and not closing,
   exactly when the operations that need Telegram are sent; `waiting`
@@ -137,6 +141,21 @@ authorized.
   id (from `getMe` once the client is authorized). Null until then,
   that is before login and in the moment between authorization and
   TDLib's answer; it stays set once known.
+- `store`: how the daemon has written blobs since it started
+  (design/storage-cache.md section 13.1): `cloned` shared TDLib's
+  extents (FICLONE), `copied` copied the bytes, `skipped` found a blob
+  of the right size there already, `failed` did not store. `replaced`
+  counts the cloned or copied ones that replaced a blob of another
+  size. On a store that shares a filesystem and mount with TDLib's
+  files directory, `copied` should stay near 0.
+- `db`: the database writers. `retries` counts the waits for an
+  unavailable database since the daemon started (`TG_DB_RETRY`: a job
+  whose database is gone waits and retries instead of being dropped),
+  `given_up` the calls that stopped waiting because the daemon was
+  stopping (`TG_STOP_DB_WAIT_SECS`), and `failing_since` is the unix
+  time the current spell of failures began, 0 while the database
+  answers. `serial_queue` is the number of write jobs queued and not
+  yet started; it grows while the database is away.
 
 Tests: `status_api_test` (in `CMakeLists.txt`) serves this route over a
 real listener on loopback with a stand-in for the client's state.
@@ -169,8 +188,10 @@ A file's cache state.
 - `has_unique_id`: TDLib's `remote.unique_id` is recorded for the row.
 - `fetchable`: whether asking for a fetch can succeed: false for a
   file found gone from Telegram within the last hour (a fetch would be
-  answered 410 at once), true otherwise. Every row keeps its
-  `tg_file_id`, so any other file may be fetched.
+  answered 410 at once) and for a still generated from a stored video
+  (`tg_file_id` `generated:<sha256>`, answered 410 `generated`), true
+  otherwise. Every other row keeps its `tg_file_id`, so any other file
+  may be fetched.
 - `accessed_at`: the file's last recorded use.
 
 Errors: 400 bad id, 404 unknown file.
@@ -237,7 +258,8 @@ into TDLib's cache and the answer says where it is:
       "size": 2147483648
     }
 
-- `path`: TDLib's file, absolute, always under
+- `path`: TDLib's file, absolute and canonical, always under TDLib's
+  files directory: `TG_TDLIB_FILES_DIR` when set, else
   `/workspace/<TG_DATA_DIR>/tdlib/` (the daemon checks; a client should
   check again before opening it). Every container mounts the
   repository at `/workspace`, so the web opens the same path.
@@ -271,6 +293,12 @@ How it works, and its limits:
   the chat no longer accessible) is answered 410 for an hour without
   asking Telegram again, and `GET /v1/files/{id}` says
   `"fetchable": false` meanwhile.
+- A still the daemon generated from a stored video
+  (docs/design/message-types.md section 4.3) is not on Telegram: when
+  its blob is in the store it is answered `stored` like any other
+  file, else 410 `generated` without asking Telegram (its message's
+  sources would carry the message's own Telegram thumbnail, if any,
+  never these bytes). The stills pass generates an evicted one again.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -280,7 +308,8 @@ How it works, and its limits:
 | `TG_FETCH_IDLE_SECS` | 900 | A partial file not asked for this long is deleted from TDLib's cache. |
 
 Errors: 400 bad id or body, 404 unknown file, 410 gone from Telegram
-or not accessible, 416 `offset` past the end of a big file, 503 too
+or not accessible (`gone`) or a generated still not in the store
+(`generated`), 416 `offset` past the end of a big file, 503 too
 many fetches, TDLib not authorized or Telegram asking to wait (with
 `Retry-After`), 504 timed out, 500 the downloaded file could not be
 stored.
@@ -338,7 +367,10 @@ section 9).
     dry run, that each would evict. Retention goes first; the cap
     phase counts only what is left after it.
   - `bytes_before`, `bytes_after`: the stored bytes when the sweep
-    started and when it ended (in a dry run, what would be left).
+    started and when it ended (in a dry run, what would be left). A
+    short sweep, one that did not pause between batches, works
+    `bytes_after` out from `bytes_before` and what it evicted, so it
+    leaves out files stored while it ran; a longer one reads it again.
   - `kept`: files the guard kept because they were accessed or stored
     again while the sweep ran (always 0 in a dry run).
   - `missing_blobs`: evicted files whose blob was already gone, which
@@ -738,7 +770,8 @@ are query parameters.
       "total": 3,
       "photos": [
         {"photo_id": "5123456789012345678", "date": 1700000000,
-         "file_id": 123456, "is_current": true, "animated": false}
+         "file_id": 123456, "video_file_id": null, "is_current": true,
+         "animated": false}
       ]
     }
 
@@ -751,7 +784,14 @@ For each photo the daemon records, never twice:
 - a `telegram_user_hist_profile_photo` row dated with the photo's own
   date, unless the history has a row for that file already; a row
   dated later than the photo's own date (dated by when the daemon saw
-  the photo) takes the photo's date.
+  the photo) takes the photo's date;
+- for an animated photo, its MPEG-4 video (the big animation, else the
+  small one) in `telegram_files` (`video_file_id`, file_type `video`),
+  metadata only like the still, and the history row's `video_file_id`
+  (migration 000051). The video is fetched like the still, through the
+  same history source by its own unique id. A user's or a group's full
+  info showing an animated current photo links its video the same way
+  when the history already has a row for that still.
 
 `photo_id` is TDLib's photo id as a string; `is_current` marks the
 user's current photo. A history photo whose bytes are not stored can be

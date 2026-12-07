@@ -146,6 +146,8 @@ export interface paths {
          *     To resume, reconnect with the last seq seen, as `last` or as the Last-Event-ID header the browser sends on its own reconnect (the header wins). Recent events are kept, so a short disconnect loses nothing; a longer one, or one across a restart of the daemon, starts with a resync.
          *
          *     Topics: `chat:<chat_id>` (message.new, message.edited, message.deleted and file.stored of one chat), `messages` (the same for every chat the viewer may see), `user:<id>` (user.updated), `group:<chat_id>` (group.updated), `stats` (stats.changed) and `bots` (bot.updated, for the bots the viewer may see). Repeats count once; at most 2000 topics, and the request line may run to tens of kilobytes. Kinds may be added; a client skips kinds it does not know.
+         *
+         *     Signed out: a visitor reading the public chat of an exposed group (MCP exposure) may open a stream without a session, for `chat:<chat_id>` topics of exposed groups only, at most 4 per stream (WEBAPI_LIVE_PUBLIC_TOPICS). Any other topic, a group that is not exposed or does not exist, or more chats than that answer 401 unauthenticated alike, as the chat window answers a visitor. Such a stream differs from a signed-in one: its frames carry no `id:` line and its events no seq (no resuming: `last` and Last-Event-ID are ignored and every stream starts with a `resync`, whose `refetch_interval` is the least number of seconds the client leaves between two refetches of a chat window); file.stored carries no file_id; the `retry:` is longer and varies per stream. A group withdrawn from exposure ends the stream with a session event of reason scope_changed, never revoked. Visitors' streams have caps of their own, apart from the signed-in ones, which keep their slots when the visitors' are taken: in all, per client address (an IPv4 address or an IPv6 /64) and opens per address per minute; a refused visitor gets 503 unavailable with Retry-After and should then refetch its chat every 30 seconds at most, not poll the tail.
          */
         get: operations["getEvents"];
         put?: never;
@@ -223,6 +225,8 @@ export interface paths {
          *
          *     Visibility: a group the viewer's scope sees, or any exposed group (MCP exposure), whose chat is public; a private chat to a viewer that sees private messages. A signed-out visitor may read the chats of exposed groups and gets 401 for anything else, whether it exists or not; a signed-in viewer gets 404 for what it may not see. A reply quotes a message of another chat only when the viewer sees that chat (reply_to.chat_id names it); otherwise reply_to is null. Senders are shown in full (counts, contact name) only to viewers that see all users.
          *
+         *     A signed-out visitor's window is answered from a cache shared by every visitor, keyed by the chat and the query, so it may be up to WEBAPI_LIVE_PUBLIC_CACHE_SECS (2 by default) old; while one is being read, the visitors asking for the same window wait for that read instead of starting their own.
+         *
          *     Recheck: serving a window also asks the daemon, in the background, to read that stretch of the chat from Telegram again (POST /v1/chats/{chat_id}/recheck), so messages, edits and deletions the logger missed are stored and arrive as the usual live events. The answer never waits for it, and nothing in it says whether one was asked. A window without before, after, around or after_ts is the newest stretch, asked at most once a minute per chat; any other is the stretch around its anchor, asked at most once an hour per chat and anchor. The requests of all signed-out visitors together share one budget, which keeps its last part for newest stretches (webapi/README, "Recheck"). The chat and message pages ask the same way.
          */
         get: operations["getChatMessages"];
@@ -265,7 +269,7 @@ export interface paths {
          * Advanced search over one entity
          * @description The advanced search of web/docs/search-api.md: a flat chain of conditions over the entity's field registry, sorted and paged, with the rows as arrays aligned to `cols`. The same parameters and the same answer as the Drogon web's GET /v1/search/{entity}, which it ports; it is under /api/ like the rest of this service, while the Drogon pages keep calling their own until they move here.
          *
-         *     Everything is read through the request scope. Private messages do not exist (404) for a viewer who may not see private chats. The other entities' rows are limited in the query itself, so rows, totals and estimates count only what the viewer may see: a member sees the users of its visible groups by id, name, username, type and photo only (`fields` and `cols` shrink to those), and the files and messages of its visible groups. A total is the storage engine's estimate of a whole table (total_exact false) only for a viewer who sees that whole table.
+         *     Everything is read through the request scope. Private messages do not exist (404) for a viewer who may not see private chats. The other entities' rows are limited in the query itself, so rows, totals and estimates count only what the viewer may see: a member sees the users of its visible groups by id, name, username, type and photo only (`fields` and `cols` shrink to those), and the files and messages of its visible groups. A total is the storage engine's estimate of a whole table (total_exact false) only for a viewer who sees that whole table, and only when counting it failed. Group messages without conditions are counted by their groups' message counts, exactly, for every viewer.
          *
          *     String cells are HTML-escaped, as Drogon sends them; photo cells are /files/<token> URLs, or "" for none.
          */
@@ -1200,6 +1204,8 @@ export interface paths {
         /**
          * Create an MCP bearer token
          * @description For viewers holding mcp_tokens: superadmins, admins, and members given it; anyone else gets 404. The token (tgmcp_ and 64 hex digits) is in this answer only; it is stored as its SHA-256 and in no log or audit row. The name, 1 to 64 characters after trimming, tells tokens apart. owner_id names the account that will own it, one of McpTokensProps.owners (the viewer when left out): a superadmin mints for any active account that may hold tokens, an admin for itself or an active member it manages that holds mcp_tokens, a member only for itself; any other owner_id is 400 bad_request. The token is always minted by the viewer, which stays the account its requests are attributed to (minted_by): disabling that account disables the token. Audited as mcp_token_create, with the name, and owner_set.
+         *
+         *     scope narrows what the token reads (McpScopeWrite; left out or empty, it reads every exposed group). It is checked as renameMcpToken checks it and, when not empty, audited as mcp_token_scope as well.
          */
         post: operations["createMcpToken"];
         delete?: never;
@@ -1222,8 +1228,10 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Rename an MCP bearer token
-         * @description For whoever manages the token (see revokeMcpToken); a token the viewer does not manage is 404 like an unknown one. The name is trimmed and cut to 64 characters and must not end up empty (400 bad_request). A revoked token can be renamed too. An unchanged name answers 204 and audits nothing; a change is audited as mcp_token_rename, with the old and the new name.
+         * Rename an MCP bearer token, or set its scope
+         * @description For whoever manages the token (see revokeMcpToken); a token the viewer does not manage is 404 like an unknown one. The body carries name, scope or both; with neither it is 400 bad_request. The name is trimmed and cut to 64 characters and must not end up empty (400 bad_request). A revoked token can be renamed too. An unchanged name answers 204 and audits nothing; a change is audited as mcp_token_rename, with the old and the new name.
+         *
+         *     scope replaces the token's scope as a whole (McpScopeWrite; an empty list makes it read every exposed group again). An entry of an unknown kind, with an id of the wrong sign, naming a federation that does not exist, a group the viewer cannot see (unless the token already holds that entry: it is kept as it is, so a form sending the whole scope back saves) or an unknown user, or more than 200 entries, is 400 bad_request, and nothing is changed. A private entry is written only by a superadmin, on a token owned by a superadmin or without an owner record; anyone else is 403 forbidden, so an admin editing a token that still holds an inactive private entry drops it to save. An unchanged scope audits nothing; a change is audited as mcp_token_scope, with the entries written. The scope is applied from the token's next request on.
          */
         patch: operations["renameMcpToken"];
         trace?: never;
@@ -1285,7 +1293,7 @@ export interface paths {
          * One MCP message (JSON-RPC 2.0)
          * @description The Model Context Protocol endpoint, read-only, for language model clients (web/docs/mcp.md). The body is one JSON-RPC 2.0 message: a request of initialize, ping, tools/list or tools/call, or a notification. The transport is Streamable HTTP in its minimal form: every answer is one application/json body, there is no SSE stream and no session (no Mcp-Session-Id). Protocol 2025-06-18; 2025-03-26 is accepted.
          *
-         *     The tools read only the groups an administrator put on the exposure list (telegram_public_groups); the user tools describe accounts and are not limited to it. A tool's failure the caller can fix (a bad filter, an unknown id) is a result with isError true; a malformed call is a JSON-RPC error. Both are answered with 200, and so is a body that is empty or not JSON (error -32700).
+         *     The tools read only the groups an administrator put on the exposure list (telegram_public_groups), narrowed by the token's scope when it has one (McpScopeEntry); a superadmin's token may also be given private chats, which the message tools then read when named by their id. The user tools describe accounts and are limited by neither. A tool's failure the caller can fix (a bad filter, an unknown id) is a result with isError true; a malformed call is a JSON-RPC error. Both are answered with 200, and so is a body that is empty or not JSON (error -32700).
          *
          *     Authenticated by an MCP bearer token (tgmcp_ and 64 hex digits, made in the MCP administration), in the Authorization header or, for clients that can only be given a URL, in the key query parameter; the header wins. No session cookie and no CSRF token. A refusal is a JSON-RPC error with a null id and no WWW-Authenticate header, on purpose (web/docs/mcp.md).
          */
@@ -1326,7 +1334,7 @@ export interface paths {
         };
         /**
          * A user's profile photos, the current one first
-         * @description The user's profile photos for the user page's photo carousel, at most 500: the current photo (telegram_users.profile_photo_file_id) first, then the ones the history records (telegram_user_hist_profile_photo) newest first, each file once (its newest entry); the photo removals are left out. Opening the user page has the daemon add the photos Telegram lists and the history lacks, in the background, so a later answer may hold more. Each item's id is the photo_id of its photo change in the user's history (HistoryEntry), so the timeline can open the carousel at that photo; the current photo is item 0 when the history has no entry for its file. current_id is the current photo's item, the first, or null when the user has no photo. A photo whose bytes are not stored has a URL all the same when the viewer may have files fetched from Telegram (see url). The same access as the history: only for a viewer who sees users in full; to a member, as for a user the viewer may not see or the logger never saw, it is 404.
+         * @description The user's profile photos for the user page's photo carousel, at most 500: the current photo (telegram_users.profile_photo_file_id) first, then the ones the history records (telegram_user_hist_profile_photo) newest first, each file once (its newest entry); the photo removals are left out. Opening the user page has the daemon add the photos Telegram lists and the history lacks, in the background, so a later answer may hold more. Each item's id is the photo_id of its photo change in the user's history (HistoryEntry), so the timeline can open the carousel at that photo; the current photo is item 0 when the history has no entry for its file. current_id is the current photo's item, the first, or null when the user has no photo. A photo whose bytes are not stored has a URL all the same when the viewer may have files fetched from Telegram (see url). An animated photo also has its video (video_url), for the carousel to play with the still as its poster. The same access as the history: only for a viewer who sees users in full; to a member, as for a user the viewer may not see or the logger never saw, it is 404.
          */
         get: operations["getUserPhotos"];
         put?: never;
@@ -1406,7 +1414,7 @@ export interface paths {
         };
         /**
          * A group's photos, the current one first
-         * @description The group's photos for the group page's photo carousel, as getUserPhotos answers for a user: the current photo (telegram_groups.photo_file_id) first, then the ones the history records (telegram_group_hist_photo) newest first, each file once, at most 500, the removals left out; opening the group page has the daemon add the photos Telegram has that the history lacks. Each item's id is the photo_id of its photo change in the group's history (GroupHistoryEntry), 0 for a current photo the history has no entry for. current_id is the first item's, or null when the group has no photo. For a group the viewer sees, as the group page and its history; any other, a group hidden from an admin included, is 404. Not public, not even for an exposed group.
+         * @description The group's photos for the group page's photo carousel, as getUserPhotos answers for a user: the current photo (telegram_groups.photo_file_id) first, then the ones the history records (telegram_group_hist_photo) newest first, each file once, at most 500, the removals left out; opening the group page has the daemon add the photos Telegram has that the history lacks. Each item's id is the photo_id of its photo change in the group's history (GroupHistoryEntry), 0 for a current photo the history has no entry for. current_id is the first item's, or null when the group has no photo. An animated photo also has its video (video_url), as for a user. For a group the viewer sees, as the group page and its history; any other, a group hidden from an admin included, is 404. Not public, not even for an exposed group.
          */
         get: operations["getGroupPhotos"];
         put?: never;
@@ -1780,7 +1788,7 @@ export interface components {
         LiveEvent: {
             /**
              * Format: int64
-             * @description Grows with each event and is the frame's id; compare, do not compute with it. Absent on a session event.
+             * @description Grows with each event and is the frame's id; compare, do not compute with it. Absent on a session event, and on every event of a signed-out stream.
              */
             seq?: number;
             /**
@@ -1805,9 +1813,11 @@ export interface components {
             user_id?: number;
             /**
              * Format: int64
-             * @description file.stored.
+             * @description file.stored; absent on a signed-out stream.
              */
             file_id?: number;
+            /** @description The first resync of a signed-out stream: the least number of seconds between two refetches of a chat window the client asks for on the stream's events (they are answered from a shared cache, WEBAPI_LIVE_PUBLIC_REFETCH_SECS). */
+            refetch_interval?: number;
             /**
              * Format: int64
              * @description bot.updated: a bot the viewer may see was added, changed (its status, name, enabled state or identity) or removed; at most 5 seconds late. To admins and superadmins; a member with forward refetches its bots itself.
@@ -2017,6 +2027,13 @@ export interface components {
              * @description The picture's file id (telegram_files).
              */
             file_id: number | null;
+            /** @description The photo's video, for an animated photo: a /files/<token> URL of its MPEG-4 file, served as url is (opening it fetches a video the store does not hold from Telegram, when the viewer may have it fetched). url stays the still, the video's poster. null when the photo has no video recorded (a still photo, or one recorded before the archive kept videos) or when the video cannot be served. */
+            video_url: string | null;
+            /**
+             * Format: int64
+             * @description The video's file id (telegram_files), or null when the photo has no video recorded.
+             */
+            video_file_id: number | null;
         };
         UserHistoryPage: {
             entries: components["schemas"]["HistoryEntry"][];
@@ -2130,7 +2147,7 @@ export interface components {
             rows: (string | number | boolean | components["schemas"]["SearchParty"])[][];
             /** Format: int64 */
             total: number;
-            /** @description false when total is an estimate: the table's row estimate for a viewer who sees the whole table and gave no condition, or, when counting ran out of time, what the page proves (offset plus its rows, plus one when it is full). */
+            /** @description false when total is an estimate: when counting ran out of time, the table's row estimate for a viewer who sees the whole table and gave no condition, or else what the page proves (offset plus its rows, plus one when it is full). */
             total_exact: boolean;
             limit: number;
             offset: number;
@@ -2152,7 +2169,7 @@ export interface components {
             /** @enum {string} */
             used: "engine" | "mysql";
             /**
-             * @description Why MySQL answered a search with full-text conditions: asked (engine=mysql), unavailable (the engine fails or is down), timeout (it took too long), behind (the index is behind the archive), too_many_hits (a condition matches more rows than can be listed). Absent when the engine answered or there was nothing for it to answer.
+             * @description Why MySQL answered a search with full-text conditions: asked (engine=mysql), unavailable (the engine fails or is down), timeout (it took too long), behind (the index is behind the archive), too_many_hits (a condition, or all of them together, match more rows than can be listed). Absent when the engine answered or there was nothing for it to answer.
              * @enum {string}
              */
             fallback?: "asked" | "unavailable" | "timeout" | "behind" | "too_many_hits";
@@ -2225,7 +2242,7 @@ export interface components {
             sha256?: string | null;
             /** @description The /files/<token> URL when the bytes are stored, or fetchable and under the store's per-file cap, else null (a big unstored file, fetched through fetch; an unstored file the viewer may not have fetched; or fetching from Telegram is off). */
             url: string | null;
-            /** @description An image to show for the file, a /files/<token> URL of stored bytes only, so a list never fetches: the same URL for a stored photo, .webp sticker or thumbnail; for a video, animation, video note or video (.webm) sticker, stored or not, the stored cover, else the stored Telegram thumbnail, of a message the viewer sees that carried it (never the video's own URL); else null. An animated (.tgs) sticker has none. */
+            /** @description An image to show for the file, a /files/<token> URL of stored bytes only, so a list never fetches: the same URL for a stored photo, .webp sticker or thumbnail; for a video, animation, video note or video (.webm) sticker, stored or not, the stored cover, else the stored Telegram thumbnail, of a message the viewer sees that carried it; without one, the stored picture a message the viewer sees shows it with where it plays a role there: a rich block's thumbnail at its position, an animated chat photo's still photo, a video link preview's cover, else the preview's photo (never the video's own URL); else a still the daemon generated from the stored video; else null. An animated (.tgs) sticker has none. */
             thumb: string | null;
             /** @description A video's, animation's, video note's or video sticker's blurred preview (TDLib's minithumbnail) as a data: URL (a JPEG), when a message the viewer sees that carried it records one; absent otherwise. For a placeholder while thumb is null or loading. */
             minithumb?: string;
@@ -2276,6 +2293,7 @@ export interface components {
             content_type: components["schemas"]["ContentType"];
             snippet: string;
             forwarded: string | null;
+            /** @description The message was edited: it has an edit date, or earlier versions without one (edits the server hid, which come with no edit date). The message lists' is_edited filter counts the same messages. */
             edited: boolean;
             deleted_at: string | null;
             /** @description Present and true when the deletion was found by a recheck against Telegram (the message was gone from the stretch Telegram returned) rather than seen as it happened; then deleted_at is when the recheck found it. Absent otherwise. */
@@ -2283,9 +2301,12 @@ export interface components {
             /** @description A service message's action (chat_add_members, pin_message, ...; docs/design/message-types.md section 4.2.3), as MessageExtra.service_type gives it, so a list can label the row; null for every other row. Always sent by the message lists; optional for the message page, which gives it as MessageExtra does. */
             service_type?: string | null;
         };
-        /** @description A version of a message before an edit, from `at` until the next version (or the message as it is). */
+        /** @description A version of a message before an edit, from `at` until the next version (or the message as it is). A message whose edits the server hid has versions but no edit time (edited_at null). */
         Edit: {
+            /** @description When the version began: the message's date for the first, the edit date for one an edit with a date brought in, and for one an edit the server hid brought in (no date given) when the logger saw it: when the version before it was replaced. */
             at: string;
+            /** @description True when `at` is when the logger saw the version (an edit the server hid brought it in) rather than a date Telegram gave; absent otherwise. */
+            observed?: boolean;
             text: string;
             /** @description The version's formatting; [] for plain text. */
             entities: components["schemas"]["TextEntity"][];
@@ -2788,7 +2809,7 @@ export interface components {
             anonymous: boolean;
             /** @description More than one option may be chosen. */
             multiple: boolean;
-            /** @description Closed, or past its close_date: Telegram does not always send the update that closes a poll whose time ran out. */
+            /** @description Closed, or past its close_date: the logger learns of a close only when it reads the poll's message again, so the stored poll can still be open after its time ran out (see results_missing). */
             closed: boolean;
             total_voters: number;
             /** @description When it closes or closed, if a date was set. */
@@ -2806,6 +2827,10 @@ export interface components {
                 correct: boolean;
             }[];
             options_total: number;
+            /** @description The options' voters and percent are not known: Telegram hides an open poll's per-option results from an account that has not voted, so the poll counted voters (total_voters above 0) but has 0 on every option still in it. Show the options without counts or percentages, not as 0%. */
+            counts_hidden: boolean;
+            /** @description Shown closed by its close_date alone: the poll is stored open, so its final results were not recorded (yet); the results given are the last ones seen while it was open. */
+            results_missing: boolean;
         };
         /** @description A checklist; its title is the message text. */
         ChecklistDetail: {
@@ -3072,6 +3097,7 @@ export interface components {
                 snippet: string;
             } | null;
             edits: components["schemas"]["Edit"][];
+            /** @description The last edit's date; null for a message never edited, and for one whose edits the server hid (it has edits but no edit time). */
             edited_at: string | null;
             media: (components["schemas"]["MediaDetail"] & {
                 /** Format: int64 */
@@ -3154,6 +3180,7 @@ export interface components {
             } | null;
             forward: string | null;
             edits: components["schemas"]["Edit"][];
+            /** @description The last edit's date; null for a message never edited, and for one whose edits the server hid (it has edits but no edit time). */
             edited_at: string | null;
             deleted_at: string | null;
             /** @description Present and true when the deletion was found by a recheck against Telegram (the message was gone from the stretch Telegram returned) rather than seen as it happened; then deleted_at is when the recheck found it. Absent otherwise; an album message has it when all its items were deleted and one of them was found so. */
@@ -3293,7 +3320,7 @@ export interface components {
              * @description Everything in the archive; full-access viewers only.
              */
             archive_total?: number;
-            /** @description False when total is an estimate (a count that ran out of time, or the table's row estimate, as group_messages without conditions): show it as "about". Always sent by the service. */
+            /** @description False when total is an estimate (a count that ran out of time): show it as "about". Always sent by the service. */
             total_exact: boolean;
             error?: components["schemas"]["ListError"];
             /** @description The users, groups and message lists: the search fields the viewer may filter by, with their operators and whether they sort (a member's users only by id, name, username, type and photo). Absent on the files list. */
@@ -3535,7 +3562,7 @@ export interface components {
         /** @description The Files tab of an exposed group for a viewer whose scope does not see the group (getGroupFiles): the public group page's props (GroupPublicProps, public true), with no admins, history or posters, and the first page of its files beside them. */
         GroupFilesPublicProps: components["schemas"]["GroupPublicProps"] & components["schemas"]["GroupFilesPage"];
         GroupFilesPage: {
-            /** @description The kinds the group's messages carry, in the order of the enum, for the sub tabs; a kind it has none of is left out. When counting them takes too long (a large group), every kind is listed with a null count, as which are present is not known then. Counts are kept about two minutes. */
+            /** @description The kinds the group's messages carry, in the order of the enum, for the sub tabs; a kind it has none of is left out. When counting them takes too long (a large group), every kind is listed with a null count, as which are present is not known then, and the group is counted in the background: for the next ten minutes it answers null counts at once, then the background count's answer, kept ten minutes. Counts are kept about two minutes otherwise. */
             kinds: components["schemas"]["FileKindCount"][];
             /**
              * @description The kind listed.
@@ -4289,12 +4316,15 @@ export interface components {
          * @description The tokens the viewer manages, newest first: a superadmin's are every token, an admin's its own and those of the members it manages, a member's its own (createMcpToken). owners is who the viewer may mint for and, with can_transfer, transfer to: for a superadmin every active account that may hold tokens (a superadmin, an admin, or a member holding mcp_tokens), for an admin itself and the active members it manages that hold mcp_tokens, for a member itself. can_transfer is true for superadmins only (transferMcpToken).
          *
          *     A token's owner is the owning account, with its role and whether it is active; a token without an owner record counts as the superadmins' and is answered as shared (owner id 0, named "Shared", active). minted_by is the account that minted it, which its requests are attributed to: when that account is disabled the token stops working, whoever owns it.
+         *
+         *     A token's scope is what it reads (McpScopeEntry), empty for every exposed group. scope_options is what the token form may offer: the federations the viewer can see, the exposed groups the viewer can see, and private, true for a superadmin (who may give a private chat to a token a superadmin owns, or one without an owner record).
          */
         McpTokensProps: {
             tokens: {
                 /** Format: int64 */
                 id: number;
                 name: string;
+                scope: components["schemas"]["McpScopeEntry"][];
                 owner: components["schemas"]["FwdPerson"];
                 minted_by: components["schemas"]["FwdPerson"];
                 created: string;
@@ -4303,7 +4333,39 @@ export interface components {
             }[];
             owners: components["schemas"]["FwdPerson"][];
             can_transfer: boolean;
+            scope_options: {
+                /** @description The federations the viewer can see, by the rule of hidden_from_viewer scope entries: a federation that has at least one group, exposed or not, and none the viewer sees is left out (for Default, the groups in no other federation); one with no group stays. A new entry for a federation left out is refused with 400 bad_request, one a token already holds is kept (decisions/2026-11-22-mcp-scope-federation-options.md). */
+                federations: components["schemas"]["FedRef"][];
+                /** @description The exposed groups the viewer can see, by title. */
+                groups: components["schemas"]["FedRef"][];
+                private: boolean;
+            };
         };
+        /**
+         * @description federation (a federation's id, 0 for Default), group (a group's negative chat id) or private (a one-to-one chat: the peer user's id).
+         * @enum {string}
+         */
+        McpScopeKind: "federation" | "group" | "private";
+        /** @description A token's scope as written: each entry once, at most 200 (decisions/2026-11-20-mcp-token-scope.md). */
+        McpScopeWrite: {
+            kind: components["schemas"]["McpScopeKind"];
+            /** Format: int64 */
+            id: number;
+        }[];
+        /** @description One entry of a token's scope, federations first, then groups, then private chats, each by id. name is the federation's name, the group's title or the user's name ("" when it no longer exists). active is whether the entry reaches anything now: a federation that exists, a group exposed to MCP, a private chat of a known user on a token whose owner is a superadmin (or that has no owner record); on a token a member or an admin owns, also only within what its owner sees on the web: for a member a group granted to it, a federation holding a granted group; for an admin a group not hidden from it, a federation with an exposed group not hidden from it (decisions/2026-11-21-mcp-token-owner-grants.md, 2026-11-22-mcp-token-owner-view.md). An inactive entry is kept and reaches nothing; a token whose entries are all inactive reads nothing, never every exposed group. An entry for a group the viewer cannot see, or for a federation that has at least one group, exposed or not, and none the viewer can see (for Default, the groups in no other federation), tells the viewer nothing: name "", active null and inactive_reason hidden_from_viewer, whatever it reaches and whatever the groups' exposure (decisions/2026-11-22-mcp-scope-hidden-entries.md). A federation with no group at all, or a deleted one, shows its real state. Such an entry may or may not reach something, so a token counts as reading nothing only when every entry's active is false. inactive_reason says why an entry is inactive, null when it is active. */
+        McpScopeEntry: {
+            kind: components["schemas"]["McpScopeKind"];
+            /** Format: int64 */
+            id: number;
+            name: string;
+            active: boolean | null;
+            inactive_reason: components["schemas"]["McpScopeInactiveReason"];
+        };
+        /**
+         * @description Why a scope entry reaches nothing, or why the viewer is not told, the first that applies: hidden_from_viewer, a group the viewer cannot see, or a federation that has at least one group, exposed or not, and none the viewer can see (active is null: the viewer is not told whether it reaches anything); not_exposed, a group not exposed to MCP; federation_deleted, a federation that no longer exists; private_not_superadmin, a private chat on a token whose owner is not a superadmin; user_unknown, a private chat with a user the archive no longer knows; outside_owner_grants, an entry of a member's or an admin's token that reaches no group its owner sees on the web (outside a member's grants, or hidden from an admin). null for an active entry.
+         * @enum {string|null}
+         */
+        McpScopeInactiveReason: "hidden_from_viewer" | "not_exposed" | "federation_deleted" | "private_not_superadmin" | "user_unknown" | "outside_owner_grants" | null;
         /** @description A JSON-RPC 2.0 request (with an id) or notification (without). The methods answered are initialize, ping, tools/list and tools/call ({name, arguments}); tools/list describes each tool's arguments. */
         McpMessage: {
             /** @enum {string} */
@@ -4858,11 +4920,11 @@ export interface operations {
             query: {
                 /** @description Comma-separated topics, e.g. chat:-1001234567890,user:42,messages,stats. */
                 topics: string;
-                /** @description The last seq the client has seen; without it the stream starts from now. */
+                /** @description The last seq the client has seen; without it the stream starts from now. Ignored on a signed-out stream. */
                 last?: number;
             };
             header?: {
-                /** @description Set by the browser's EventSource on its own reconnect; wins over last. A value that is not a seq resumes nothing (a resync). */
+                /** @description Set by the browser's EventSource on its own reconnect; wins over last. A value that is not a seq resumes nothing (a resync). Ignored on a signed-out stream. */
                 "Last-Event-ID"?: string;
             };
             path?: never;
@@ -4883,8 +4945,18 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthenticated"];
-            /** @description No stream: live updates are off or the daemon's stream is not connected (error live_off), too many streams are open (error unavailable), or the session could not be checked (error unavailable). The client polls meanwhile and tries again after Retry-After seconds. */
+            /** @description No valid session, and the topics are not ones a signed-out stream may have (error unauthenticated); a revoked session cookie is cleared. */
+            401: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            403: components["responses"]["Gate"];
+            /** @description No stream: live updates are off or the daemon's stream is not connected (error live_off), too many streams are open (error unavailable), or the session could not be checked (error unavailable). For a signed-out stream also: the visitors' streams in all or from this address are at their cap, or this address opened too many streams in the last minute (error unavailable). A signed-in client polls meanwhile; every client tries again after Retry-After seconds. */
             503: {
                 headers: {
                     "Cache-Control": components["headers"]["NoStore"];
@@ -6960,6 +7032,7 @@ export interface operations {
                     name: string;
                     /** Format: int64 */
                     owner_id?: number;
+                    scope?: components["schemas"]["McpScopeWrite"];
                 };
             };
         };
@@ -6979,7 +7052,15 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Csrf"];
+            /** @description The CSRF token is missing or wrong (error csrf), a gate is up, or the scope names a private chat the viewer may not give this token (error forbidden: the viewer is not a superadmin, or the token's owner is not one); message says which. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             404: components["responses"]["NotFound"];
         };
     };
@@ -6995,12 +7076,13 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    name: string;
+                    name?: string;
+                    scope?: components["schemas"]["McpScopeWrite"];
                 };
             };
         };
         responses: {
-            /** @description Renamed. */
+            /** @description Renamed, or its scope set. */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -7009,7 +7091,15 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Csrf"];
+            /** @description The CSRF token is missing or wrong (error csrf), a gate is up, or the scope names a private chat the viewer may not give this token (error forbidden: the viewer is not a superadmin, or the token's owner is not one); message says which. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             404: components["responses"]["NotFound"];
         };
     };

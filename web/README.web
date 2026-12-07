@@ -69,7 +69,10 @@ web_app) are created automatically on MySQL's first start, from the env/
 credentials, by docker/mysql/init/10-web-users.sh. There is no manual SQL
 step. The web migrations, which create the web-only tables, are applied by
 the container on every start (web_app owns tgloggerd_web, so it can run
-them; at run time it performs only DML).
+them; at run time it performs only DML). They follow the rules of
+migrations/README: numbered at merge time, dev's newest plus one, since a
+lower number merged after a higher one is skipped silently; and the same
+recovery when the container restarts because they cannot run.
 
 Change the WEB_DB_RO_PASSWORD / WEB_DB_APP_PASSWORD values (env/web-db-ro.env,
 env/web-db-app.env) before the first `docker compose up -d mysql`; they are
@@ -83,9 +86,11 @@ initialization: the tables do not exist until the daemon's migrations create
 them, and MySQL refuses a table-level GRANT on a missing table. So the daemon
 container applies docker/mysql/web-grants.sql after its migrations on every
 start, as MySQL root with MYSQL_ROOT_PASSWORD from env/mysql-root.env over TCP
-(the image's default root@'%'). GRANT only adds privileges, so later starts
-change nothing; migrate records the step in the web_grants_version table of
-the web database. If it fails (a root password in env/mysql-root.env that no
+(root@'%' as the image creates it, or root@TG_DB_CLIENT_HOST when that
+setting limits the accounts to the compose network). GRANT only adds
+privileges, so later starts change nothing; migrate records the step in the
+web_grants_version table of the web database. If it fails (a root password in
+env/mysql-root.env that no
 longer matches, root limited to localhost by MYSQL_ROOT_HOST), the daemon
 still starts and logs a warning, and those pages fail with "command denied"
 until the grants are applied. A new logger table the web writes to gets its
@@ -142,7 +147,12 @@ files). The web variables:
     TG_DATA_DIR            The daemon's data directory, from the shared
                            env/settings.env: big files fetched from Telegram
                            are served from <TG_DATA_DIR>/tdlib, and only
-                           from there.
+                           from there, when TG_TDLIB_FILES_DIR is empty.
+    TG_TDLIB_FILES_DIR     The daemon's TDLib files directory, from the
+                           shared env/settings.env: when set, big files
+                           fetched from Telegram are served from it, and
+                           only from there. Relative to the repository
+                           root, as for the daemon.
     TG_MAX_STORE_FILE_SIZE The daemon's per-file store cap, from the shared
                            env/settings.env: a request without a session may
                            only fetch files under it.
@@ -213,7 +223,8 @@ cookie is only sent over HTTPS. A minimal nginx server block:
     verified SHA-256 hex plus a sanitized extension), never from request
     input. A file fetched from Telegram is served from the path the
     daemon answers with, only after checking it resolves to a regular
-    file inside <TG_DATA_DIR>/tdlib.
+    file inside TDLib's files directory (TG_TDLIB_FILES_DIR, else
+    <TG_DATA_DIR>/tdlib).
 
 # Known limitations
 

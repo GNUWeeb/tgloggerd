@@ -138,9 +138,15 @@ FileFetcher::FileFetcher(DB &db, TDLib &tdlib, log_hd_t *l, Config cfg,
 {
 	if (cfg_.chunk == 0)
 		cfg_.chunk = 16ull << 20;
-	if (!cfg_.tdlib_dir.empty())
-		cfg_.tdlib_dir =
-			fs::absolute(cfg_.tdlib_dir).lexically_normal().string();
+	/* Canonical, as TDLib makes the directory and the paths it reports. */
+	if (!cfg_.tdlib_dir.empty()) {
+		std::error_code ec;
+		fs::path d = fs::weakly_canonical(fs::absolute(cfg_.tdlib_dir),
+						  ec);
+		cfg_.tdlib_dir = ec
+			? fs::absolute(cfg_.tdlib_dir).lexically_normal().string()
+			: d.lexically_normal().string();
+	}
 	while (cfg_.tdlib_dir.size() > 1 && cfg_.tdlib_dir.back() == '/')
 		cfg_.tdlib_dir.pop_back();
 }
@@ -252,7 +258,7 @@ std::optional<FileFetcher::Result> FileFetcher::storedCopy(const FetchRow &row)
 {
 	auto present = [this](const FetchRow &r) {
 		return r.on_disk && !r.sha256_hex.empty() &&
-		       blob_present_(r.sha256_hex, r.ext);
+		       blob_present_(r.sha256_hex, r.ext, r.file_size);
 	};
 	Result res;
 	res.stored = true;
@@ -371,6 +377,17 @@ FileFetcher::Result FileFetcher::fetch(uint64_t id, uint64_t offset,
 		throw InternalApi::Error::notFound("unknown file");
 	if (auto r = storedCopy(*row))
 		return *r;
+	/*
+	 * A still the daemon took from a stored video: Telegram never had
+	 * it. Its message's sources would hand over the message's own
+	 * Telegram thumbnail, if it has one now, and those bytes must not
+	 * land in this row.
+	 */
+	if (isGeneratedFileId(row->tg_file_id))
+		throw InternalApi::Error(410, "generated",
+					 "the file is a still generated from a"
+					 " stored video; it is not on Telegram"
+					 " and is generated again later");
 
 	bool fresh = false;
 	TDLib::TdObject file = resolveKnown(*row, deadline);

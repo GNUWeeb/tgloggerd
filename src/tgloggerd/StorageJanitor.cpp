@@ -3,6 +3,7 @@
  * Copyright (C) 2026 Alviro Iskandar Setiawan <alviro.iskandar@gnuweeb.org>
  */
 #include "StorageJanitor.hpp"
+#include "BlobPublish.hpp"
 #include "StoragePath.hpp"
 
 #include <algorithm>
@@ -161,6 +162,12 @@ bool StorageJanitor::evictOne(const EvictCandidate &c, bool dry_run, Sweep &s)
 		s.kept++;
 		return false;
 	}
+	if (c.generated && stills_fn_) {
+		if (stills_.size() < kMaxStills)
+			stills_.push_back(c.id);
+		else
+			stills_dropped_++;
+	}
 
 	/* A row with no digest has no blob (it should not be on_disk). */
 	if (c.sha256.empty())
@@ -198,12 +205,22 @@ StorageJanitor::Sweep StorageJanitor::sweep(bool dry_run)
 	s.dry_run = dry_run;
 	const char *verb = dry_run ? "would evict" : "evicted";
 	bool stopped = false;
+	stills_.clear();
+	stills_dropped_ = 0;
 
 	try {
 		StoreTotals tot = db_->storedTotals();
 		s.bytes_before = tot.bytes;
 		/* The stored bytes, as the sweep has left them so far. */
 		uint64_t remaining = tot.bytes;
+		/*
+		 * Whether the sweep has paused between batches. Only then has
+		 * it run long enough for ingest to make the total read at the
+		 * start stale; a short sweep keeps to the arithmetic instead
+		 * of reading every stored row again (a covering read of the
+		 * whole on_disk index).
+		 */
+		bool paced = false;
 
 		/* Retention: everything stored and unused since the cutoff. */
 		std::string cutoff;
@@ -237,17 +254,20 @@ StorageJanitor::Sweep StorageJanitor::sweep(bool dry_run)
 				after_at = batch.back().accessed_at;
 				after_id = batch.back().id;
 				stopped = pace(dry_run);
+				paced = true;
 			}
 		}
 
 		/*
 		 * Cap: least recently accessed first, past what retention
 		 * took, until the total is down to the low watermark. A real
-		 * sweep re-reads the total: ingest keeps storing meanwhile.
+		 * sweep that paused re-reads the total, since ingest kept
+		 * storing meanwhile; a short one uses what it worked out (the
+		 * cap is soft by one interval of ingest anyway).
 		 */
 		if (cfg_.max_bytes > 0 && !stopped) {
 			uint64_t target = lowWatermark(cfg_.max_bytes);
-			if (!dry_run)
+			if (!dry_run && paced)
 				remaining = db_->storedTotals().bytes;
 			std::string after_at;
 			uint64_t after_id = 0;
@@ -287,11 +307,14 @@ StorageJanitor::Sweep StorageJanitor::sweep(bool dry_run)
 				after_at = batch.back().accessed_at;
 				after_id = batch.back().id;
 				stopped = pace(dry_run);
+				paced = true;
 			}
 		}
 
-		s.bytes_after = dry_run || stopped ? remaining
-						   : db_->storedTotals().bytes;
+		/* Re-read only after a long (paced) sweep, as above. */
+		s.bytes_after = dry_run || stopped || !paced
+					? remaining
+					: db_->storedTotals().bytes;
 		if (stopped)
 			s.error = "stopped at shutdown";
 		else
@@ -301,6 +324,8 @@ StorageJanitor::Sweep StorageJanitor::sweep(bool dry_run)
 	}
 	s.finished_at = (int64_t)time(nullptr);
 
+	/* How blobs were written, for telling clones from copies. */
+	const blob::Counters pub = blob::counters();
 	if (!s.error.empty())
 		__pr_log(l_, stopped ? PR_LOG_WARNING : PR_LOG_ERROR,
 			 "storage: %ssweep stopped after %lld s: %s;"
@@ -314,7 +339,9 @@ StorageJanitor::Sweep StorageJanitor::sweep(bool dry_run)
 		pr_info(l_, "storage: %ssweep done in %lld s: retention %s"
 			" %llu file(s) (%llu bytes), cap %s %llu file(s)"
 			" (%llu bytes); stored %llu -> %llu bytes; kept %llu,"
-			" blobs missing %llu, unlink errors %llu",
+			" blobs missing %llu, unlink errors %llu; published since"
+			" start: cloned %llu, copied %llu, skipped %llu"
+			" (replaced %llu), failed %llu",
 			dry_run ? "dry-run " : "",
 			(long long)(s.finished_at - s.started_at), verb,
 			(unsigned long long)s.retention.files,
@@ -325,7 +352,22 @@ StorageJanitor::Sweep StorageJanitor::sweep(bool dry_run)
 			(unsigned long long)s.bytes_after,
 			(unsigned long long)s.kept,
 			(unsigned long long)s.missing_blobs,
-			(unsigned long long)s.unlink_errors);
+			(unsigned long long)s.unlink_errors,
+			(unsigned long long)pub.cloned,
+			(unsigned long long)pub.copied,
+			(unsigned long long)pub.skipped,
+			(unsigned long long)pub.replaced,
+			(unsigned long long)pub.failed);
+
+	/* Not at shutdown: the stills worker is stopping too. */
+	if (!stopped && !stills_.empty()) {
+		pr_info(l_, "storage: %zu evicted generated still(s) to take"
+			" again%s", stills_.size(), stills_dropped_
+			? "; more wait for the stills pass at the next start"
+			: "");
+		stills_fn_(stills_);
+	}
+	stills_.clear();
 	return s;
 }
 

@@ -52,13 +52,18 @@ the page ignores one and starts from the newest.
   the group, so the count stops after 1.5 s: past that every kind is
   listed with a null count, as which are present is not known then. The
   counts are kept for two minutes per group, so paging and switching sub
-  tabs count once.
+  tabs count once. A group whose count ran out of time is not counted
+  again within requests: for the next ten minutes it is answered at once
+  with null counts while it is counted once in the background with a
+  60-second limit, and from then on with that answer, up to ten minutes
+  old and counted again in the background when older.
 - Polls: the messages of kind poll, each with its poll as the chat shows
   it (`PollDetail`, docs in [message-kinds.md](message-kinds.md)): closed
-  once past its close date even when Telegram never sent the update that
-  closed it, the first 20 options with `options_total`, a quiz's correct
-  option marked. A poll message whose poll was never stored has `poll:
-  null`.
+  once past its close date even when the logger has not seen it close
+  (then `results_missing`), the first 20 options with `options_total`, a
+  quiz's correct option marked, and `counts_hidden` when Telegram hid the
+  per-option results. A poll message whose poll was never stored has
+  `poll: null`.
 
 A file's row carries the file as the files list shows it (`id`, `url`,
 `thumb`, `minithumb`, `stored`, `fetchable`, by the same rules; without

@@ -33,6 +33,51 @@ func TestStorePath(t *testing.T) {
 	}
 }
 
+// A blob cut short or empty counts as not stored, like a missing one;
+// one of its row's size or larger, or an empty one of empty content,
+// is served.
+func TestUsableBlob(t *testing.T) {
+	dir := t.TempDir()
+	full := filepath.Join(dir, "full")
+	empty := filepath.Join(dir, "empty")
+	sub := filepath.Join(dir, "dir")
+	link := filepath.Join(dir, "link")
+	if err := os.WriteFile(full, make([]byte, 1000), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(empty, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(full, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		what, path, hex string
+		size            uint64
+		want            bool
+	}{
+		{"a blob of the row's size", full, hex, 1000, true},
+		{"a blob of a row whose size is unknown", full, hex, 0, true},
+		{"a blob larger than the row's size", full, hex, 900, true},
+		{"a blob smaller than the row's size", full, hex, 1001, false},
+		{"an empty blob of non-empty content, size unknown", empty, hex, 0, false},
+		{"an empty blob of a row with a size", empty, hex, 5, false},
+		{"an empty blob of empty content", empty, emptySHA256, 0, true},
+		{"an empty blob of empty content, upper-case hex", empty, strings.ToUpper(emptySHA256), 0, true},
+		{"a symlink to a full blob", link, hex, 1000, true},
+		{"a missing blob", filepath.Join(dir, "none"), hex, 0, false},
+		{"a directory", sub, hex, 0, false},
+		{"no path", "", hex, 0, false},
+	} {
+		if got := UsableBlob(c.path, c.hex, c.size); got != c.want {
+			t.Errorf("%s: UsableBlob = %v, want %v", c.what, got, c.want)
+		}
+	}
+}
+
 func TestSafeFilename(t *testing.T) {
 	if got := SafeFilename("a\"b\\c/d\r\ne\x01f.pdf"); got != "abcdef.pdf" {
 		t.Errorf("got %q", got)
@@ -162,7 +207,7 @@ func TestInsideTDLibDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	root := TDLibDir(data)
+	root := TDLibDir(data, "")
 	if root != td {
 		t.Fatalf("TDLibDir = %q, want %q", root, td)
 	}
@@ -186,8 +231,68 @@ func TestInsideTDLibDir(t *testing.T) {
 	if _, ok := InsideTDLibDir("", good); ok {
 		t.Error("accepted without TG_DATA_DIR")
 	}
-	if TDLibDir("") != "" {
+	if TDLibDir("", "") != "" {
 		t.Error("TDLibDir of an empty TG_DATA_DIR")
+	}
+}
+
+// TDLibDir follows TG_TDLIB_FILES_DIR when it is set, resolving a
+// relative one against the working directory as the daemon does, and
+// falls back to <TG_DATA_DIR>/tdlib.
+func TestTDLibDirFilesDir(t *testing.T) {
+	base := t.TempDir()
+	data := filepath.Join(base, "data")
+	files := filepath.Join(base, "storage", "tdlib")
+	if err := os.MkdirAll(files, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// A symlink to the files directory resolves to it.
+	link := filepath.Join(base, "files-link")
+	if err := os.Symlink(files, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ data, files, want string }{
+		{data, "", filepath.Join(data, "tdlib")},
+		{data, files, files},
+		{"", files, files},
+		{data, link, files},
+		{data, filepath.Join(files, "..", "tdlib"), files},
+		// Not created yet: the daemon creates it at start.
+		{data, filepath.Join(base, "new", "td"), filepath.Join(base, "new", "td")},
+	} {
+		if got := TDLibDir(c.data, c.files); got != c.want {
+			t.Errorf("TDLibDir(%q, %q) = %q, want %q", c.data, c.files, got, c.want)
+		}
+	}
+
+	// Relative to the working directory, the repository root in the
+	// containers.
+	t.Chdir(base)
+	if got := TDLibDir("data", "storage/tdlib"); got != files {
+		t.Errorf("relative TG_TDLIB_FILES_DIR: %q, want %q", got, files)
+	}
+	if got := TDLibDir("data", ""); got != filepath.Join(data, "tdlib") {
+		t.Errorf("relative TG_DATA_DIR: %q, want %q", got, filepath.Join(data, "tdlib"))
+	}
+
+	// A partial file is accepted under the files directory only, not
+	// under the old <TG_DATA_DIR>/tdlib.
+	root := TDLibDir(data, files)
+	inFiles := filepath.Join(files, "f.mp4")
+	old := filepath.Join(data, "tdlib", "f.mp4")
+	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{inFiles, old} {
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, ok := InsideTDLibDir(root, inFiles); !ok {
+		t.Error("a file in TG_TDLIB_FILES_DIR refused")
+	}
+	if _, ok := InsideTDLibDir(root, old); ok {
+		t.Error("a file in <TG_DATA_DIR>/tdlib accepted with TG_TDLIB_FILES_DIR set")
 	}
 }
 

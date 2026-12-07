@@ -66,25 +66,26 @@ int main(void)
 		return 1;
 	}
 
-	log_file = getenv("TG_LOG_FILE");
-	if (log_file && *log_file != '\0') {
-		log_level_str = getenv("TG_LOG_LEVEL");
-		if (log_level_str) {
-			if (strcmp(log_level_str, "error") == 0) {
-				log_level = PR_LOG_ERROR;
-			} else if (strcmp(log_level_str, "warning") == 0) {
-				log_level = PR_LOG_WARNING;
-			} else if (strcmp(log_level_str, "info") == 0) {
-				log_level = PR_LOG_INFO;
-			} else if (strcmp(log_level_str, "debug") == 0) {
-				log_level = PR_LOG_DEBUG;
-			} else {
-				fprintf(stderr, "Invalid log level: %s\n", log_level_str);
-				tgld_free(tgld);
-				return 1;
-			}
+	/* TG_LOG_LEVEL applies to a log file and to stdout alike; unset or
+	 * empty means info. */
+	log_level_str = getenv("TG_LOG_LEVEL");
+	if (log_level_str && *log_level_str != '\0') {
+		if (strcmp(log_level_str, "error") == 0) {
+			log_level = PR_LOG_ERROR;
+		} else if (strcmp(log_level_str, "warning") == 0) {
+			log_level = PR_LOG_WARNING;
+		} else if (strcmp(log_level_str, "info") == 0) {
+			log_level = PR_LOG_INFO;
+		} else if (strcmp(log_level_str, "debug") == 0) {
+			log_level = PR_LOG_DEBUG;
+		} else {
+			fprintf(stderr, "Invalid log level: %s\n", log_level_str);
+			tgld_free(tgld);
+			return 1;
 		}
 	}
+
+	log_file = getenv("TG_LOG_FILE");
 
 	if (log_file && *log_file != '\0') {
 		h = pr_create(log_file, log_level);

@@ -194,8 +194,9 @@ not open answers 404 like an unknown id. In short:
     multipart/byteranges), If-Modified-Since, If-Range, Last-Modified.
   - Anything else is fetched through the daemon (POST
     /v1/files/{id}/fetch): a "stored" answer is then served like a
-    stored file, a "partial" one from TDLib's cache under
-    <TG_DATA_DIR>/tdlib/ with the file's full size in Content-Range.
+    stored file, a "partial" one from TDLib's files directory
+    (TG_TDLIB_FILES_DIR, else <TG_DATA_DIR>/tdlib/) with the file's
+    full size in Content-Range.
   - Without a session only files under TG_MAX_STORE_FILE_SIZE are
     fetched (403 "Sign in to load this file" otherwise); without
     WEB_TGLOGGERD_API nothing is (404 "File not stored").
@@ -262,10 +263,11 @@ WEBAPI_TRUSTED_PROXIES (nginx, and the CDN in front of it). Left
 empty, that is the connection's peer, nginx, as in the Drogon web. The
 Drogon route stays in place, so moving back is
 removing the location. Both services read the same store, the same
-TDLib directory and the same env/settings.env (WEB_STORAGE_DIR, TG_DATA_DIR,
-TG_MAX_STORE_FILE_SIZE, TG_FETCH_TIMEOUT_SECS), and the webapi
-container mounts the repository at /workspace and runs from there, as
-the daemon does, so the paths the daemon answers with open in it.
+TDLib directory and the same env/settings.env (WEB_STORAGE_DIR,
+TG_DATA_DIR, TG_TDLIB_FILES_DIR, TG_MAX_STORE_FILE_SIZE,
+TG_FETCH_TIMEOUT_SECS), and the webapi container mounts the repository
+at /workspace and runs from there, as the daemon does, so the paths the
+daemon answers with open in it.
 
 # Live updates
 
@@ -281,7 +283,8 @@ the source; the daemon's stream is the only source today, and a broker
 (several web instances, several publishers) would be another
 live.Source, leaving the fan-out as it is.
 
-  - A session is required (401 without one). Topics: chat:<chat_id>
+  - A session is required, except for the signed-out streams below
+    (401 otherwise). Topics: chat:<chat_id>
     (message.new, message.edited, message.deleted, file.stored of one
     chat), messages (the same for every visible chat), user:<id>
     (user.updated), group:<chat_id> (group.updated), stats
@@ -309,24 +312,75 @@ live.Source, leaving the fan-out as it is.
     the events of its granted groups, and of the people of its user
     topics that appear in them (checked when the stream opens, as the
     hub's filter cannot query).
+  - An exposed group's public chat is open to every signed-in viewer,
+    also one whose scope does not see the group, and its chat view
+    subscribes to chat:<id>. So an explicit chat:<id> topic of an
+    exposed group passes that chat's message.* and file.stored events
+    whatever the scope (checked when the stream opens). Nothing else
+    widens: messages, stats, group: and user topics stay as the scope
+    has them.
   - Every WEBAPI_LIVE_RECHECK seconds an open stream checks its session
     again. Revoked, expired or the account gone: a "session" event with
     reason "revoked", then the stream closes. A different request
-    scope: reason "scope_changed". The session event has no id, so the
-    browser's Last-Event-ID stays the last real seq.
+    scope, or an exposed group the stream follows outside its scope
+    withdrawn (or one of its other chat topics newly exposed): reason
+    "scope_changed". The session event has no id, so the browser's
+    Last-Event-ID stays the last real seq.
   - A stream gets a buffer of WEBAPI_LIVE_BUFFER events. A browser that
     reads slower than events arrive loses what is queued and gets a
     resync instead, so one slow reader costs bounded memory and slows
     nobody else.
+  - Each write to a stream has a deadline of 30 seconds (the server
+    sets no write timeout, as streams are long). A browser that stops
+    reading altogether ends its stream then and frees its slot, also
+    where no proxy's send timeout would end it.
   - Refusals, never an empty stream: 503 live_off when live updates
     are off (WEBAPI_LIVE=0 or no WEB_TGLOGGERD_API) or the daemon's
     stream is not connected; 503 unavailable with
     WEBAPI_LIVE_MAX_SUBSCRIBERS streams open. Both carry Retry-After.
+    The cap counts browser streams only: the search indexers subscribe
+    to the hub outside it (Hub.SubscribeInternal), so a burst of
+    browsers cannot lock them out.
     When the daemon's stream drops, open streams stay for 5 seconds in
     case it comes straight back, then close; their clients reconnect,
     are refused and poll until it is back.
   - On SIGTERM the hub stops first and every stream closes, so open
     streams do not hold the shutdown up.
+
+Signed-out streams (internal/server/publiclive.go,
+docs/design/decisions/2026-11-21-chat-live-public.md): a visitor
+reading the public chat of an exposed group follows it without a
+session.
+
+  - Only chat:<chat_id> topics of exposed groups, at most
+    WEBAPI_LIVE_PUBLIC_TOPICS of them. Any other topic, a group that is
+    not exposed or does not exist, or more chats answer 401
+    unauthenticated alike, as the chat window answers a visitor.
+  - Exposure is matched against a snapshot of telegram_public_groups in
+    memory, read when the first signed-out stream opens, every
+    WEBAPI_LIVE_PUBLIC_EXPOSURE_SECS while one is open, and at once
+    when POST or DELETE /api/mcp/groups changes it. A withdrawn group
+    stops passing events and ends its streams with a session event of
+    reason scope_changed (never revoked, which would send a visitor to
+    the sign-in page).
+  - No seq: frames have no "id:" line and events no seq, last= and
+    Last-Event-ID are ignored, and every stream starts with a resync
+    whose refetch_interval is WEBAPI_LIVE_PUBLIC_REFETCH_SECS, the
+    least time the client leaves between two refetches of its window.
+    The seqs would tell anyone the event rate of the whole archive and
+    when the daemon started; a reconnect costs one refetch instead.
+  - file.stored carries no file_id, a row id over every chat's files.
+  - "retry:" is 5 to 15 seconds, different per stream, so visitors do
+    not all come back at once after the daemon's stream dropped them.
+  - Caps of their own, checked before the hub: WEBAPI_LIVE_PUBLIC_MAX
+    streams in all, WEBAPI_LIVE_PUBLIC_PER_ADDR per client address (an
+    IPv4 address or an IPv6 /64, from the client address
+    WEBAPI_TRUSTED_PROXIES finds) and WEBAPI_LIVE_PUBLIC_OPENS_PER_MINUTE
+    opens per address and minute, refused with 503 unavailable and
+    Retry-After (30, or 60 for the opens). They are outside
+    WEBAPI_LIVE_MAX_SUBSCRIBERS (Hub.SubscribeWith, Uncapped), so
+    signed-in viewers keep all its slots whatever visitors do. Each
+    gets a buffer of WEBAPI_LIVE_PUBLIC_BUFFER events.
 
 ## Routing /api/events through nginx
 
@@ -429,8 +483,13 @@ paths that are no page and for things the scope hides, 404 either way.
     row with its file: a user's photo change in the timeline carries
     it as photo_id, so the page opens the carousel at that photo. A
     photo whose bytes the store no longer holds keeps its URL
-    (fileURL), and /files/ fetches it through the daemon. The same
-    access as the user's history. GET /api/groups/{id}/photos answers
+    (fileURL), and /files/ fetches it through the daemon. An animated
+    photo also has its video (video_url and video_file_id, from the
+    history's video_file_id, linked as the still is; null for a still
+    photo or one recorded before videos were kept). Each file takes
+    the video of its newest row that has one, so an older row
+    recorded with the video still gives it. The same access as the
+    user's history. GET /api/groups/{id}/photos answers
     the same for a group's photos (telegram_group_hist_photo, the
     current one from the group's photo file), whose photo changes
     carry photo_id too, for a group the request scope sees, as its
@@ -523,6 +582,16 @@ with stored and fetchable as web/docs/media.md describes. The chat
 page's loader reads its first window through the same code. after=0
 is the oldest messages, and after_ts=<unix time> starts at the first
 message sent then or later, as Drogon's after_ts did.
+
+Signed-out visitors (an exposed group's public chat) are answered from
+a cache they share (internal/server/publicwindow.go): their live pages
+all refetch the same windows on the same events, and a signed-out
+window depends only on the chat and the query (its file links are
+tokens that do not depend on the request). An answer is kept for
+WEBAPI_LIVE_PUBLIC_CACHE_SECS, keyed by the chat and the window's
+parameters; while one is read, the visitors asking for the same window
+wait for that read. Only a 200 is kept, at most 4096 windows; signed-in
+viewers always read for themselves.
 
 Each message carries what the Drogon chat view shows
 (internal/server/chatmedia.go): how its media renders (image, video,
@@ -622,11 +691,14 @@ open pages. The answer never waits for the ask, and its outcome (a
 refusal, a daemon away) is only logged at debug.
 
 A stretch is a chat and a message id: 0 for the newest messages, which
-a window without an anchor shows (its forum topic aside); otherwise the
-anchor's message id (before, after or around, the chat page's ?at= or
-the message its date found, the message page's own message, and for
-the oldest messages, after=0, the window's first), so the same page
-always names the same stretch, as the daemon's own limits key it. Each
+a window without an anchor shows (its forum topic aside), as does a
+window after an anchor that reaches the newest message (a live chat's
+tail refetch, which would otherwise name a new stretch on every new
+message); otherwise the anchor's message id (before, after or around,
+the chat page's ?at= or the message its date found, the message page's
+own message, and for the oldest messages, after=0, the window's
+first), so the same page always names the same stretch, as the
+daemon's own limits key it. Each
 stretch is asked at most once per WEBAPI_RECHECK_NEWEST_SECS (newest)
 or WEBAPI_RECHECK_OLDER_SECS (any other), whoever asks. Signed-out
 visitors, who may be anyone in any number (an exposed group's public
@@ -668,10 +740,14 @@ they move.
     username, type and photo only; the other fields and columns are
     not listed and not accepted.
   - The total is exact when counting fits the 3-second statement
-    limit; otherwise, and for group_messages without conditions, it is
-    an estimate (total_exact false). The table's row estimate is used
-    only when the scope adds no condition, so it never counts rows
-    the viewer may not see. A count that runs out of time is answered
+    limit; otherwise it is an estimate (total_exact false).
+    group_messages without conditions is counted by its groups'
+    msg_count (SUM over the visible groups, exact and cheap: the
+    daemon raises msg_count in the transaction that stores a message,
+    and nothing removes message rows; a manual cleanup must lower it
+    too, and scripts/prefill_msg_count.py recounts it). The table's
+    row estimate is used only when the scope adds no condition, so it
+    never counts rows the viewer may not see. A count that runs out of time is answered
     by the estimate at once from then on, while the count cache counts
     it once in the background with a 60-second limit; its answer is
     then the exact total for ten minutes (logdb/countcache.go).
@@ -743,7 +819,8 @@ text of a media message), keyed by scope and row id, so every write is
 idempotent:
 
   - Events: the daemon's message.new, .edited and .deleted, from the
-    live hub (one more subscriber of the service's one subscription),
+    live hub (one more subscriber of the service's one subscription,
+    outside the cap on browser streams),
     or, while live updates are off, from a hub of the indexers' own
     over the daemon's stream, so the three indices hold one of the
     daemon's subscriber slots. The
@@ -752,21 +829,57 @@ idempotent:
     bulk request. A row left without text loses its document.
   - The backfill: the rows above the state's next_id, in primary key
     order, WEBAPI_SEARCH_ENGINE_BATCH at a time with
-    WEBAPI_SEARCH_ENGINE_PAUSE between, through a pool of one
-    connection, so the pages' pool is never taken. Its place is saved
+    WEBAPI_SEARCH_ENGINE_PAUSE between, through the indexers' own pool
+    of three connections (one per index), so the pages' pool is never
+    taken and one indexer's statement never waits on another's. Its place is saved
     in the engine after every batch, so a restart resumes it. It never
     filters on created_at, which has no index.
   - The reconcile, every WEBAPI_SEARCH_ENGINE_RECONCILE seconds, every
     minute while no stream delivers, and at once after a resync or
     dropped events: the backfill's pass over new rows, then the rows
     deleted (deleted_at's index) and edited (the (chat_id, edit_date)
-    indexes, 200 chats per query) since the last reconcile began, less
-    five minutes. It repairs what the stream missed. An edit recorded
-    with an edit date older than that window, which only a stream
-    outage during a history backfill produces, is repaired by
-    rebuilding the index: delete it and its -state index (curl -X
+    indexes, 200 chats per query, only chats with messages: groups
+    with a msg_count) since the last reconcile began, less five
+    minutes, and the messages with a version recorded since the last
+    reconcile. It repairs what the stream missed. The versions find
+    the edits of a message's content; the edit dates stay as the
+    safety net for a content change with a newer edit date and no
+    version row (the daemon refuses a version equal to the newest
+    one, which a stale copy that briefly put the older text back can
+    lead to).
+  - Edits logged late: an edit carries Telegram's edit date, not when
+    the daemon logged it, so one logged after an outage of the daemon
+    can be older than the window. Every edit of a message's content
+    also adds a row to its version table (telegram_*_message_edits),
+    whose ids follow the order the daemon logged them in (it writes
+    them from one thread). The reconcile follows those tables by id
+    from a cursor in the state (edit_id), a batch at a time, and reads
+    those messages again. This also finds an edit the server hid
+    (edit_hide), which has no edit date at all (edit_date stays 0):
+    the daemon records its version, stamped 0, all the same. A new
+    index starts the cursor at the tables' end, as its backfill reads
+    every message as it is; a state from before the cursor existed
+    reads every version once. What changes
+    a message's text without a version row and loses its event is not
+    found this way: deleting the index and its -state index (curl -X
     DELETE http://opensearch:9200/<name>,<name>-state from a container
-    on tgnet) and the service backfills it again.
+    on tgnet, while the service runs or not) has it rebuilt.
+  - Messages back after a recheck: a recheck that finds a message gone
+    marks it deleted (meta.deleted_on_recheck), and a later copy of it
+    clears deleted_at again, without a version row or a newer edit
+    date. So the indexer keeps, in the state, the rows whose documents
+    it wrote as deleted on a recheck (rechecked, at most 10000 per
+    table, the oldest let go first), and every reconcile reads them
+    again, a batch at a time, writes the ones back and drops them
+    from the list. A state
+    from before the list fills it once from the table, through
+    deleted_at's index; a message brought back before that is not
+    found this way.
+  - A repair is due from the service's start, a resync, dropped events
+    or a failed reconcile until a reconcile succeeds; the state says
+    so (repair_due), and searches go to MySQL ("behind") meanwhile,
+    however recently the stream delivered: what it missed is not in
+    the index yet. That takes seconds after each start or resync.
 
 The index's layout has a version (mappingVersion in
 internal/searchengine/index.go, kept in the mapping's _meta), and the
@@ -782,6 +895,35 @@ its -state index from a container on tgnet:
 The indexer then creates the new index on its next try and backfills
 it from the beginning; searches go to MySQL ("behind") until the
 backfill has finished.
+
+The -state index's document names the index it describes by the uuid
+OpenSearch gives every index it makes. Searches use an index only
+while it exists, has the service's layout version and carries the
+uuid its state names. So an index made again beside a surviving
+-state index (deleted alone, or lost while its -state index was not)
+is not taken for complete: making an index removes its state first,
+and a state naming another uuid is dropped, so the indexer backfills
+the new index. An index of the name without any layout version is one
+OpenSearch made by itself when something wrote to the name while it
+was missing (automatic index creation, with a mapping of its own); the
+indexer deletes it and makes it again with the right mapping.
+
+A running indexer checks its index this way every 30 seconds and
+before every reconcile (for bios and descriptions, every pass). Once
+the index is gone or is another one, it stops writing its state,
+makes the index again and backfills it, while searches use MySQL
+("behind"). So deleting an index and its -state index while the
+service runs is safe, and so is an engine that comes back with an
+empty data directory: within about half a minute the index is made
+again and the backfill starts.
+
+When the indexer starts, it also checks the state against the tables:
+rows are never removed from the message tables or their version
+tables, so a state past a table's last row means the database was put
+back to an earlier dump while the engine kept its data. The index
+then holds rows the database lacks, and rows logged from then on would
+take ids the state counts as indexed, so the indexer deletes the index
+and its -state index and backfills it from the beginning.
 
 Only one instance indexes an index; set WEBAPI_SEARCH_ENGINE_INDEXER=0
 on any other. Renames of users and groups need nothing: a document
@@ -819,7 +961,10 @@ ids:
   - Then a pass every WEBAPI_SEARCH_ENGINE_RECONCILE seconds (every
     minute while no event stream delivers, and soon after a resync or
     dropped events) repairs what the stream missed. One that finds the
-    index in step writes nothing.
+    index in step writes nothing. After the service's start, a resync,
+    dropped events or a failed pass, searches of that entity go to
+    MySQL until a pass begun after it has ended (for users' bios at
+    least the two minutes a pass takes).
   - Events: user.updated without fields or with "bio" (the full info),
     and group.updated without fields (a group's row; "photo" and
     "admins" leave the description alone), read the row again and
@@ -842,7 +987,13 @@ the same way.
     shape. A search of only text conditions and carried columns,
     ANDed, sorted by relevance or date, is paged and counted by the
     engine; any other gets an id list per text condition (at most
-    10000 rows, else MySQL alone) and is counted and paged by MySQL.
+    10000 rows, 20000 in all, else MySQL alone) and is counted and
+    paged by MySQL. When a chain of conditions confines every row to
+    its lists (all ANDed, or all lists), the count and the page read
+    the rows by primary key (an INDEX hint): left alone, the range
+    optimizer analyses a long list once per index of the table and
+    can run out of memory, losing every range. Otherwise the
+    statements get more of that memory (SET_VAR).
   - The request scope is a filter of every engine query
     (searchengine.scopeFilter: a member's granted groups as terms, an
     admin's hidden groups as must_not, private messages only for
@@ -850,7 +1001,8 @@ the same way.
     what the viewer may not see.
   - Fallback: an engine that fails, takes longer than
     WEBAPI_SEARCH_ENGINE_TIMEOUT, or is behind (the backfill
-    unfinished, or not known in step for WEBAPI_SEARCH_ENGINE_MAX_LAG)
+    unfinished, a repair due, the index not the one its state
+    describes, or not known in step for WEBAPI_SEARCH_ENGINE_MAX_LAG)
     leaves the search to MySQL, and the answer's backend says so.
     After a failure the engine is skipped for 30 seconds.
   - Warm-up: an engine's first searches after the service starts are
@@ -1273,7 +1425,12 @@ The migrations are applied once per change of the files, into a
 template database (test_tpl_<schema>_<hash>) built under a MySQL
 named lock, so test binaries running at once, from `go test ./...` or
 from separate runs, share it; each test's database is made from the
-template's table definitions. A new migration needs nothing more.
+template's table definitions. A new migration needs no change here,
+but it must follow migrations/README: the tests check that each
+directory is numbered without gaps and, from 000053 on, that the
+daemon's table changes name their ALGORITHM; scripts/check-migrations.sh
+checks before a merge that a new migration is numbered above dev's
+newest, which no test can see.
 
 A schema change whose migration is still being written elsewhere (a
 daemon migration the web already reads) goes in
@@ -1340,7 +1497,14 @@ with the same meaning, since the two must agree:
                                  daemon's TG_STORAGE_DIR
     TG_DATA_DIR                  the daemon's data directory; partial
                                  files are served only from its tdlib/
-                                 (none when unset)
+                                 when TG_TDLIB_FILES_DIR is empty (none
+                                 when both are unset)
+    TG_TDLIB_FILES_DIR           the daemon's TDLib files directory;
+                                 when set, partial files are served
+                                 only from it. Relative to the
+                                 repository root, as for the daemon;
+                                 set it for the daemon, webapi and the
+                                 web together
     TG_MAX_STORE_FILE_SIZE       the daemon's per-file store cap,
                                  default 1073741824; 0 = none. A request
                                  without a session fetches only files
@@ -1373,6 +1537,24 @@ and its own:
                          default 4096
     WEBAPI_LIVE_RECHECK  seconds between two session checks of an open
                          stream, default 30
+    WEBAPI_LIVE_PUBLIC_MAX       signed-out event streams at most, in
+                         all, default 200; 0 allows none
+    WEBAPI_LIVE_PUBLIC_PER_ADDR  signed-out streams per client address
+                         (IPv4 address or IPv6 /64), default 4
+    WEBAPI_LIVE_PUBLIC_OPENS_PER_MINUTE   signed-out streams one
+                         address may open per minute, default 10
+    WEBAPI_LIVE_PUBLIC_TOPICS    chats one signed-out stream may follow,
+                         default 4
+    WEBAPI_LIVE_PUBLIC_BUFFER    events queued per signed-out stream,
+                         default 32
+    WEBAPI_LIVE_PUBLIC_REFETCH_SECS   least seconds a signed-out client
+                         leaves between two window refetches, default 5
+    WEBAPI_LIVE_PUBLIC_EXPOSURE_SECS  seconds between two readings of
+                         the exposed groups while a signed-out stream is
+                         open, default 10
+    WEBAPI_LIVE_PUBLIC_CACHE_SECS     seconds a signed-out chat window
+                         is kept for every visitor (Chats), default 2;
+                         0 reads every request
     WEBAPI_RECHECK       "0" asks the daemon for no chat rechecks
                          (Chats, "Recheck"); they also need
                          WEB_TGLOGGERD_API

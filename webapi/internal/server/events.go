@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -26,7 +27,9 @@ import (
 // 4, as Server-Sent Events, fanned out from the daemon's stream by a
 // live.Hub. Each event passes the subscriber's topics and then the
 // request scope, so a viewer never learns of activity in a chat hidden
-// from them. The contract is in webapi/README and openapi.yaml.
+// from them. A signed-out visitor may follow the chats of exposed
+// groups only (publiclive.go). The contract is in webapi/README and
+// openapi.yaml.
 
 // LiveConfig tunes GET /api/events. A zero field takes its default.
 type LiveConfig struct {
@@ -37,11 +40,18 @@ type LiveConfig struct {
 	// revoked or expired session, or a changed scope, ends the stream
 	// with a session event. Default 30 s (WEBAPI_LIVE_RECHECK).
 	Recheck time.Duration
+	// WriteTimeout bounds each write of a frame or heartbeat: a client
+	// that stops reading ends its stream then, instead of holding the
+	// handler until the connection gives up. Default 30 s.
+	WriteTimeout time.Duration
+	// Public limits the streams of signed-out viewers (publiclive.go).
+	Public PublicLiveConfig
 }
 
 const (
 	defaultHeartbeat = 15 * time.Second
 	defaultRecheck   = 30 * time.Second
+	defaultWriteTime = 30 * time.Second
 	// liveRetry is the reconnection delay, in milliseconds, the stream
 	// asks the browser's EventSource for.
 	liveRetry = 3000
@@ -142,11 +152,16 @@ func (t *topics) wants(e live.Event) bool {
 // subscriber under the hub's lock, so they answer from memory: users
 // is the set of users the stream may hear of when the viewer does not
 // see users in full (a member: liveUsers), nil for one that does.
+// exposed is the stream's chat:<id> topics of exposed groups its scope
+// does not see (liveExposed): their public chat is open to anyone, so
+// their message and file events pass too. Nothing else is widened:
+// `messages`, `stats`, `group:` and user topics stay as the scope has
+// them.
 func eventInScope(sc scope.Scope, e live.Event) (live.Event, bool) {
-	return eventFor(sc, nil, e)
+	return eventFor(sc, nil, nil, e)
 }
 
-func eventFor(sc scope.Scope, users map[int64]bool, e live.Event) (live.Event, bool) {
+func eventFor(sc scope.Scope, users, exposed map[int64]bool, e live.Event) (live.Event, bool) {
 	if e.Kind == live.KindBotUpdated {
 		// A bot is the forwarding pages' and, with its owner, the
 		// admins' and superadmins' (bots.go). A member with forward
@@ -156,6 +171,13 @@ func eventFor(sc scope.Scope, users map[int64]bool, e live.Event) (live.Event, b
 		return e, e.BotID != 0 && sc.Can(scope.Forward) && sc.SeesAllBots()
 	}
 	userOK := func(id int64) bool { return sc.SeesAllUsers() || users[id] }
+	switch e.Kind {
+	case live.KindMessageNew, live.KindMessageEdited, live.KindMessageDeleted,
+		live.KindFileStored:
+		if exposed[e.ChatID] {
+			return e, true
+		}
+	}
 	return filterEvent(e, sc.SeesChat, userOK)
 }
 
@@ -242,14 +264,22 @@ func liveOff(w http.ResponseWriter, message string) {
 		map[string]any{"message": message})
 }
 
-// events serves GET /api/events.
+// events serves GET /api/events. A session is optional: without one
+// the stream is a signed-out visitor's (publicEvents).
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
-	sess, _ := SessionFrom(r.Context())
+	ps, sc, ok := s.optionalSession(w, r)
+	if !ok {
+		return
+	}
 	noStore(w)
 	t, err := parseTopics(r.URL.Query().Get("topics"))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request",
 			map[string]any{"message": err.Error()})
+		return
+	}
+	if ps == nil {
+		s.publicEvents(w, r, t)
 		return
 	}
 	last, err := lastSeen(r)
@@ -263,16 +293,20 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sc := s.requestScope(r, &sess)
 	filter := s.liveFilter
+	var exposed map[int64]bool
 	if filter == nil {
 		users, err := s.liveUsers(r, sc, t)
 		if err != nil {
 			s.internalError(w, "live users", err)
 			return
 		}
+		if exposed, err = s.liveExposed(r.Context(), sc, t); err != nil {
+			s.internalError(w, "live exposure", err)
+			return
+		}
 		filter = func(sc scope.Scope, e live.Event) (live.Event, bool) {
-			return eventFor(sc, users, e)
+			return eventFor(sc, users, exposed, e)
 		}
 	}
 	sub, st, err := s.live.Subscribe(last, func(e live.Event) (live.Event, bool) {
@@ -293,20 +327,58 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	}
 	defer sub.Close()
 
+	recheck := s.liveCfg.Recheck
+	if recheck <= 0 {
+		recheck = defaultRecheck
+	}
+	s.serveStream(w, r, sub, streamOpts{
+		retry: liveRetry,
+		first: append([]live.Event{{Seq: st.Seq, Kind: st.Kind}}, st.Replay...),
+		every: recheck,
+		check: func() string { return s.liveRecheck(r, sc, t, exposed) },
+	})
+}
+
+// streamOpts is how serveStream runs one stream.
+type streamOpts struct {
+	// retry is the reconnection delay asked for, in milliseconds.
+	retry int
+	// first is what is sent before the subscription's events.
+	first []live.Event
+	// resync, when set, rewrites the resync sent to a stream that fell
+	// behind.
+	resync func(live.Event) live.Event
+	// check is called every `every`, and whenever the channel wake
+	// returns is closed (wake is called again after each check); a
+	// reason it answers ends the stream with a session event.
+	every time.Duration
+	wake  func() <-chan struct{}
+	check func() string
+}
+
+// serveStream writes a subscription's events until the client goes,
+// the hub ends the subscription, a write fails or check ends it.
+func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, sub *live.Sub, o streamOpts) {
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
 	// nginx honours this per answer, besides the location's settings.
 	h.Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 	rc := http.NewResponseController(w)
+	// The server sets no write timeout, as streams are long; each write
+	// gets its own deadline instead, so a client that stopped reading
+	// is let go even when no proxy in front of the service bounds it.
+	writeTimeout := s.liveCfg.WriteTimeout
+	if writeTimeout <= 0 {
+		writeTimeout = defaultWriteTime
+	}
+	deadline := func() { _ = rc.SetWriteDeadline(time.Now().Add(writeTimeout)) }
 
-	if _, err := fmt.Fprintf(w, "retry: %d\n\n", liveRetry); err != nil {
+	deadline()
+	if _, err := fmt.Fprintf(w, "retry: %d\n\n", o.retry); err != nil {
 		return
 	}
-	if err := writeFrame(w, live.Event{Seq: st.Seq, Kind: st.Kind}); err != nil {
-		return
-	}
-	for _, e := range st.Replay {
+	for _, e := range o.first {
 		if err := writeFrame(w, e); err != nil {
 			return
 		}
@@ -319,14 +391,18 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	if heartbeat <= 0 {
 		heartbeat = defaultHeartbeat
 	}
-	recheck := s.liveCfg.Recheck
-	if recheck <= 0 {
-		recheck = defaultRecheck
-	}
 	hb := time.NewTicker(heartbeat)
 	defer hb.Stop()
-	rk := time.NewTicker(recheck)
-	defer rk.Stop()
+	var tick <-chan time.Time
+	if o.every > 0 {
+		rk := time.NewTicker(o.every)
+		defer rk.Stop()
+		tick = rk.C
+	}
+	var wake <-chan struct{}
+	if o.wake != nil {
+		wake = o.wake()
+	}
 
 	for {
 		var err error
@@ -338,15 +414,26 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			// the stream, so the client polls or reconnects elsewhere.
 			return
 		case e := <-sub.Events():
+			deadline()
 			err = writeFrame(w, e)
 		case <-sub.Lost():
-			err = writeFrame(w, sub.Resync())
+			e := sub.Resync()
+			if o.resync != nil {
+				e = o.resync(e)
+			}
+			deadline()
+			err = writeFrame(w, e)
 		case <-hb.C:
+			deadline()
 			_, err = w.Write([]byte(": keepalive\n\n"))
-		case <-rk.C:
-			if reason := s.liveRecheck(r, sc); reason != "" {
-				_ = writeFrame(w, live.Event{Kind: live.KindSession, Reason: reason})
-				_ = rc.Flush()
+		case <-tick:
+			if s.endStream(w, rc, deadline, o.check()) {
+				return
+			}
+			continue
+		case <-wake:
+			wake = o.wake()
+			if s.endStream(w, rc, deadline, o.check()) {
 				return
 			}
 			continue
@@ -355,6 +442,19 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+// endStream sends the session event that ends a stream, for a check's
+// reason; false when there is none.
+func (s *Server) endStream(w http.ResponseWriter, rc *http.ResponseController,
+	deadline func(), reason string) bool {
+	if reason == "" {
+		return false
+	}
+	deadline()
+	_ = writeFrame(w, live.Event{Kind: live.KindSession, Reason: reason})
+	_ = rc.Flush()
+	return true
 }
 
 // liveUsers is the users a stream of a viewer that does not see users
@@ -375,12 +475,33 @@ func (s *Server) liveUsers(r *http.Request, sc scope.Scope, t topics) (map[int64
 	return logdb.VisibleUserIDs(r.Context(), s.ro, sc, ids)
 }
 
+// liveExposed is the stream's chat:<id> topics of groups the scope
+// does not see but that are exposed, checked once when the stream
+// opens, as the hub's filter cannot query (eventFor). A signed-in
+// viewer may read such a group's public chat (logdb.OpenChat), and the
+// chat view subscribes to it, so its events reach the viewer as the
+// page would show them; only an explicit chat topic widens, never
+// `messages`. Rechecked with the session (liveRecheck).
+func (s *Server) liveExposed(ctx context.Context, sc scope.Scope, t topics) (map[int64]bool, error) {
+	var ids []int64
+	for id := range t.chats {
+		if id < 0 && !sc.SeesChat(id) {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return logdb.ExposedGroupsAmong(ctx, s.ro, ids)
+}
+
 // liveRecheck checks an open stream's session again: "revoked" when it
 // was ended (signed out everywhere, password changed, account gone) or
 // expired, "scope_changed" when the request scope is no longer the one
-// the stream was opened with, "" otherwise. A session that cannot be
-// checked (a database error) keeps the stream.
-func (s *Server) liveRecheck(r *http.Request, sc scope.Scope) string {
+// the stream was opened with, or when the exposed groups it follows
+// outside that scope (liveExposed) changed, "" otherwise. A session or
+// exposure that cannot be checked (a database error) keeps the stream.
+func (s *Server) liveRecheck(r *http.Request, sc scope.Scope, t topics, exposed map[int64]bool) string {
 	ctx, cancel := context.WithTimeout(r.Context(), recheckTimeout)
 	defer cancel()
 	sess, c := s.verifier.Verify(ctx, r)
@@ -393,6 +514,12 @@ func (s *Server) liveRecheck(r *http.Request, sc scope.Scope) string {
 	}
 	if !reflect.DeepEqual(s.requestScope(r, &sess), sc) {
 		return live.ReasonScopeChanged
+	}
+	if s.liveFilter == nil {
+		now, err := s.liveExposed(ctx, sc, t)
+		if err == nil && !maps.Equal(now, exposed) {
+			return live.ReasonScopeChanged
+		}
 	}
 	return ""
 }

@@ -6,9 +6,12 @@
 #include <tgloggerd/TgLoggerd.hpp>
 #include <tgloggerd/InternalApi.hpp>
 #include <tgloggerd/FileApi.hpp>
+#include <tgloggerd/BlobPublish.hpp>
 #include <tgloggerd/StoragePath.hpp>
 #include <tgloggerd/StorageJanitor.hpp>
+#include <tgloggerd/StillsWorker.hpp>
 #include <tgloggerd/StorageApi.hpp>
+#include <tgloggerd/Shutdown.hpp>
 #include <tgloggerd/StatusApi.hpp>
 #include <tgloggerd/FileFetcher.hpp>
 #include <tgloggerd/ChatApi.hpp>
@@ -29,6 +32,8 @@
 #include <filesystem>
 #include <future>
 #include <chrono>
+#include <condition_variable>
+#include <thread>
 
 #include <openssl/evp.h>
 #include <csignal>
@@ -164,7 +169,6 @@ int TgLoggerd::start(void)
 
 	pr_info(l_, "Starting tgloggerd...");
 	pr_debug(l_, "api_id: %u", this->api_id_);
-	pr_debug(l_, "api_hash: %s", this->api_hash_);
 	pr_debug(l_, "data_dir: %s", this->data_dir_);
 
 	auto env = [](const char *key, const char *def) -> std::string {
@@ -193,12 +197,17 @@ int TgLoggerd::start(void)
 	if (api_threads < 1)
 		api_threads = 1;
 	size_t api_conns = api_listen.empty() ? 0 : api_threads;
+	/* The stills worker, when on, is one more thread on the pool. */
+	const std::string gen_stills = env("TG_GENERATE_STILLS", "0");
+	const bool stills_on = gen_stills != "0" && gen_stills != "dry";
+	const size_t stills_conns = stills_on ? 1 : 0;
 	/* +1 over file_threads for serial_, +1 for the Discord refresh thread,
 	 * +1 for the storage janitor. */
-	std::string db_pool_def = std::to_string(file_threads + 4 + api_conns);
+	std::string db_pool_def = std::to_string(file_threads + 4 + api_conns +
+						 stills_conns);
 	size_t db_pool = (size_t)atoi(env("TG_DB_POOL", db_pool_def.c_str()).c_str());
-	if (db_pool < file_threads + 3 + api_conns)
-		db_pool = file_threads + 3 + api_conns;
+	if (db_pool < file_threads + 3 + api_conns + stills_conns)
+		db_pool = file_threads + 3 + api_conns + stills_conns;
 	db_cfg.pool_size = db_pool;
 
 	size_t queue_max = (size_t)strtoull(
@@ -214,6 +223,29 @@ int TgLoggerd::start(void)
 	} catch (const std::exception &e) {
 		pr_error(l_, "Failed to connect to the database: %s", e.what());
 		return -1;
+	}
+	/*
+	 * Once running, a database that goes away (a MySQL restart, a deploy)
+	 * holds the work instead of dropping it: the writer threads wait and
+	 * retry, in order, until the server is back (mysql::RetryPolicy). The
+	 * first check above stays fail-fast, so a wrong setting is seen at
+	 * once. TG_DB_RETRY=0 restores the old drop-on-error behaviour.
+	 */
+	if (env("TG_DB_RETRY", "1") != "0") {
+		mysql::RetryPolicy rp;
+		rp.enabled = true;
+		rp.give_up = [this] { return db_give_up_.load(); };
+		rp.on_retry = [this](const mysql::Error &e, unsigned attempt,
+				     std::chrono::milliseconds waited) {
+			/* The first wait, then about every 30 s of one. */
+			if (attempt != 1 && attempt % 6 != 0)
+				return;
+			pr_warn(l_, "db: the database is unavailable (%d: %s);"
+				" holding the work and retrying (attempt %u,"
+				" waited %lld s)", e.code(), e.what(), attempt,
+				(long long)(waited.count() / 1000));
+		};
+		db_->setRetryPolicy(std::move(rp));
 	}
 
 	storage_dir_ = env("TG_STORAGE_DIR", "./data/storage/files");
@@ -306,9 +338,29 @@ int TgLoggerd::start(void)
 	char tdlib_path[sizeof(this->data_dir_) + 32];
 	snprintf(tdlib_path, sizeof(tdlib_path), "%s/tdlib", this->data_dir_);
 
+	/*
+	 * TG_TDLIB_FILES_DIR: where TDLib downloads files. Empty keeps them
+	 * in its database directory (<TG_DATA_DIR>/tdlib). Put it on the
+	 * store's mount so a stored file is cloned rather than copied; a
+	 * relative path is taken from the working directory, as TG_DATA_DIR.
+	 */
+	const std::string tdlib_files_dir = env("TG_TDLIB_FILES_DIR", "");
+	if (!tdlib_files_dir.empty()) {
+		int r = mkdir_recursive(tdlib_files_dir.c_str(), 0700);
+		if (r < 0 && r != -EEXIST) {
+			pr_error(l_, "Failed to create TDLib's files directory"
+				 " %s: %s", tdlib_files_dir.c_str(),
+				 strerror(-r));
+			return -1;
+		}
+	}
+	pr_debug(l_, "tdlib_files_dir: %s", tdlib_files_dir.empty()
+		 ? "(the database directory)" : tdlib_files_dir.c_str());
+
 	tdlib_ = std::make_unique<TDLib>(this->api_id_, this->api_hash_,
 					 tdlib_path);
 	tdlib_->setLogger(l_);
+	tdlib_->setFilesDirectory(tdlib_files_dir);
 	tdlib_->setPruneOnStart(env("TG_PRUNE_TDLIB_ON_START", "1") != "0");
 	/*
 	 * Opt-in, one-off repair: re-fetch every message that has media but no
@@ -330,6 +382,127 @@ int TgLoggerd::start(void)
 		}
 	}
 	/*
+	 * Opt-in, one-off: read every live poll message again
+	 * (DB::listPollMessages) through the poll queue, so polls stored
+	 * before their results were kept current get today's results, and
+	 * a closed one its final results. "dry" only counts them. Nothing
+	 * marks a poll as read, so each start re-reads them all while this
+	 * is on.
+	 */
+	const std::string polls = env("TG_REREAD_POLLS_ON_START", "0");
+	if (polls != "0") {
+		try {
+			size_t g = 0, p = 0;
+			auto msgs = db_->listPollMessages(&g, &p);
+			if (polls == "dry") {
+				pr_info(l_, "polls (dry run): %zu poll message(s)"
+					" would be read again (%zu group, %zu"
+					" private)", msgs.size(), g, p);
+			} else {
+				pr_info(l_, "polls: reading %zu poll message(s)"
+					" again (%zu group, %zu private)",
+					msgs.size(), g, p);
+				tdlib_->rereadPolls(std::move(msgs));
+			}
+		} catch (const std::exception &e) {
+			pr_error(l_, "polls: could not list poll messages: %s",
+				 e.what());
+		}
+	}
+	/*
+	 * Opt-in, one-off repair of one-emoji messages stored without the
+	 * custom emoji id (DB::listEmojiToRepair): each is re-fetched
+	 * through the repair queue. TG_REPAIR_EMOJI_BEFORE bounds the
+	 * selection to rows stored before the daemon kept the id
+	 * ('YYYY-MM-DD HH:MM:SS', in the database's time zone, as
+	 * created_at); without it nothing runs, since regular emoji keep no
+	 * entity and would be listed on every start. "dry" only counts
+	 * them.
+	 */
+	const std::string emoji = env("TG_REPAIR_EMOJI_ON_START", "0");
+	if (emoji != "0") {
+		const std::string before = env("TG_REPAIR_EMOJI_BEFORE", "");
+		auto is_datetime = [](const std::string &v) {
+			if (v.size() != 19)
+				return false;
+			for (size_t i = 0; i < v.size(); i++) {
+				const char c = v[i];
+				const char want = i == 4 || i == 7 ? '-'
+						: i == 10 ? ' '
+						: i == 13 || i == 16 ? ':' : 0;
+				if (want ? c != want : !isdigit((unsigned char)c))
+					return false;
+			}
+			return true;
+		};
+		if (!is_datetime(before)) {
+			pr_error(l_, "emoji repair: TG_REPAIR_EMOJI_BEFORE must"
+				 " be 'YYYY-MM-DD HH:MM:SS'; not running");
+		} else {
+			try {
+				size_t g = 0, p = 0;
+				auto msgs = db_->listEmojiToRepair(before, &g, &p);
+				if (emoji == "dry") {
+					pr_info(l_, "emoji repair (dry run): %zu"
+						" message(s) stored before %s"
+						" would be re-fetched (%zu group,"
+						" %zu private)", msgs.size(),
+						before.c_str(), g, p);
+				} else {
+					pr_info(l_, "emoji repair: re-fetching %zu"
+						" message(s) stored before %s"
+						" (%zu group, %zu private)",
+						msgs.size(), before.c_str(), g,
+						p);
+					tdlib_->repairMessages(std::move(msgs));
+				}
+			} catch (const std::exception &e) {
+				pr_error(l_, "emoji repair: could not list"
+					 " messages: %s", e.what());
+			}
+		}
+	}
+	/*
+	 * Opt-in, one-off repair of messages linked to another message's
+	 * file (DB::listMessagesSharingAnotherFile): each is re-fetched
+	 * through the relink queue, which links its own file. "dry" only
+	 * counts them. A repaired message is not listed again, so a pass a
+	 * restart cuts short resumes; one TDLib can no longer return is
+	 * tried again on every start while this is on.
+	 */
+	const std::string shared = env("TG_RELINK_SHARED_FILES_ON_START", "0");
+	if (shared != "0") {
+		try {
+			auto list = db_->listMessagesSharingAnotherFile();
+			std::map<std::string, size_t> by;
+			for (const auto &m : list)
+				by[std::string(m.table) + " " +
+				   m.content_type]++;
+			for (const auto &[k, n] : by)
+				pr_info(l_, "relink shared files%s: %zu %s"
+					" message(s)", shared == "dry"
+					? " (dry run)" : "", n, k.c_str());
+			if (shared == "dry") {
+				pr_info(l_, "relink shared files (dry run): %zu"
+					" message(s) would be re-fetched",
+					list.size());
+			} else {
+				std::vector<std::pair<int64_t, int64_t>> msgs;
+				msgs.reserve(list.size());
+				for (const auto &m : list)
+					msgs.emplace_back(m.chat_id,
+							  m.message_id);
+				pr_info(l_, "relink shared files: re-fetching"
+					" %zu message(s) linked to another"
+					" message's file", msgs.size());
+				tdlib_->relinkMessageMedia(std::move(msgs));
+			}
+		} catch (const std::exception &e) {
+			pr_error(l_, "relink shared files: could not list"
+				 " messages: %s", e.what());
+		}
+	}
+	/*
 	 * Opt-in, one-off repair of rows stored before content
 	 * classification: messages kept as 'unknown', service messages
 	 * without their detail, and rich messages stored before their
@@ -340,6 +513,37 @@ int TgLoggerd::start(void)
 	 * TDLib can no longer return are tried again on every start while
 	 * this is on, which is why it is off by default.
 	 */
+	/*
+	 * Opt-in, one-off: users never seen since migration 000033 have no
+	 * contact state (is_contact NULL), so the web shows a stand-in for
+	 * their name. Look them up in TDLib's own database (no Telegram
+	 * request), exposed-group senders first; "dry" only counts them. A
+	 * user TDLib knows gets its state and is not listed again, so a pass
+	 * a restart cuts short resumes; the rest stay NULL.
+	 */
+	const std::string backfill = env("TG_CONTACT_BACKFILL_ON_START", "0");
+	if (backfill != "0") {
+		try {
+			size_t exposed = 0;
+			auto users = db_->listContactBackfillUsers(&exposed);
+			if (backfill == "dry") {
+				pr_info(l_, "contacts (dry run): %zu user(s)"
+					" without a contact state, %zu of them"
+					" senders in exposed groups",
+					users.size(), exposed);
+			} else {
+				pr_info(l_, "contacts: looking up %zu user(s)"
+					" without a contact state (%zu exposed"
+					" senders first)", users.size(),
+					exposed);
+				tdlib_->backfillContacts(std::move(users));
+			}
+		} catch (const std::exception &e) {
+			pr_error(l_, "contacts: could not list the users to look"
+				 " up: %s", e.what());
+		}
+	}
+
 	const std::string repair = env("TG_REPAIR_MESSAGES_ON_START", "0");
 	if (repair == "dry") {
 		try {
@@ -370,6 +574,45 @@ int TgLoggerd::start(void)
 		}
 	}
 	/*
+	 * Opt-in, one-off pass for the videos, animations, video notes and
+	 * video stickers logged before the daemon stored their still
+	 * thumbnails: each is re-fetched and stored again, which stores the
+	 * still TDLib offers (docs/design/message-types.md section 4.9).
+	 * "dry" only counts them. It shares the repair's budget and runs
+	 * after it. A message that got its still is not listed again; one
+	 * whose video has no Telegram thumbnail is re-read on every start
+	 * while this is on, which is why it is off by default.
+	 */
+	const std::string thumbs = env("TG_THUMBNAILS_ON_START", "0");
+	if (thumbs == "dry") {
+		try {
+			uint64_t total = 0;
+			for (const auto &c : db_->countMessagesWithoutThumbnail()) {
+				pr_info(l_, "thumbnails (dry run): %llu %s %s"
+					" message(s) without a still",
+					(unsigned long long)std::get<2>(c),
+					std::get<0>(c).c_str(),
+					std::get<1>(c).c_str());
+				total += std::get<2>(c);
+			}
+			pr_info(l_, "thumbnails (dry run): %llu message(s) would"
+				" be re-fetched", (unsigned long long)total);
+		} catch (const std::exception &e) {
+			pr_error(l_, "thumbnails: could not count messages: %s",
+				 e.what());
+		}
+	} else if (thumbs != "0") {
+		try {
+			auto msgs = db_->listMessagesWithoutThumbnail();
+			pr_info(l_, "thumbnails: %zu message(s) have no still;"
+				" re-fetching them", msgs.size());
+			tdlib_->refetchThumbnails(std::move(msgs));
+		} catch (const std::exception &e) {
+			pr_error(l_, "thumbnails: could not list messages: %s",
+				 e.what());
+		}
+	}
+	/*
 	 * Handlers run on the event loop, where the models are already built
 	 * from td_api objects. They only enqueue the persistence work: DB
 	 * upserts go to serial_ (order preserved); media hashing goes to
@@ -384,6 +627,32 @@ int TgLoggerd::start(void)
 			} catch (const std::exception &e) {
 				pr_error(l_, "Failed to store user %lld: %s",
 					 (long long)u.id, e.what());
+			}
+		});
+	});
+	/*
+	 * An animated current photo's video: recorded without its bytes,
+	 * like the photo lists' files, and linked to the history row of its
+	 * still (the row trackProfilePhotoChange made for it, if any).
+	 */
+	tdlib_->setPhotoVideoHandler([this](int64_t owner_id, bool is_group,
+					    const models::File &still,
+					    const models::File &video) {
+		serial_->post([this, owner_id, is_group, still, video] {
+			try {
+				const uint64_t sid = db_->upsertFileMeta(still).id;
+				const uint64_t vid = db_->upsertFileMeta(video).id;
+				if (db_->setPhotoHistoryVideo(owner_id, is_group,
+							      sid, vid))
+					pr_info(l_, "photo video: %s %lld: video"
+						" file %llu linked to photo file"
+						" %llu", is_group ? "group" : "user",
+						(long long)owner_id,
+						(unsigned long long)vid,
+						(unsigned long long)sid);
+			} catch (const std::exception &e) {
+				pr_error(l_, "photo video: %lld: %s",
+					 (long long)owner_id, e.what());
 			}
 		});
 	});
@@ -446,13 +715,6 @@ int TgLoggerd::start(void)
 					 e.what());
 			}
 		});
-	});
-	tdlib_->setMessageHandler([this](const TextMessage &msg) {
-		pr_info(l_, "New message | sender_id=%lld name=\"%s\" "
-			    "username=\"%s\" msg_id=%lld text=\"%s\"",
-			(long long)msg.sender_id, msg.sender_name.c_str(),
-			msg.sender_username.c_str(), (long long)msg.message_id,
-			msg.text.c_str());
 	});
 	/* Mirror every live new message to any Discord webhook for its chat. */
 	tdlib_->setForwardHandler([this](const ForwardMessage &fm) {
@@ -899,9 +1161,10 @@ int TgLoggerd::start(void)
 		[this](int32_t fid) { store_holds_.release(fid, false); });
 	/* Loop-thread predicate: is this file already recorded? */
 	tdlib_->setFileLookup([this](const std::string &tg_file_id,
-				     const std::string &tg_unique_id)
+				     const std::string &tg_unique_id,
+				     uint64_t size)
 			      -> std::optional<models::KnownFile> {
-		return known_files_.find(tg_file_id, tg_unique_id);
+		return known_files_.find(tg_file_id, tg_unique_id, size);
 	});
 	/* Point a user or group at an already-stored photo. */
 	tdlib_->setPhotoLinkHandler([this](const PhotoLink &pl) {
@@ -1032,6 +1295,62 @@ int TgLoggerd::start(void)
 		env("TG_STORAGE_SWEEP_SECS", "600").c_str(), nullptr, 10);
 	sj_cfg.dry_run = env("TG_STORAGE_DRY_RUN", "1") != "0";
 	janitor_ = std::make_unique<StorageJanitor>(db_.get(), l_, sj_cfg);
+
+	/*
+	 * Stills taken from the stored bytes of the videos Telegram sent no
+	 * thumbnail for (docs/design/message-types.md section 4.3), by the
+	 * stills service. Off by default; "dry" only counts the videos.
+	 */
+	if (gen_stills == "dry") {
+		try {
+			uint64_t msgs = 0;
+			for (const auto &c : db_->countStillCandidates()) {
+				pr_info(l_, "stills (dry run): %llu %s %s"
+					" message(s), %llu video(s), without a"
+					" still", (unsigned long long)c.messages,
+					c.table.c_str(), c.kind.c_str(),
+					(unsigned long long)c.videos);
+				msgs += c.messages;
+			}
+			pr_info(l_, "stills (dry run): %llu message(s) in all"
+				" would get a still", (unsigned long long)msgs);
+		} catch (const std::exception &e) {
+			pr_error(l_, "stills: could not count the videos: %s",
+				 e.what());
+		}
+	} else if (stills_on) {
+		StillsWorker::Config st_cfg;
+		st_cfg.socket_path = env("TG_STILLS_SOCKET",
+					 "/run/tgloggerd-stills/stills.sock");
+		st_cfg.storage_dir = storage_dir_;
+		st_cfg.tmp_dir = std::string(data_dir_) + "/stills-tmp";
+		stills_ = std::make_unique<StillsWorker>(*db_, l_, st_cfg,
+			[this](const std::string &path)
+				-> std::optional<StillsWorker::Stored> {
+				auto b = putInStore(path, -1, "generated still");
+				if (!b)
+					return std::nullopt;
+				return StillsWorker::Stored{ b->sha256_hex,
+							     b->ext,
+							     b->on_disk };
+			},
+			[this](uint64_t still,
+			       const std::vector<std::pair<int64_t, int64_t>> &m) {
+				serial_->post([this, still, m] {
+					for (const auto &x : m)
+						events_->fileStored(still, x.first,
+								    x.second);
+				});
+			});
+		stills_->start();
+		pr_info(l_, "stills: generating stills over %s",
+			st_cfg.socket_path.c_str());
+		/* A still the janitor evicts is taken again at once. */
+		janitor_->setStillsEvicted(
+			[this](const std::vector<uint64_t> &ids) {
+				stills_->stillsEvicted(ids);
+			});
+	}
 	janitor_->start();
 
 	/*
@@ -1076,7 +1395,8 @@ int TgLoggerd::start(void)
 		fcfg.loadEnv();
 		fcfg.max_store_file_size = max_store_file_size_;
 		fcfg.prune_stored = prune_tdlib_files_;
-		fcfg.tdlib_dir = tdlib_path;
+		fcfg.tdlib_dir = tdlib_files_dir.empty()
+			? std::string(tdlib_path) : tdlib_files_dir;
 		fetcher_ = std::make_unique<FileFetcher>(*db_, *tdlib_, l_, fcfg,
 			[this](const std::string &path, const std::string &tg_file_id,
 			       const std::string &tg_unique_id, int64_t size,
@@ -1085,11 +1405,13 @@ int TgLoggerd::start(void)
 							   tg_unique_id, size,
 							   type.c_str(), orig);
 			},
-			[this](const std::string &hex, const std::string &ext) {
+			[this](const std::string &hex, const std::string &ext,
+			       uint64_t size) {
 				std::error_code ec;
 				return hex.size() == 64 &&
-				       fs::exists(blobPath(storage_dir_, hex, ext),
-						  ec);
+				       blob::blobUsable(blobPath(storage_dir_, hex,
+								 ext),
+							hex, size, ec);
 			},
 			[this](int32_t fid) { return store_holds_.held(fid); });
 		pr_debug(l_, "fetch: max_active=%zu chunk=%llu timeout=%llds"
@@ -1109,6 +1431,14 @@ int TgLoggerd::start(void)
 		registerEventApi(*api_, *events_);
 		registerStatusApi(*api_, [t = tdlib_.get()] {
 			return t->status();
+		}, [] { return blob::counters(); }, [this] {
+			const auto rs = db_->retryStats();
+			DbStatus d;
+			d.retries = rs.retries;
+			d.given_up = rs.given_up;
+			d.failing_since = rs.failing_since;
+			d.serial_queue = serial_->size();
+			return d;
 		});
 		InternalApi::Config api_cfg;
 		api_cfg.listen = api_listen;
@@ -1122,48 +1452,169 @@ int TgLoggerd::start(void)
 		}
 	}
 
+	/*
+	 * Polls: TDLib hides an open poll's per-option results from an
+	 * account that did not vote, and says nothing when a poll closes
+	 * unless the message is loaded. Reading open polls again at fixed
+	 * ages and just after they close stores what they show then.
+	 */
+	{
+		const long secs = strtol(
+			env("TG_POLL_REREAD_SECS", "600").c_str(), nullptr, 10);
+		if (secs > 0)
+			poll_thr_ = std::thread([this, secs] {
+				pollRereadLoop(secs);
+			});
+	}
+
 	pr_info(l_, "Listening for incoming messages...");
+	/* 1 s at most per call, so a stop is noticed within a second. */
 	while (!tdlib_->isStopped() && !g_tgld_stop)
-		tdlib_->loop(10);
+		tdlib_->loop(1);
 	if (g_tgld_stop)
 		pr_info(l_, "Shutdown requested; draining pending writes...");
 
 	/*
-	 * Drain before returning, in this order rather than the members'
-	 * destruction order. files_ first so its pending link jobs land in
-	 * serial_, then serial_ drains fully.
-	 * The API goes first: its handlers post to those pools and call
-	 * TDLib. Then the fetcher's reaper, which calls TDLib, and the
-	 * janitor, which may be mid-batch on db_.
+	 * The drain must end even if the database is down: after
+	 * TG_STOP_DB_WAIT_SECS, DB calls that wait for the server give up and
+	 * their jobs are dropped (and logged) as before the retry existed.
 	 */
-	/*
-	 * The contact lookup before the API, so stopping the API does not
-	 * wait out a whole remove/re-add cycle: no new lookup starts, and a
-	 * running one cuts its waits short but still re-adds its contact.
-	 */
-	if (contacts_)
-		contacts_->lookup().stop();
-	if (api_)
-		api_->stop();
-	if (fetcher_)
-		fetcher_->stop();
-	janitor_->stop();
-	files_->shutdown();
-	serial_->shutdown();
-	bot_watch_->stop();
-	events_->stop();
-	/* The event loop has exited, so no more forward() calls arrive; stop the
-	 * refresh thread and drain in-flight webhook POSTs. */
-	if (discord_)
-		discord_->stop();
+	const long stop_db_wait = strtol(
+		env("TG_STOP_DB_WAIT_SECS", "20").c_str(), nullptr, 10);
+	std::mutex dl_mu;
+	std::condition_variable dl_cv;
+	bool drained = false;
+	std::thread deadline([&] {
+		std::unique_lock<std::mutex> lk(dl_mu);
+		if (dl_cv.wait_for(lk, std::chrono::seconds(stop_db_wait),
+				   [&] { return drained; }))
+			return;
+		db_give_up_ = true;
+		pr_warn(l_, "Shutdown: still draining after %ld s; database"
+			" calls that wait for the server now give up",
+			stop_db_wait);
+	});
 
+	/*
+	 * Stop in the order runShutdown() takes (Shutdown.hpp), rather than
+	 * the members' destruction order, pumping TDLib throughout so nothing
+	 * that waits for it is cut off:
+	 *
+	 *  - first everything that calls TDLib, on a helper thread, while
+	 *    this thread keeps calling loop(): the contact lookup (no new one
+	 *    starts; a running one gets its answers and re-adds its contact),
+	 *    the API, whose handlers post to the pools and call TDLib, the
+	 *    fetcher's reaper, the janitor, which may be mid-batch on db_, and
+	 *    the stills worker;
+	 *  - then TDLib is closed and pumped until it is, so the updates it
+	 *    delivers while closing are stored, not discarded;
+	 *  - then the interaction counts still held are written, and the
+	 *    pools drain: files_ first so its link jobs land in serial_, then
+	 *    serial_, then the event, bot-watch and Discord workers.
+	 *
+	 * Every phase is bounded (TG_STOP_USERS_SECS, TG_STOP_CLOSE_SECS,
+	 * and TG_STOP_DB_WAIT_SECS for a database that is down).
+	 */
+	ShutdownSteps steps;
+	steps.pump = [this] { tdlib_->loop(1); };
+	steps.stop_users = [this] {
+		stopPollReread();
+		if (contacts_)
+			contacts_->lookup().stop();
+		if (api_)
+			api_->stop();
+		if (fetcher_)
+			fetcher_->stop();
+		janitor_->stop();
+		if (stills_)
+			stills_->stop();
+	};
+	steps.close = [this] {
+		tdlib_->close();
+		tdlib_closed_ = true;
+	};
+	steps.closed = [this] { return tdlib_->isStopped(); };
+	steps.flush = [this] { tdlib_->flushInteractions(); };
+	steps.drain = [this] {
+		files_->shutdown();
+		serial_->shutdown();
+		bot_watch_->stop();
+		events_->stop();
+		/* No more forward() calls arrive: stop the refresh thread and
+		 * drain the webhook POSTs in flight. */
+		if (discord_)
+			discord_->stop();
+	};
+	ShutdownBounds bounds;
+	bounds.users = std::chrono::seconds(strtol(
+		env("TG_STOP_USERS_SECS", "20").c_str(), nullptr, 10));
+	bounds.close = std::chrono::seconds(strtol(
+		env("TG_STOP_CLOSE_SECS", "15").c_str(), nullptr, 10));
+	const ShutdownReport rep = runShutdown(steps, bounds);
+	pr_info(l_, "Shutdown: TDLib users stopped in %lld ms%s; TDLib closed"
+		" in %lld ms%s; interactions and queues drained in %lld ms",
+		(long long)rep.users.count(),
+		rep.users_cut ? " (cut short: TDLib closed under them)" : "",
+		(long long)rep.close.count(),
+		rep.close_timed_out ? " (not confirmed closed in time)" : "",
+		(long long)rep.flush_drain.count());
+
+	{
+		std::lock_guard<std::mutex> lk(dl_mu);
+		drained = true;
+	}
+	dl_cv.notify_all();
+	deadline.join();
+	const auto rs = db_->retryStats();
+	if (rs.retries || rs.given_up)
+		pr_info(l_, "db: %llu wait(s) for the database since start,"
+			" %llu call(s) gave up", (unsigned long long)rs.retries,
+			(unsigned long long)rs.given_up);
 	return 0;
+}
+
+void TgLoggerd::pollRereadLoop(int64_t interval)
+{
+	int64_t from = (int64_t)time(nullptr) - interval;
+	std::unique_lock<std::mutex> lk(poll_mu_);
+	for (;;) {
+		lk.unlock();
+		const int64_t to = (int64_t)time(nullptr);
+		try {
+			auto due = db_->listPollRereads(from, to);
+			if (!due.empty()) {
+				pr_info(l_, "polls: reading %zu open poll(s) again",
+					due.size());
+				tdlib_->rereadPolls(std::move(due));
+			}
+			from = to;
+		} catch (const std::exception &e) {
+			/* The span is kept: the next run covers it too. */
+			pr_error(l_, "polls: cannot list the polls to read"
+				 " again: %s", e.what());
+		}
+		lk.lock();
+		if (poll_cv_.wait_for(lk, std::chrono::seconds(interval),
+				      [this] { return poll_stop_; }))
+			return;
+	}
+}
+
+void TgLoggerd::stopPollReread(void)
+{
+	{
+		std::lock_guard<std::mutex> lk(poll_mu_);
+		poll_stop_ = true;
+	}
+	poll_cv_.notify_all();
+	if (poll_thr_.joinable())
+		poll_thr_.join();
 }
 
 int TgLoggerd::stop(void)
 {
 	pr_info(l_, "Stopping tgloggerd...");
-	if (tdlib_)
+	if (tdlib_ && !tdlib_closed_)
 		tdlib_->close();
 	return 0;
 }
@@ -1251,8 +1702,19 @@ void TgLoggerd::onMessageFile(const MessageFile &m)
 	const bool is_preview = m.is_link_preview;
 	const std::string role = m.role;
 	const int position = m.position;
+	/*
+	 * A video stored as a message's main file may need a generated still;
+	 * the worker looks again once the message's own thumbnail has had
+	 * time to arrive. A sticker only when it is a video (.webm).
+	 */
+	std::string ext = fs::path(m.local_path).extension().string();
+	std::transform(ext.begin(), ext.end(), ext.begin(),
+		       [](unsigned char c) { return (char)std::tolower(c); });
+	const bool still = stills_ && !is_preview && role.empty() &&
+		!StillsWorker::kindOf(m.content_type).empty() &&
+		(m.content_type != "sticker" || ext == ".webm");
 	serial_->post([this, chat_id, message_id, is_group, fid, is_preview,
-		       role, position] {
+		       role, position, still] {
 		try {
 			/*
 			 * A preview image belongs to the card, not to the
@@ -1275,6 +1737,9 @@ void TgLoggerd::onMessageFile(const MessageFile &m)
 				db_->setPrivateMessageFile(chat_id, message_id,
 							   fid);
 			events_->fileStored(fid, chat_id, message_id);
+			if (still)
+				stills_->messageFileStored(is_group, chat_id,
+							   message_id);
 			pr_info(l_, "Stored %s%s | %s chat_id=%lld"
 				" msg_id=%lld file_id=%llu",
 				is_preview ? "link preview image"
@@ -1328,6 +1793,14 @@ void TgLoggerd::onMessageFileLink(const MessageFileLink &lk)
 	else
 		db_->setPrivateMessageFile(lk.chat_id, lk.message_id, lk.file_id);
 	events_->fileStored(lk.file_id, lk.chat_id, lk.message_id);
+	/*
+	 * The file's kind is not known here; the worker's check of the
+	 * message says whether it is a video that needs a still (one made
+	 * for an earlier message of the video is linked, not made again).
+	 */
+	if (stills_)
+		stills_->messageFileStored(lk.is_group, lk.chat_id,
+					   lk.message_id);
 	pr_info(l_, "Linked message file (already recorded) | %s chat_id=%lld"
 		" msg_id=%lld file_id=%llu", lk.is_group ? "group" : "private",
 		(long long)lk.chat_id, (long long)lk.message_id,
@@ -1383,6 +1856,7 @@ void TgLoggerd::onFileMeta(const FileMeta &m)
 		f.file_ext = ext;
 
 	models::KnownFile k = db_->upsertFileMeta(f);
+	k.file_size = f.file_size;
 	known_files_.put(m.tg_file_id, m.tg_unique_id, k);
 
 	pr_info(l_, "Recorded file without its bytes | tg_file_id=%s"
@@ -1414,6 +1888,7 @@ uint64_t TgLoggerd::recordCommunityPhoto(const std::optional<models::File> &f)
 	if (!f)
 		return 0;
 	models::KnownFile k = db_->upsertFileMeta(*f);
+	k.file_size = f->file_size;
 	known_files_.put(f->tg_file_id, f->tg_unique_id, k);
 	return k.id;
 }
@@ -1436,12 +1911,17 @@ void TgLoggerd::onCommunityFullInfo(const models::CommunityFullInfo &fi)
 		(unsigned long long)photo);
 }
 
-std::optional<uint64_t>
-TgLoggerd::storeDownloadedFile(const std::string &local_path,
-			       const std::string &tg_file_id,
-			       const std::string &tg_unique_id,
-			       int64_t file_size, const char *file_type,
-			       const std::string &orig_file_name)
+/*
+ * The store half of storeDownloadedFile, without the row: hash the file
+ * at @local_path, name it by its digest and the extension of its path,
+ * and put it in the store (blob::publish) unless it is over the per-file cap
+ * (TG_MAX_STORE_FILE_SIZE). @file_size is the size to judge by when the
+ * file's own size cannot be read. nullopt when it could not be hashed or
+ * copied.
+ */
+std::optional<TgLoggerd::Blob>
+TgLoggerd::putInStore(const std::string &local_path, int64_t file_size,
+		      const std::string &what)
 {
 	auto hex = sha256_file_hex(local_path);
 	if (!hex.has_value()) {
@@ -1458,9 +1938,9 @@ TgLoggerd::storeDownloadedFile(const std::string &local_path,
 
 	/*
 	 * Storage is limited. Files at or above max_store_file_size_ are not
-	 * copied into the store -- only their metadata is recorded below, so
-	 * they stay identifiable and re-downloadable by tg_file_id. Decide on
-	 * the actual on-disk size, falling back to TDLib's reported size.
+	 * copied into the store -- only their metadata is recorded, so they
+	 * stay identifiable and re-downloadable by tg_file_id. Decide on the
+	 * actual on-disk size, falling back to TDLib's reported size.
 	 */
 	std::error_code szec;
 	uintmax_t on_disk_size = fs::file_size(local_path, szec);
@@ -1473,51 +1953,128 @@ TgLoggerd::storeDownloadedFile(const std::string &local_path,
 	if (store_bytes) {
 		/* 0a/53/3d/97/ed/<sha256>[.ext]; see blobPath(). */
 		fs::path dest = blobPath(storage_dir_, *hex, ext);
-		fs::path dir = dest.parent_path();
-
-		std::error_code ec;
-		fs::create_directories(dir, ec);
-		if (ec) {
-			pr_error(l_, "Failed to create storage directory %s: %s",
-				 dir.c_str(), ec.message().c_str());
-			return std::nullopt;
-		}
 		/*
-		 * skip_existing makes the copy a no-op (no error) when the
-		 * content-addressed destination is already present, which also
-		 * makes concurrent file-pool workers copying identical content
-		 * race-free.
+		 * Cloned where TDLib's files and the store share a
+		 * filesystem, copied otherwise, through a temporary file
+		 * renamed onto the name, so the blob is never seen partial;
+		 * one already there is kept only when its size is right.
+		 * TDLib's own file stays where it is: its file database and
+		 * the store holds still use it.
 		 */
-		fs::copy_file(local_path, dest, fs::copy_options::skip_existing,
-			      ec);
-		if (ec) {
-			pr_error(l_, "Failed to copy file to %s: %s",
-				 dest.c_str(), ec.message().c_str());
+		blob::Options po;
+		po.expected_size = size_for_policy;
+		auto r = blob::publish(local_path, dest, po);
+		if (!r.ok) {
+			pr_error(l_, "Failed to store file at %s (%s): %s",
+				 dest.c_str(), r.step.c_str(),
+				 r.ec.message().c_str());
 			return std::nullopt;
 		}
+		pr_debug(l_, "store: %s%s%s %s (%llu bytes) | %s",
+			 blob::howName(r.how), r.replaced ? ", replacing a"
+			 " blob of another size," : "",
+			 r.source_missing ? " (TDLib's copy already gone)" : "",
+			 dest.filename().c_str(),
+			 (unsigned long long)size_for_policy, what.c_str());
 	} else {
 		pr_info(l_, "File too large to store (%llu bytes >= %llu limit);"
-			" recording metadata only | tg_file_id=%s sha256=%s",
+			" recording metadata only | %s sha256=%s",
 			(unsigned long long)size_for_policy,
 			(unsigned long long)max_store_file_size_,
-			tg_file_id.c_str(), hex->c_str());
+			what.c_str(), hex->c_str());
 	}
+	return Blob{ std::move(*hex), std::move(ext), store_bytes };
+}
+
+std::optional<uint64_t>
+TgLoggerd::storeDownloadedFile(const std::string &local_path,
+			       const std::string &tg_file_id,
+			       const std::string &tg_unique_id,
+			       int64_t file_size, const char *file_type,
+			       const std::string &orig_file_name)
+{
+	auto blob = putInStore(local_path, file_size,
+			       "tg_file_id=" + tg_file_id);
+	if (!blob.has_value())
+		return std::nullopt;
 
 	models::File f;
 	f.tg_file_id = tg_file_id;
 	f.tg_unique_id = tg_unique_id;
 	f.file_type = file_type;
 	f.file_size = (uint64_t)(file_size < 0 ? 0 : file_size);
-	f.sha256_hex = *hex;
-	if (!ext.empty())
-		f.file_ext = ext;
+	f.sha256_hex = blob->sha256_hex;
+	if (!blob->ext.empty())
+		f.file_ext = blob->ext;
 	f.orig_file_name = orig_file_name;
-	f.on_disk = store_bytes;
+	f.on_disk = blob->on_disk;
 
-	uint64_t id = db_->upsertFile(f);
+	std::string row_ext, row_sha256;
+	uint64_t id = db_->upsertFile(f, &row_ext, &row_sha256);
+	/*
+	 * The row found by the file's ids may hold other bytes: then no
+	 * row holds these, and their blob is an orphan for the store
+	 * audit. It stays: another row may be about to take the same
+	 * bytes, and the blob store is content-addressed.
+	 */
+	if (blob->on_disk && row_sha256 != blob->sha256_hex) {
+		/*
+		 * What tells where the bytes came from: the row matched by
+		 * remote or unique id, and TDLib's size for the file against
+		 * the bytes read from its path (a size TDLib did not give
+		 * them means the path held another file).
+		 */
+		std::error_code szec;
+		const uintmax_t bytes = fs::file_size(local_path, szec);
+		std::string matched;
+		try {
+			matched = db_->fileIdMatch(id, tg_file_id, tg_unique_id);
+		} catch (const std::exception &e) {
+			matched = std::string("unknown: ") + e.what();
+		}
+		pr_warn(l_, "Stored bytes have no row: the file's row holds"
+			" other bytes | id=%llu tg_file_id=%s sha256=%s"
+			" row_sha256=%s matched_by=%s tdlib_size=%lld"
+			" bytes=%s path=%s", (unsigned long long)id,
+			tg_file_id.c_str(), blob->sha256_hex.c_str(),
+			row_sha256.empty() ? "(none)" : row_sha256.c_str(),
+			matched.c_str(), (long long)file_size,
+			szec ? "(gone)" : std::to_string(bytes).c_str(),
+			local_path.c_str());
+		models::KnownFile k{ id, row_sha256.empty() };
+		k.file_size = f.file_size;
+		known_files_.put(tg_file_id, tg_unique_id, k);
+		return id;
+	}
+	/*
+	 * The row may already have had another extension (recorded
+	 * metadata-only first, or these bytes stored before under another
+	 * one): its blob must be named by the row's, which is where the web
+	 * and the janitor look for it.
+	 */
+	if (blob->on_disk && row_ext != blob->ext) {
+		std::error_code ec;
+		if (renameBlob(storage_dir_, blob->sha256_hex, blob->ext,
+			       row_ext, ec))
+			pr_info(l_, "Renamed stored file to its row's extension"
+				" | id=%llu sha256=%s ext=%s->%s",
+				(unsigned long long)id,
+				blob->sha256_hex.c_str(),
+				blob->ext.empty() ? "(none)" : blob->ext.c_str(),
+				row_ext.empty() ? "(none)" : row_ext.c_str());
+		else
+			pr_error(l_, "Failed to rename stored file to its row's"
+				 " extension | id=%llu sha256=%s ext=%s->%s: %s",
+				 (unsigned long long)id,
+				 blob->sha256_hex.c_str(),
+				 blob->ext.empty() ? "(none)" : blob->ext.c_str(),
+				 row_ext.empty() ? "(none)" : row_ext.c_str(),
+				 ec.message().c_str());
+	}
 	/* Remember it so later references link instead of re-downloading. */
-	known_files_.put(tg_file_id, tg_unique_id,
-			 models::KnownFile{ id, false });
+	models::KnownFile k{ id, false };
+	k.file_size = f.file_size;
+	known_files_.put(tg_file_id, tg_unique_id, k);
 	return id;
 }
 

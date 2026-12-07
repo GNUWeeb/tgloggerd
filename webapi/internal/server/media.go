@@ -178,8 +178,11 @@ type fileLink struct {
 	Fetch *string
 }
 
-// fileLink links a file for a request (mayFetch, ViaPage).
-func (s *Server) fileLink(sc scope.Scope, signedIn bool, id, size uint64, stored bool) fileLink {
+// fileLink links a file for a request (mayFetch, ViaPage). A still
+// the daemon generated from a stored video (generated) is never
+// fetchable: Telegram never had it, and the daemon takes it again from
+// the video when it is evicted, so one not stored has no link.
+func (s *Server) fileLink(sc scope.Scope, signedIn bool, id, size uint64, stored, generated bool) fileLink {
 	if id == 0 {
 		return fileLink{}
 	}
@@ -187,6 +190,9 @@ func (s *Server) fileLink(sc scope.Scope, signedIn bool, id, size uint64, stored
 	u := "/files/" + tok
 	if stored {
 		return fileLink{URL: &u}
+	}
+	if generated {
+		return fileLink{}
 	}
 	switch s.mayFetch(sc, size, signedIn, media.ViaPage) {
 	case media.Allowed:
@@ -395,10 +401,10 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request) {
 
 	// Stored, and its blob is where the row says: serve it, and count
 	// the use for eviction against the row whose bytes are served. A
-	// blob gone from disk is treated as not stored: the daemon notices
-	// and fetches it again.
+	// blob gone from disk, or cut short (media.UsableBlob), is treated
+	// as not stored: the daemon notices and fetches it again.
 	if blob.OnDisk {
-		if p := media.StorePath(s.media.StorageDir, blob.Hex, blob.Ext); media.IsRegular(p) {
+		if p := media.StorePath(s.media.StorageDir, blob.Hex, blob.Ext); media.UsableBlob(p, blob.Hex, blob.Size) {
 			s.access.Record(bytesID)
 			if audit() {
 				s.serveStored(w, r, p, fh)
@@ -408,7 +414,15 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Not in the store: ask the daemon to fetch it from Telegram, if
-	// this request may.
+	// this request may. A generated still is not on Telegram (the
+	// daemon would answer 410 "generated"); it is not stored until the
+	// daemon takes it again from its video.
+	if meta.Generated {
+		statusPage(w, http.StatusNotFound, "File not stored",
+			"This picture was taken from a stored video and is not in "+
+				"storage now; it is made again from the video.")
+		return
+	}
 	switch s.mayFetch(sc, meta.Size, sess != nil, media.ViaLink) {
 	case media.Off:
 		statusPage(w, http.StatusNotFound, "File not stored",
@@ -484,7 +498,7 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request) {
 		if err == nil && held.OnDisk {
 			p = media.StorePath(s.media.StorageDir, held.Hex, held.Ext)
 		}
-		if !media.IsRegular(p) {
+		if !media.UsableBlob(p, held.Hex, held.Size) {
 			unavailable(w, "1")
 			return
 		}

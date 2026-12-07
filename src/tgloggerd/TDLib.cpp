@@ -3,6 +3,8 @@
  * Copyright (C) 2026 Ammar Faizi <ammarfaizi2@gnuweeb.org>
  */
 #include <tgloggerd/TDLib.hpp>
+#include <tgloggerd/FileIds.hpp>
+#include <tgloggerd/MessageIds.hpp>
 #include <tgloggerd/MessageExtract.hpp>
 #include <tgloggerd/EmojiExtract.hpp>
 #include <tgloggerd/CommunityExtract.hpp>
@@ -66,47 +68,6 @@ template <class... F>
 static auto overloaded(F... f)
 {
 	return overload<F...>(f...);
-}
-
-/*
- * Convert a TDLib message id to the server (Bot API / t.me) message id.
- *
- * TDLib cannot use the server identifier as its message_id (it also orders
- * local-only messages by it), so it packs the server id shifted left by 20
- * bits: a real server message id is divisible by 2^20 and the server id is
- * that value >> 20 (e.g. 1205367472128 = 1149528 << 20). Messages that exist
- * only locally are not divisible by 2^20 and have no server id, so they are
- * left unchanged. Apply this ONLY to ids stored in the database, never to an
- * id handed back to a TDLib API call (e.g. getMessage), which needs the raw
- * TDLib id.
- */
-constexpr int64_t kTdMsgIdShift = 1048576; /* 2^20 */
-
-inline int64_t to_server_msg_id(int64_t td_id)
-{
-	if (td_id != 0 && (td_id % kTdMsgIdShift) == 0)
-		return td_id / kTdMsgIdShift;
-	return td_id;
-}
-
-/*
- * Whether a TDLib message id names a message that exists on the server.
- *
- * The others exist only inside this TDLib instance: a message still being
- * sent, which gets its real id once the server accepts it, and a "local"
- * message TDLib makes up itself and shows in a chat (seen in practice as a
- * sticker authored by the group, appearing in groups the account has just
- * been let into). Neither has a server id, and neither is anything a member
- * of the chat sent, so they are not logged.
- *
- * Storing one is worse than noise. Its raw id is kept as it is, and such ids
- * are either huge, so the message sorts as the newest in the chat for ever,
- * or tiny (2, for the first local message of an empty chat), so it collides
- * with the real server message of that number and is merged into its row.
- */
-inline bool is_server_msg_id(int64_t td_id)
-{
-	return td_id != 0 && (td_id % kTdMsgIdShift) == 0;
 }
 
 models::User map_user(const td_api::user &u)
@@ -538,6 +499,21 @@ const td_api::file *chat_photo_size_with_unique_id(
 	return nullptr;
 }
 
+/* The file of @p (a size or its video) with Telegram unique id @unique_id. */
+const td_api::file *chat_photo_file_with_unique_id(const td_api::chatPhoto &p,
+						   const std::string &unique_id)
+{
+	if (auto *x = chat_photo_size_with_unique_id(p.sizes_, unique_id))
+		return x;
+	if (unique_id.empty())
+		return nullptr;
+	for (const auto *a : { p.animation_.get(), p.small_animation_.get() })
+		if (a && a->file_ && a->file_->remote_ &&
+		    a->file_->remote_->unique_id_ == unique_id)
+			return a->file_.get();
+	return nullptr;
+}
+
 const td_api::linkPreview *message_link_preview(const td_api::MessageContent &c)
 {
 	if (c.get_id() != td_api::messageText::ID)
@@ -713,7 +689,9 @@ struct TDLib::Impl {
 	bool		purge_on_start_ = false;
 	bool		purge_started_ = false;
 
-	std::function<void(const TextMessage &)>	msg_handler_;
+	/* TDLib's files_directory; empty = the database directory. */
+	std::string	files_dir_;
+
 	std::function<void(const ForwardMessage &)>	forward_handler_;
 	std::function<void(const ForwardMessage &)>	edit_forward_handler_;
 	std::function<void(int64_t, int64_t)>		delete_forward_handler_;
@@ -765,7 +743,8 @@ struct TDLib::Impl {
 	std::function<void(int32_t)>	file_batch_begin_;
 	std::function<void(int32_t)>	file_batch_end_;
 	std::function<std::optional<models::KnownFile>(const std::string &,
-						       const std::string &)>
+						       const std::string &,
+						       uint64_t)>
 						file_lookup_;
 	std::function<void(const MessageFileLink &)>	message_file_link_handler_;
 	std::function<void(const FileMeta &)>		file_meta_handler_;
@@ -780,6 +759,10 @@ struct TDLib::Impl {
 	std::function<void(const MessageReply &)>	message_reply_handler_;
 	std::function<void(const models::User &)>	user_handler_;
 	std::function<void(const models::UserFullInfo &)> user_full_info_handler_;
+	std::function<void(int64_t, bool, const models::File &,
+			   const models::File &)>	photo_video_handler_;
+	void note_photo_video(int64_t owner_id, bool is_group,
+			      const td_api::chatPhoto *photo);
 	std::function<void(const ProfilePhoto &)>	photo_handler_;
 	std::function<void(const models::Group &)>	group_handler_;
 	std::function<void(const GroupPhoto &)>		group_photo_handler_;
@@ -884,11 +867,17 @@ struct TDLib::Impl {
 	 * alone -- the in-flight request carries its own mirror flag in its
 	 * callback -- so an edit coalesced behind a preview resolution still
 	 * reaches Discord, without the repeat re-mirroring what the first one
-	 * already did. Only ever touched on the TDLib loop thread.
+	 * already did. `rearm_reread` likewise: the repeat is a deliberate
+	 * re-read (see handle_message_for_group_chat) only if every request
+	 * it stands for was one, so an edit coalesced behind a repair or
+	 * relink re-read is still stored as an edit, and a re-read coalesced
+	 * behind an edit does not record a hidden edit. Only ever touched on
+	 * the TDLib loop thread.
 	 */
 	struct InflightRefetch {
 		bool rearm = false;
 		bool rearm_mirror = false;
+		bool rearm_reread = true;
 	};
 	std::map<std::pair<int64_t, int64_t>, InflightRefetch> refetch_inflight_;
 
@@ -978,13 +967,34 @@ struct TDLib::Impl {
 	std::deque<std::pair<int64_t, int64_t>>	relink_pending_;
 	size_t						relink_total_ = 0;
 	size_t						relink_sent_ = 0;
+	/*
+	 * Users to look up again for their contact state (backfillContacts),
+	 * under refetch_mtx_; drained on the loop at kContactPerSecond, apart
+	 * from the repair: getUser is answered from TDLib's own database.
+	 */
+	std::deque<int64_t>				contacts_pending_;
+	size_t						contacts_total_ = 0;
+	size_t						contacts_sent_ = 0;
+	size_t						contacts_known_ = 0;
+	size_t						contacts_unknown_ = 0;
+	time_t						contacts_tick_ = 0;
+	int						contacts_in_tick_ = 0;
+	/* Poll messages to read again (see rereadPolls), same lock and
+	 * budget, ahead of the repair: a handful a day. */
+	std::deque<std::pair<int64_t, int64_t>>	polls_pending_;
 	/* Old-row repair queue (see repairMessages), same lock and budget. */
 	std::deque<std::pair<int64_t, int64_t>>	repair_pending_;
 	size_t						repair_total_ = 0;
 	size_t						repair_sent_ = 0;
+	/* Old-row thumbnail queue (see refetchThumbnails), same lock; it
+	 * shares the repair's share of the budget and runs after it. */
+	std::deque<std::pair<int64_t, int64_t>>	thumbs_pending_;
+	size_t						thumbs_total_ = 0;
+	size_t						thumbs_sent_ = 0;
 	time_t						relink_tick_ = 0;
 	int						relink_in_tick_ = 0;
-	/* What the repair sent this second (recheck::kRepairPerSecond). */
+	/* What the repair and the thumbnail pass sent this second, together
+	 * (recheck::kRepairPerSecond). */
 	int						repair_in_tick_ = 0;
 
 	/*
@@ -1037,8 +1047,10 @@ struct TDLib::Impl {
 	void handle_new_message(td_api::message &message);
 	void build_forward_message(const td_api::message &message,
 				   ForwardMessage &fm);
-	void handle_message_for_private_chat(td_api::message &message, int depth);
-	void handle_message_for_group_chat(td_api::message &message, int depth);
+	void handle_message_for_private_chat(td_api::message &message, int depth,
+					     bool reread = false);
+	void handle_message_for_group_chat(td_api::message &message, int depth,
+					   bool reread = false);
 	void resolve_reply_message(const td_api::message &message, bool is_group,
 				   int depth);
 	void ensure_message_entities(const td_api::message &message);
@@ -1056,13 +1068,15 @@ struct TDLib::Impl {
 	void ensure_user_saved(int64_t user_id);
 	void ensure_chat_saved(int64_t chat_id);
 	void refetch_edited_message(int64_t chat_id, int64_t message_id,
-				    bool mirror);
+				    bool mirror, bool reread = false);
 	void maybe_store_link_preview(int64_t chat_id, int64_t tdlib_msg_id,
 				      const td_api::MessageContent &content,
 				      bool is_group);
 	void maybe_download_message_file(const td_api::message &message,
 					 bool is_group);
-	void maybe_store_poll(const td_api::message &message);
+	void maybe_store_poll(const td_api::MessageContent *content);
+	void maybe_reread_poll(int64_t chat_id,
+			       const td_api::MessageContent *content);
 	void note_community_named(int64_t community_id);
 	void enqueue_community_full_info(int64_t community_id);
 	void drain_community_full_info(void);
@@ -1072,11 +1086,12 @@ struct TDLib::Impl {
 				      const td_api::communityFullInfo &fi);
 	void note_interaction(int64_t chat_id, int64_t td_message_id,
 			      const models::Interaction &ia, bool reactions_only);
-	void drain_interaction(void);
+	void drain_interaction(bool force = false);
 	void sweep_forum_topics(int64_t chat_id, int32_t offset_date,
 				int64_t offset_message_id,
 				int32_t offset_topic_id, int pages);
 	void ingest_message_file(PendingMsgFile ref, const td_api::file &file);
+	std::optional<models::KnownFile> lookup_known_file(const td_api::file &f);
 	void emit_message_file(const PendingMsgFile &ref, const td_api::file &f);
 	bool record_without_download(int64_t chat_id, const td_api::file &f);
 	void emit_file_meta(const PendingMsgFile &ref, const td_api::file &f,
@@ -1089,6 +1104,7 @@ struct TDLib::Impl {
 	void enqueue_refetch_group(int64_t group_id);
 	void drain_refetch(void);
 	void drain_relink(void);
+	void drain_contact_backfill(void);
 	void drain_recheck(void);
 	void on_recheck_page(const recheck::Item &it, Object obj);
 	void note_chat_last_message(int64_t chat_id, const td_api::message *m);
@@ -1365,6 +1381,8 @@ void TDLib::Impl::process_update(td_api::object_ptr<td_api::Object> update)
 				if (fi.personal_chat_id != 0)
 					ensure_chat_saved(fi.personal_chat_id);
 				user_full_info_handler_(fi);
+				note_photo_video(u.user_id_, false,
+						 u.user_full_info_->photo_.get());
 				/* A bot's community, if it was added to one. */
 				note_community_named(
 					u.user_full_info_->community_id_);
@@ -1467,6 +1485,9 @@ void TDLib::Impl::process_update(td_api::object_ptr<td_api::Object> update)
 					u.supergroup_full_info_->can_get_members_);
 				note_community_named(
 					u.supergroup_full_info_->community_id_);
+				note_photo_video(-1000000000000LL - u.supergroup_id_,
+						 true,
+						 u.supergroup_full_info_->photo_.get());
 			},
 			[this](td_api::updateCommunity &u) {
 				if (!u.community_)
@@ -1504,6 +1525,9 @@ void TDLib::Impl::process_update(td_api::object_ptr<td_api::Object> update)
 				note_group_member_info(-u.basic_group_id_,
 					(int64_t)u.basic_group_full_info_->members_.size(),
 					!u.basic_group_full_info_->members_.empty());
+				/* A basic group's chat id is minus its id. */
+				note_photo_video(-u.basic_group_id_, true,
+						 u.basic_group_full_info_->photo_.get());
 				if (!st.chat_seen)
 					return;
 				emit_group(u.basic_group_id_);
@@ -1552,17 +1576,12 @@ void TDLib::Impl::process_update(td_api::object_ptr<td_api::Object> update)
 						       true);
 			},
 			[this](td_api::updateMessageInteractionInfo &u) {
-				auto ia = extract_interaction(u.interaction_info_.get());
-				if (ia)
-					note_interaction(u.chat_id_, u.message_id_,
-							 *ia, false);
-			},
-			[this](td_api::updateMessageReactions &u) {
-				models::Interaction ia;
-				ia.reactions = reactions_json(u.reactions_);
-				if (!ia.reactions)
-					ia.reactions = "[]";
-				note_interaction(u.chat_id_, u.message_id_, ia, true);
+				/* updateMessageReactions is for bots only; for
+				 * this (user) account every change comes here. */
+				auto up = interaction_update(
+					u.interaction_info_.get());
+				note_interaction(u.chat_id_, u.message_id_, up.ia,
+						 up.reactions_only);
 			},
 			[this](td_api::updateMessageIsPinned &u) {
 				if (!message_pinned_handler_ ||
@@ -1595,9 +1614,10 @@ void TDLib::Impl::process_update(td_api::object_ptr<td_api::Object> update)
 			},
 			[this](td_api::updatePoll &u) {
 				/*
-				 * Votes, a closed poll, an added option. Keyed by
-				 * the poll, not by a message, which is why polls
-				 * are rows of their own.
+				 * Sent to bots only: this account hears of votes,
+				 * a closed poll or an added option through
+				 * updateMessageContent (maybe_store_poll). Kept
+				 * for a bot session; keyed by the poll.
 				 */
 				if (poll_handler_ && u.poll_)
 					poll_handler_(extract_poll(*u.poll_));
@@ -1627,6 +1647,34 @@ void TDLib::Impl::on_authorization_state_update(void)
 				auto p = td_api::make_object<
 					td_api::setTdlibParameters>();
 				p->database_directory_ = data_dir_;
+				if (!files_dir_.empty()) {
+					/*
+					 * Without this option TDLib keeps
+					 * profile photos, stickers,
+					 * thumbnails, stories and their
+					 * partial downloads in the database
+					 * directory. It runs a setOption
+					 * sent before the parameters as soon
+					 * as its database is open, before it
+					 * reads the option.
+					 */
+					auto o = td_api::make_object<
+						td_api::setOption>();
+					o->name_ = "store_all_files_in_files_directory";
+					o->value_ = td_api::make_object<
+						td_api::optionValueBoolean>(true);
+					send_query(std::move(o), [this](Object r) {
+						if (!r || r->get_id() !=
+							  td_api::error::ID)
+							return;
+						pr_error(l_, "TDLib refused to keep"
+							 " every file in its files"
+							 " directory: %s",
+							 static_cast<td_api::error &>(
+								 *r).message_.c_str());
+					});
+					p->files_directory_ = files_dir_;
+				}
 				p->use_message_database_ = true;
 				p->use_secret_chats_ = false;
 				p->api_id_ = static_cast<int32_t>(api_id_);
@@ -1838,56 +1886,6 @@ void TDLib::Impl::handle_new_message(td_api::message &message)
 		build_forward_message(message, fm);
 		forward_handler_(fm);
 	}
-
-	/* Legacy text-only handler path. */
-	if (!msg_handler_)
-		return;
-
-	/* Only text messages are handled for now. */
-	if (!message.content_ ||
-	    message.content_->get_id() != td_api::messageText::ID)
-		return;
-
-	auto &content = static_cast<td_api::messageText &>(*message.content_);
-	if (!content.text_)
-		return;
-
-	TextMessage msg;
-	msg.sender_id = 0;
-	msg.message_id = to_server_msg_id(message.id_);
-	msg.text = content.text_->text_;
-
-	if (message.sender_id_) {
-		if (message.sender_id_->get_id() ==
-		    td_api::messageSenderUser::ID) {
-			auto &s = static_cast<td_api::messageSenderUser &>(
-				*message.sender_id_);
-			msg.sender_id = s.user_id_;
-		} else if (message.sender_id_->get_id() ==
-			   td_api::messageSenderChat::ID) {
-			auto &s = static_cast<td_api::messageSenderChat &>(
-				*message.sender_id_);
-			msg.sender_id = s.chat_id_;
-		}
-	}
-
-	/* Resolve the sender name and username from the cached telegram_users. */
-	auto it = users_.find(msg.sender_id);
-	if (it != users_.end() && it->second) {
-		const auto &user = *it->second;
-		msg.sender_name = user.first_name_;
-		if (!user.last_name_.empty()) {
-			if (!msg.sender_name.empty())
-				msg.sender_name += " ";
-			msg.sender_name += user.last_name_;
-		}
-		if (user.usernames_ &&
-		    !user.usernames_->active_usernames_.empty())
-			msg.sender_username =
-				user.usernames_->active_usernames_[0];
-	}
-
-	msg_handler_(msg);
 }
 
 /* Flatten a message into a ForwardMessage for the Discord forwarder. Shared by
@@ -1949,20 +1947,31 @@ void TDLib::Impl::build_forward_message(const td_api::message &message,
 }
 
 void TDLib::Impl::handle_message_for_private_chat(td_api::message &message,
-						  int depth)
+						  int depth, bool reread)
 {
 	if (!private_msg_handler_)
+		return;
+	/*
+	 * Every store path comes through here (updates, the recheck, the
+	 * history backfill, re-reads), so this is where a message that
+	 * exists only in this TDLib instance stays out (is_server_msg_id):
+	 * the backfill's getChatHistory pages include local messages too.
+	 * Nothing that follows (files, poll, preview, replies) runs for it.
+	 */
+	if (!is_server_msg_id(message.id_))
 		return;
 
 	models::PrivateMessage pm;
 	build_private_message(message, pm);
+	pm.reread = reread;
 	if (pm.forward_info.has_value())
 		resolve_forward_origin(*pm.forward_info);
 	private_msg_handler_(pm);
 
 	/* Row now exists; download and link any media attachment. */
 	maybe_download_message_file(message, false);
-	maybe_store_poll(message);
+	maybe_store_poll(message.content_.get());
+	maybe_reread_poll(message.chat_id_, message.content_.get());
 	note_community_named(message_community_id(message.content_.get()));
 	/* ...and record its link preview, whose row keys off that same row. */
 	if (message.content_)
@@ -1974,20 +1983,25 @@ void TDLib::Impl::handle_message_for_private_chat(td_api::message &message,
 }
 
 void TDLib::Impl::handle_message_for_group_chat(td_api::message &message,
-						int depth)
+						int depth, bool reread)
 {
 	if (!group_msg_handler_)
+		return;
+	/* See handle_message_for_private_chat. */
+	if (!is_server_msg_id(message.id_))
 		return;
 
 	models::GroupMessage gm;
 	build_group_message(message, gm);
+	gm.reread = reread;
 	if (gm.forward_info.has_value())
 		resolve_forward_origin(*gm.forward_info);
 	group_msg_handler_(gm);
 
 	/* Row now exists; download and link any media attachment. */
 	maybe_download_message_file(message, true);
-	maybe_store_poll(message);
+	maybe_store_poll(message.content_.get());
+	maybe_reread_poll(message.chat_id_, message.content_.get());
 	note_community_named(message_community_id(message.content_.get()));
 	if (forum_topic_handler_)
 		if (auto t = forum_topic_from_created(message))
@@ -2103,7 +2117,7 @@ void TDLib::Impl::resolve_reply_message(const td_api::message &message,
  * re-mirroring those would edit the Discord message for no reason.
  */
 void TDLib::Impl::refetch_edited_message(int64_t chat_id, int64_t message_id,
-					 bool mirror)
+					 bool mirror, bool reread)
 {
 	auto key = std::make_pair(chat_id, message_id);
 
@@ -2117,12 +2131,13 @@ void TDLib::Impl::refetch_edited_message(int64_t chat_id, int64_t message_id,
 	if (it != refetch_inflight_.end()) {
 		it->second.rearm = true;
 		it->second.rearm_mirror = it->second.rearm_mirror || mirror;
+		it->second.rearm_reread = it->second.rearm_reread && reread;
 		return;
 	}
 	refetch_inflight_[key] = InflightRefetch{};
 
 	send_query(td_api::make_object<td_api::getMessage>(chat_id, message_id),
-		   [this, key, mirror](Object obj) {
+		   [this, key, mirror, reread](Object obj) {
 			   /*
 			    * Clear the slot before doing anything else, and on
 			    * every path including the error one -- a query that
@@ -2130,30 +2145,47 @@ void TDLib::Impl::refetch_edited_message(int64_t chat_id, int64_t message_id,
 			    */
 			   bool rearm = false;
 			   bool rearm_mirror = false;
+			   bool rearm_reread = false;
 			   auto slot = refetch_inflight_.find(key);
 			   if (slot != refetch_inflight_.end()) {
 				   rearm = slot->second.rearm;
 				   rearm_mirror = slot->second.rearm_mirror;
+				   rearm_reread = slot->second.rearm_reread;
 				   refetch_inflight_.erase(slot);
 			   }
 
 			   if (obj->get_id() == td_api::message::ID) {
 				   auto msg = td::move_tl_object_as<td_api::message>(obj);
 				   if (is_private_chat(msg->chat_id_))
-					   handle_message_for_private_chat(*msg, 0);
+					   handle_message_for_private_chat(*msg, 0,
+									   reread);
 				   else
-					   handle_message_for_group_chat(*msg, 0);
+					   handle_message_for_group_chat(*msg, 0,
+									 reread);
 				   if (mirror && edit_forward_handler_) {
 					   ForwardMessage fm;
 					   build_forward_message(*msg, fm);
 					   edit_forward_handler_(fm);
 				   }
+			   } else if (obj->get_id() == td_api::error::ID) {
+				   /*
+				    * Say which message could not be read and why
+				    * ("Message not found": deleted on Telegram), so
+				    * a relink or repair pass does not skip it
+				    * without a trace.
+				    */
+				   auto &e = static_cast<const td_api::error &>(*obj);
+				   pr_info(l_, "re-fetch failed | chat_id=%lld"
+					   " msg_id=%lld: %d %s",
+					   (long long)key.first,
+					   (long long)to_server_msg_id(key.second),
+					   (int)e.code_, e.message_.c_str());
 			   }
 
 			   /* Something changed while we were asking; ask again. */
 			   if (rearm)
 				   refetch_edited_message(key.first, key.second,
-							  rearm_mirror);
+							  rearm_mirror, rearm_reread);
 		   });
 }
 
@@ -2247,8 +2279,10 @@ void TDLib::Impl::handle_update_message_content(int64_t chat_id,
 	 * inline cannot go stale that way, because it IS the version.
 	 *
 	 * Skipped for the kinds that churn without anyone editing them, where
-	 * this would append a version per vote.
+	 * this would append a version per vote. A poll's results are stored
+	 * first: this update is how they change for this account.
 	 */
+	maybe_store_poll(content);
 	if (is_server_churn_content(*content))
 		return;
 
@@ -2531,8 +2565,7 @@ void TDLib::Impl::maybe_store_link_preview(int64_t chat_id,
 	 * unless only its metadata is known and this chat stores bytes. */
 	if (file_lookup_ && message_file_link_handler_ && img->remote_ &&
 	    (!img->remote_->id_.empty() || !img->remote_->unique_id_.empty())) {
-		auto fid = file_lookup_(img->remote_->id_,
-					img->remote_->unique_id_);
+		auto fid = lookup_known_file(*img);
 		if (fid.has_value() && (!fid->meta_only || no_download)) {
 			message_file_link_handler_(MessageFileLink{
 				ref.chat_id, ref.message_id, ref.is_group,
@@ -2595,8 +2628,8 @@ void TDLib::Impl::sweep_forum_topics(int64_t chat_id, int32_t offset_date,
 
 /*
  * Remember the latest interaction totals of a message until the next flush.
- * updateMessageReactions carries the reactions alone and only replaces
- * those; updateMessageInteractionInfo carries everything.
+ * An update with all its totals replaces what is pending; one that reports
+ * only that the reactions are gone (interaction_update) replaces only those.
  */
 void TDLib::Impl::note_interaction(int64_t chat_id, int64_t td_message_id,
 				   const models::Interaction &ia,
@@ -2610,16 +2643,18 @@ void TDLib::Impl::note_interaction(int64_t chat_id, int64_t td_message_id,
 	interaction_seen_.insert(key);
 	auto &p = interaction_pending_[key];
 	p.is_group = !is_private_chat(chat_id);
-	if (reactions_only)
+	if (reactions_only) {
 		p.ia.reactions = ia.reactions;
-	else
+		p.ia.reactions_none = ia.reactions_none;
+	} else {
 		p.ia = ia;
+	}
 }
 
 /* Seconds between the reports of how busy interaction updates are. */
 constexpr int kInteractionReportSecs = 600;
 
-void TDLib::Impl::drain_interaction(void)
+void TDLib::Impl::drain_interaction(bool force)
 {
 	const time_t now = std::time(nullptr);
 	if (interaction_report_at_ == 0)
@@ -2638,7 +2673,7 @@ void TDLib::Impl::drain_interaction(void)
 	}
 
 	if (interaction_pending_.empty() ||
-	    now - interaction_last_flush_ < interaction_flush_secs_)
+	    (!force && now - interaction_last_flush_ < interaction_flush_secs_))
 		return;
 	interaction_last_flush_ = now;
 
@@ -2676,15 +2711,49 @@ void TDLib::Impl::note_group_member_info(int64_t chat_id, int64_t count,
 		can_get_members);
 }
 
-/* Store the poll a message shows, as the message has it now. */
-void TDLib::Impl::maybe_store_poll(const td_api::message &message)
+/*
+ * Store the poll a message shows, as the message has it now: from a whole
+ * message, and from updateMessageContent, which is how this (user) account
+ * hears that a poll changed (updatePoll is sent to bots only). Loading a
+ * poll message makes TDLib fetch fresh results, and they arrive that way.
+ */
+void TDLib::Impl::maybe_store_poll(const td_api::MessageContent *content)
 {
-	if (!poll_handler_ || !message.content_ ||
-	    message.content_->get_id() != td_api::messagePoll::ID)
+	if (!poll_handler_ || !content ||
+	    content->get_id() != td_api::messagePoll::ID)
 		return;
-	auto &m = static_cast<const td_api::messagePoll &>(*message.content_);
+	auto &m = static_cast<const td_api::messagePoll &>(*content);
 	if (m.poll_)
 		poll_handler_(extract_poll(m));
+}
+
+/*
+ * An option added to or deleted from a poll comes as a service message
+ * naming the poll's message: read that again (paced, like the repair) so
+ * the poll's stored options follow, with the media of an added one.
+ */
+void TDLib::Impl::maybe_reread_poll(int64_t chat_id,
+				    const td_api::MessageContent *content)
+{
+	if (!content)
+		return;
+	int64_t poll_msg = 0;
+	switch (content->get_id()) {
+	case td_api::messagePollOptionAdded::ID:
+		poll_msg = static_cast<const td_api::messagePollOptionAdded &>(
+			*content).poll_message_id_;
+		break;
+	case td_api::messagePollOptionDeleted::ID:
+		poll_msg = static_cast<const td_api::messagePollOptionDeleted &>(
+			*content).poll_message_id_;
+		break;
+	default:
+		return;
+	}
+	if (!is_server_msg_id(poll_msg))
+		return;
+	std::lock_guard<std::mutex> lk(refetch_mtx_);
+	polls_pending_.emplace_back(chat_id, to_server_msg_id(poll_msg));
 }
 
 /*
@@ -2886,9 +2955,9 @@ void TDLib::Impl::drain_rich_full(void)
 						(*full)->is_full_ = true;
 						c.message_ = std::move(*full);
 						if (is_private_chat(msg->chat_id_))
-							handle_message_for_private_chat(*msg, 0);
+							handle_message_for_private_chat(*msg, 0, true);
 						else
-							handle_message_for_group_chat(*msg, 0);
+							handle_message_for_group_chat(*msg, 0, true);
 					});
 			});
 	}
@@ -2955,7 +3024,7 @@ void TDLib::Impl::ingest_message_file(PendingMsgFile ref,
 	const bool no_download = record_without_download(ref.chat_id, *f);
 	if (file_lookup_ && message_file_link_handler_ && f->remote_ &&
 	    (!f->remote_->id_.empty() || !f->remote_->unique_id_.empty())) {
-		auto fid = file_lookup_(f->remote_->id_, f->remote_->unique_id_);
+		auto fid = lookup_known_file(*f);
 		if (fid.has_value() && (!fid->meta_only || no_download)) {
 			MessageFileLink lk{ ref.chat_id, ref.message_id,
 					    ref.is_group, ref.is_link_preview,
@@ -3062,10 +3131,66 @@ void TDLib::Impl::request_user_full_info(int64_t user_id)
 				obj);
 			user_full_info_handler_(
 				map_user_full_info(*fi, user_id));
+			note_photo_video(user_id, false, fi->photo_.get());
 		});
 }
 
 /* Thread-safe: called from the serial DB worker (see the message handlers). */
+/* getUser calls a second for the contact backfill: TDLib answers them from
+ * its own database, without asking Telegram. */
+constexpr int kContactPerSecond = 50;
+
+void TDLib::Impl::drain_contact_backfill(void)
+{
+	/* As drain_refetch: getUser before authorization fails. */
+	if (!is_authorized_)
+		return;
+	const time_t now = time(nullptr);
+	if (now != contacts_tick_) {
+		contacts_tick_ = now;
+		contacts_in_tick_ = 0;
+	}
+	while (contacts_in_tick_ < kContactPerSecond && !closing_) {
+		int64_t uid;
+		{
+			std::lock_guard<std::mutex> lk(refetch_mtx_);
+			if (contacts_pending_.empty())
+				return;
+			uid = contacts_pending_.front();
+			contacts_pending_.pop_front();
+		}
+		contacts_in_tick_++;
+		/*
+		 * The answer goes the way an updateUser does (user_handler_),
+		 * which sets is_contact and, for one who is no contact, keeps
+		 * the name as the user's own (models/ContactName.cpp). No
+		 * profile photo is downloaded and nothing is cached: this only
+		 * settles the contact state. A user TDLib no longer knows
+		 * stays as it is.
+		 */
+		send_query(td_api::make_object<td_api::getUser>(uid),
+			[this](Object obj) {
+				if (obj && obj->get_id() == td_api::user::ID) {
+					contacts_known_++;
+					if (user_handler_)
+						user_handler_(map_user(
+							static_cast<const td_api::user &>(
+								*obj)));
+				} else {
+					contacts_unknown_++;
+				}
+				const size_t done = contacts_known_ +
+						    contacts_unknown_;
+				if (done % 5000 == 0 || done == contacts_total_)
+					pr_info(l_, "contacts: checked %zu of %zu"
+						" user(s): %zu known to TDLib,"
+						" %zu not", done, contacts_total_,
+						contacts_known_,
+						contacts_unknown_);
+			});
+	}
+}
+
 void TDLib::Impl::enqueue_refetch_user(int64_t user_id)
 {
 	if (user_id == 0)
@@ -3115,7 +3240,7 @@ void TDLib::Impl::drain_relink(void)
 			relink_pending_.pop_front();
 		}
 		/* TDLib addresses a server message as id << 20. */
-		refetch_edited_message(m.first, m.second << 20, false);
+		refetch_edited_message(m.first, m.second << 20, false, true);
 		relink_in_tick_++;
 		if (++relink_sent_ % 1000 == 0 || relink_sent_ == relink_total_)
 			std::cerr << "relink: re-fetched " << relink_sent_
@@ -3127,7 +3252,8 @@ void TDLib::Impl::drain_relink(void)
 	drain_recheck();
 	{
 		std::lock_guard<std::mutex> lk(refetch_mtx_);
-		if (repair_pending_.empty())
+		if (polls_pending_.empty() && repair_pending_.empty() &&
+		    thumbs_pending_.empty())
 			return;
 		const auto now = recheck::Clock::now();
 		const bool may = recheck::repairMayRun(
@@ -3135,8 +3261,9 @@ void TDLib::Impl::drain_relink(void)
 			now - repair_last_sent_);
 		if (may == repair_paused_) {
 			repair_paused_ = !may;
-			pr_info(l_, may ? "repair: resumed (%zu recheck(s) waiting)"
-					: "repair: paused while %zu recheck(s) wait",
+			pr_info(l_, may ? "%s: resumed (%zu recheck(s) waiting)"
+					: "%s: paused while %zu recheck(s) wait",
+				repair_pending_.empty() ? "thumbnails" : "repair",
 				recheck_q_.size() + (size_t)recheck_inflight_);
 		}
 		if (!may)
@@ -3147,25 +3274,50 @@ void TDLib::Impl::drain_relink(void)
 	 * Old-row repair, after the relink queue and from what is left of the
 	 * same budget. A re-fetched message is stored again through the
 	 * normal path, which classifies it; one TDLib can no longer return
-	 * keeps what it has. At most recheck::kRepairPerSecond a second.
+	 * keeps what it has. Then, once the repair queue is empty, the
+	 * old-row thumbnail pass the same way: the normal path stores the
+	 * still thumbnail TDLib offers. Both together at most
+	 * recheck::kRepairPerSecond a second.
 	 */
 	while (recheck::repairAllowance(kRelinkPerSecond, relink_in_tick_,
 					repair_in_tick_) > 0) {
 		std::pair<int64_t, int64_t> m;
+		bool thumb = false, poll = false;
 		{
 			std::lock_guard<std::mutex> lk(refetch_mtx_);
-			if (repair_pending_.empty())
+			if (!polls_pending_.empty()) {
+				m = polls_pending_.front();
+				polls_pending_.pop_front();
+				poll = true;
+			} else if (!repair_pending_.empty()) {
+				m = repair_pending_.front();
+				repair_pending_.pop_front();
+			} else if (!thumbs_pending_.empty()) {
+				m = thumbs_pending_.front();
+				thumbs_pending_.pop_front();
+				thumb = true;
+			} else {
 				return;
-			m = repair_pending_.front();
-			repair_pending_.pop_front();
+			}
 		}
-		refetch_edited_message(m.first, m.second << 20, false);
+		refetch_edited_message(m.first, m.second << 20, false, true);
 		relink_in_tick_++;
 		repair_in_tick_++;
-		if (++repair_sent_ % 1000 == 0 || repair_sent_ == repair_total_)
+		if (poll) {
+			pr_debug(l_, "polls: re-read message %lld of chat %lld",
+				 (long long)m.second, (long long)m.first);
+		} else if (thumb) {
+			if (++thumbs_sent_ % 1000 == 0 ||
+			    thumbs_sent_ == thumbs_total_)
+				pr_info(l_, "thumbnails: re-fetched %zu of %zu"
+					" message(s) without a still",
+					thumbs_sent_, thumbs_total_);
+		} else if (++repair_sent_ % 1000 == 0 ||
+			   repair_sent_ == repair_total_) {
 			pr_info(l_, "repair: re-fetched %zu of %zu old message(s)"
 				" without their kind or detail", repair_sent_,
 				repair_total_);
+		}
 	}
 }
 
@@ -3360,6 +3512,14 @@ void TDLib::Impl::queue_recheck_catchup(void)
 
 void TDLib::Impl::drain_refetch(void)
 {
+	/*
+	 * Everything below sends TDLib queries, which fail before
+	 * authorization ("Initialization parameters are needed") and are
+	 * then lost: the queues were filled at startup, before TDLib was
+	 * ready. Leave them queued until it is.
+	 */
+	if (!is_authorized_ || closing_)
+		return;
 	drain_relink();
 	drain_community_full_info();
 	drain_rich_full();
@@ -3435,6 +3595,24 @@ void TDLib::Impl::refetch_group_info(int64_t chat_id)
 }
 
 /*
+ * The recorded row for file @f (file_lookup_), by its remote id, unique id
+ * and size. A file object whose unique id names another document than its
+ * remote id is logged: TDLib has handed over such objects, and the unique
+ * id then is another file's (FileIndex::find does not match by it).
+ */
+std::optional<models::KnownFile>
+TDLib::Impl::lookup_known_file(const td_api::file &f)
+{
+	const std::string &rid = f.remote_->id_, &uid = f.remote_->unique_id_;
+	if (fileIdsDisagree(rid, uid))
+		pr_debug(l_, "file %d: unique id %s names document %lld, remote"
+			 " id %s names %lld", f.id_, uid.c_str(),
+			 (long long)*uniqueDocId(uid), rid.c_str(),
+			 (long long)*remoteDocId(rid));
+	return file_lookup_(rid, uid, f.size_ > 0 ? (uint64_t)f.size_ : 0);
+}
+
+/*
  * Point @owner_id at the files row already recorded for photo @f, if there is
  * one, and return true; the caller then does not download it. A row recorded
  * without its bytes counts only with @meta_ok (the photo is not to be
@@ -3449,7 +3627,7 @@ bool TDLib::Impl::link_known_photo(int64_t owner_id, bool is_group,
 	if (f.remote_->id_.empty() && f.remote_->unique_id_.empty())
 		return false;
 
-	auto known = file_lookup_(f.remote_->id_, f.remote_->unique_id_);
+	auto known = lookup_known_file(f);
 	if (!known.has_value() || (known->meta_only && !meta_ok))
 		return false;
 
@@ -4451,8 +4629,8 @@ Object TDLib::Impl::resolve_file(const models::FileSource &src,
 		auto &list = static_cast<const td_api::chatPhotos &>(*obj);
 		for (const auto &ph : list.photos_)
 			if (ph)
-				if (auto *x = chat_photo_size_with_unique_id(
-					    ph->sizes_, src.unique_id))
+				if (auto *x = chat_photo_file_with_unique_id(
+					    *ph, src.unique_id))
 					f = x;
 		break;
 	}
@@ -4465,8 +4643,8 @@ Object TDLib::Impl::resolve_file(const models::FileSource &src,
 			auto &c = static_cast<const td_api::messageChatChangePhoto &>(
 				*m->content_);
 			if (c.photo_)
-				if (auto *x = chat_photo_size_with_unique_id(
-					    c.photo_->sizes_, src.unique_id))
+				if (auto *x = chat_photo_file_with_unique_id(
+					    *c.photo_, src.unique_id))
 					f = x;
 		}
 		break;
@@ -4519,11 +4697,6 @@ TDLib::~TDLib(void) = default;
 void TDLib::setLogger(log_hd_t *l)
 {
 	impl_->l_ = l;
-}
-
-void TDLib::setMessageHandler(std::function<void(const TextMessage &)> cb)
-{
-	impl_->msg_handler_ = std::move(cb);
 }
 
 void TDLib::setForwardHandler(std::function<void(const ForwardMessage &)> cb)
@@ -4615,7 +4788,7 @@ void TDLib::setFileEmitBatchHandlers(std::function<void(int32_t)> begin,
 
 void TDLib::setFileLookup(
 	std::function<std::optional<models::KnownFile>(
-		const std::string &, const std::string &)> cb)
+		const std::string &, const std::string &, uint64_t)> cb)
 {
 	impl_->file_lookup_ = std::move(cb);
 }
@@ -4656,6 +4829,42 @@ void TDLib::setUserFullInfoHandler(
 	std::function<void(const models::UserFullInfo &)> cb)
 {
 	impl_->user_full_info_handler_ = std::move(cb);
+}
+
+void TDLib::setPhotoVideoHandler(
+	std::function<void(int64_t, bool, const models::File &,
+			   const models::File &)> cb)
+{
+	impl_->photo_video_handler_ = std::move(cb);
+}
+
+/*
+ * The video of an animated current photo, from a full info: hand its still
+ * and its MPEG-4 to the photo video handler, which links them in the
+ * photo's history (profile-photo-videos). A still photo does nothing.
+ */
+void TDLib::Impl::note_photo_video(int64_t owner_id, bool is_group,
+				   const td_api::chatPhoto *photo)
+{
+	if (!photo_video_handler_ || !photo)
+		return;
+	const td_api::file *video = chat_photo_animation(photo);
+	const td_api::file *still = chat_photo_best_size_of(photo->sizes_);
+	auto meta = [](const td_api::file *f, const char *type, const char *ext,
+		       models::File &out) {
+		if (!f || !f->remote_ || f->remote_->id_.empty())
+			return false;
+		out.tg_file_id = f->remote_->id_;
+		out.tg_unique_id = f->remote_->unique_id_;
+		out.file_type = type;
+		out.file_size = f->size_ > 0 ? (uint64_t)f->size_ : 0;
+		out.on_disk = false;
+		out.file_ext = ext;
+		return true;
+	};
+	models::File s, v;
+	if (meta(still, "photo", "jpg", s) && meta(video, "video", "mp4", v))
+		photo_video_handler_(owner_id, is_group, s, v);
 }
 
 void TDLib::setProfilePhotoHandler(std::function<void(const ProfilePhoto &)> cb)
@@ -4722,6 +4931,7 @@ void TDLib::loop(int timeout)
 	 * thread where send_query and the TDLib caches live. */
 	impl_->drain_refetch();
 	impl_->drain_interaction();
+	impl_->drain_contact_backfill();
 	impl_->process_response(impl_->client_manager_->receive(timeout));
 }
 
@@ -4744,6 +4954,11 @@ void TDLib::close(void)
 	impl_->set_requests_open(false);
 	impl_->set_state(State::Closing);
 	impl_->send_query(td_api::make_object<td_api::close>(), {});
+}
+
+void TDLib::flushInteractions(void)
+{
+	impl_->drain_interaction(true);
 }
 
 void TDLib::deleteLocalFile(int32_t file_id)
@@ -4777,6 +4992,11 @@ bool TDLib::isIngestDownloading(int32_t file_id) const
 void TDLib::setPruneOnStart(bool on)
 {
 	impl_->purge_on_start_ = on;
+}
+
+void TDLib::setFilesDirectory(const std::string &dir)
+{
+	impl_->files_dir_ = dir;
 }
 
 void TDLib::refetchUser(int64_t user_id)
@@ -4856,6 +5076,29 @@ void TDLib::repairMessages(std::vector<std::pair<int64_t, int64_t>> msgs)
 	impl_->repair_total_ += msgs.size();
 	for (auto &m : msgs)
 		impl_->repair_pending_.push_back(m);
+}
+
+void TDLib::backfillContacts(std::vector<int64_t> user_ids)
+{
+	std::lock_guard<std::mutex> lk(impl_->refetch_mtx_);
+	impl_->contacts_total_ += user_ids.size();
+	for (int64_t u : user_ids)
+		impl_->contacts_pending_.push_back(u);
+}
+
+void TDLib::rereadPolls(std::vector<std::pair<int64_t, int64_t>> msgs)
+{
+	std::lock_guard<std::mutex> lk(impl_->refetch_mtx_);
+	for (auto &m : msgs)
+		impl_->polls_pending_.push_back(m);
+}
+
+void TDLib::refetchThumbnails(std::vector<std::pair<int64_t, int64_t>> msgs)
+{
+	std::lock_guard<std::mutex> lk(impl_->refetch_mtx_);
+	impl_->thumbs_total_ += msgs.size();
+	for (auto &m : msgs)
+		impl_->thumbs_pending_.push_back(m);
 }
 
 void TDLib::relinkMessageMedia(std::vector<std::pair<int64_t, int64_t>> msgs)

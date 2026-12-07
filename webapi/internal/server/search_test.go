@@ -369,12 +369,10 @@ func TestSearchMessages(t *testing.T) {
 	t.Parallel()
 	e := newSearchEnv(t)
 
-	// Browsing the group messages is never counted: the table's row
-	// estimate, at least what the page shows.
+	// Browsing the group messages counts them by their groups' message
+	// counts, exactly.
 	b := e.ok("superadmin", "/api/search/group_messages")
-	if b["total_exact"] != false || num(b["total"]) < 11 {
-		t.Errorf("browse: %v %v", b["total"], b["total_exact"])
-	}
+	wantTotal(t, "browse", b, 17, true)
 	b = e.ok("superadmin", search("group_messages", `[{"c":"chat_id","o":"=","v":"-1001000000001"}]`))
 	wantTotal(t, "one group", b, 8, true)
 	if colKeys(b) != "group,sender,content_type,text,forwarded,message_id,sent,deleted" {

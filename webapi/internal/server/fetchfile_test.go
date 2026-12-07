@@ -125,6 +125,46 @@ func TestFetchFileAction(t *testing.T) {
 	}
 }
 
+// A stored row whose blob is cut short or empty is fetched, not
+// answered "stored" from the store.
+func TestFetchFileActionShortBlob(t *testing.T) {
+	t.Parallel()
+	e := newMediaEnv(t, mediaOpts{cap: 100})
+	ck, _ := e.signIn("fetcher")
+	data := []byte("small file bytes")
+	e.addFile(fileRow{id: 130, data: data, ext: "jpg", typ: "photo", onDisk: true})
+	short := e.addFile(fileRow{id: 131, data: data[:4], ext: "jpg", typ: "photo",
+		onDisk: true, size: uint64(len(data))})
+	emptyBlob := e.addFile(fileRow{id: 132, data: []byte{}, ext: "jpg", typ: "photo",
+		onDisk: true, shaOfHex: strings.Repeat("ab", 32)})
+	empty := e.addFile(fileRow{id: 133, data: []byte{}, ext: "txt", typ: "document",
+		onDisk: true})
+
+	e.fake.answer(131, 200, "", `{"state":"stored","id":130}`)
+	e.fake.answer(132, 200, "", `{"state":"stored","id":130}`)
+	for _, c := range []struct {
+		tok string
+		id  uint64
+	}{{short, 131}, {emptyBlob, 132}} {
+		a := fetchAnswerOf(t, e.post("/api/files/"+c.tok+"/fetch", ck))
+		if a.State != "stored" {
+			t.Errorf("file %d: %+v", c.id, a)
+		}
+		if f := e.fake.lastFetch(); f != fmt.Sprintf(`%d {"length":0,"offset":0}`, c.id) {
+			t.Errorf("file %d: fetch %q", c.id, f)
+		}
+	}
+
+	n := e.fetchCount()
+	a := fetchAnswerOf(t, e.post("/api/files/"+empty+"/fetch", ck))
+	if a != (fileFetchJSON{"stored", "/files/" + empty, 0}) {
+		t.Errorf("empty file: %+v", a)
+	}
+	if m := e.fetchCount(); m != n {
+		t.Errorf("the daemon was asked for an empty file (%d)", m-n)
+	}
+}
+
 // The action is for signed-in accounts that hold fetch_files, with the
 // CSRF token, on a token that opens.
 func TestFetchFileActionRefused(t *testing.T) {

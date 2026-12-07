@@ -42,11 +42,25 @@ services:
     # its 128 MB default nearly every page read went to disk. 8G holds the
     # whole archive with room to grow; the container limit leaves the server
     # room for its other buffers and connections.
-    command: [--innodb-buffer-pool-size=8G]
+    #
+    # Commits write the redo log without an fsync each and flush it about
+    # once a second instead: on shared storage an fsync can take long, and
+    # every logged message commits several times. A crash of mysqld alone
+    # loses nothing; a crash of the whole host can lose about the last
+    # second of writes. The binary log is still synced at every commit, so
+    # it never holds less than a replica has received: with it relaxed
+    # too, a host crash could leave a replica with transactions the
+    # source no longer has, and the replica would stop.
+    command:
+      - --innodb-buffer-pool-size=8G
+      - --innodb-flush-log-at-trx-commit=2
+      - --sync-binlog=1
     mem_reservation: 1024m
     mem_limit: 12g
     volumes:
-      - ./data/mysql:/var/lib/mysql
+      # TG_MYSQL_DATA_DIR (in .env) can put the data directory on a
+      # volume of its own, outside the checkout.
+      - ${TG_MYSQL_DATA_DIR:-./data/mysql}:/var/lib/mysql
       # On first initialization this creates the web-only database and the
       # restricted web_ro / web_app users from the env/ credentials. It runs
       # only while the data directory is empty; later starts keep whatever the
@@ -62,6 +76,10 @@ services:
     restart: unless-stopped
     depends_on: [mysql]
     command: [daemon]
+    # A stop during a migration lets the running file finish (run.sh), so
+    # the stop must be allowed to last longer than the longest migration
+    # file; a normal stop takes seconds, as the daemon handles SIGTERM.
+    stop_grace_period: 30m
     env_file:
       - env/settings.env
       - env/mysql-root.env
@@ -73,6 +91,20 @@ services:
     # files downloaded under data/storage.
     volumes:
       - .:/workspace
+      # TG_TDLIB_DB_DIR (in .env) can put TDLib's database on a volume of
+      # its own, mounted here; point TG_DATA_DIR at /tgdb to use it. Its
+      # downloaded files stay where TG_TDLIB_FILES_DIR says.
+      - ${TG_TDLIB_DB_DIR:-./data/users}:/tgdb
+      # TG_STORE_VOLUME_DIR (in .env) can put the file store and TDLib's
+      # downloaded files on a volume of their own, mounted here as ONE
+      # mount: point TG_STORAGE_DIR at /tgstore/files and
+      # TG_TDLIB_FILES_DIR at /tgstore/tdlib-files, so a finished
+      # download is cloned into the store instead of copied (a clone
+      # needs both on the same file system and the same mount).
+      - ${TG_STORE_VOLUME_DIR:-./data/storage}:/tgstore
+      # The stills service's socket (TG_STILLS_SOCKET), for the stills
+      # generated from stored videos when TG_GENERATE_STILLS is on.
+      - stills-socket:/run/tgloggerd-stills
     # Keep stdin/tty so the first-time `docker compose run --rm tgloggerd`
     # login can prompt for the phone number, code and 2FA password.
     stdin_open: true
@@ -87,6 +119,8 @@ services:
     restart: unless-stopped
     depends_on: [mysql]
     command: [web]
+    # As for the daemon: room for the running web migration to finish.
+    stop_grace_period: 10m
     env_file:
       - env/settings.env
       - env/web-db-ro.env
@@ -94,6 +128,9 @@ services:
       - env/app-key.env
     volumes:
       - .:/workspace
+      # The file store's volume, as in the daemon (WEB_STORAGE_DIR,
+      # TG_TDLIB_FILES_DIR).
+      - ${TG_STORE_VOLUME_DIR:-./data/storage}:/tgstore
     # No host port publishing: reach the web UI on its private address
     # (http://10.0.88.4:8080) over the tgnet network, behind your own
     # reverse proxy / firewall.
@@ -142,6 +179,8 @@ services:
       - env/smtp.env
     volumes:
       - .:/workspace
+      # The file store's volume, as in the daemon (WEB_STORAGE_DIR).
+      - ${TG_STORE_VOLUME_DIR:-./data/storage}:/tgstore
       # The render service's socket (RENDER_SOCKET); pages fall back to
       # browser rendering while it is not there.
       - render-socket:/run/tgloggerd-render
@@ -177,10 +216,24 @@ services:
       DISABLE_SECURITY_PLUGIN: "true"
       DISABLE_INSTALL_DEMO_CONFIG: "true"
       node.store.allow_mmap: "false"
+      # Query insights would keep the slowest searches' full bodies (the
+      # words a viewer typed and the hidden or granted group ids) in
+      # daily top_queries indexes for 7 days, on an engine without
+      # logins. Nothing here reads them. These are also set as
+      # persistent cluster settings, which override these; keep both
+      # off.
+      search.insights.top_queries.latency.enabled: "false"
+      search.insights.top_queries.cpu.enabled: "false"
+      search.insights.top_queries.memory.enabled: "false"
+      # The service creates its indices itself, with their mapping. An
+      # index created by a write into a missing one would have none of
+      # it, so refuse that for ours; other names keep the default.
+      action.auto_create_index: "-tgloggerd-*,+*"
       OPENSEARCH_JAVA_OPTS: -Xms2g -Xmx2g
     mem_limit: 4g
     volumes:
-      - ./data/opensearch:/usr/share/opensearch/data
+      # TG_OPENSEARCH_DATA_DIR (in .env), like TG_MYSQL_DATA_DIR.
+      - ${TG_OPENSEARCH_DATA_DIR:-./data/opensearch}:/usr/share/opensearch/data
     healthcheck:
       test: [CMD-SHELL, "curl -fsS 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=5s' >/dev/null"]
       interval: 30s
@@ -222,6 +275,44 @@ services:
       start_period: 10s
       start_interval: 1s
 
+  # The stills service (docker/stills): takes a still frame from a stored
+  # video that Telegram sent no thumbnail for, for the daemon, over a Unix
+  # socket in the stills-socket volume, its only shared one
+  # (docs/design/message-types.md section 4.3, "Generated stills"). It
+  # runs ffmpeg on what other people sent, so it gets as little as it can
+  # work with: no network, no secrets (no env_file), the file store
+  # read-only (the daemon's TG_STORAGE_DIR, files/ under
+  # TG_STORE_VOLUME_DIR; change both together), a read-only file system
+  # with a tmpfs /tmp, no capabilities, and small limits. One job runs
+  # at a time.
+  stills:
+    build: docker/stills
+    image: tgloggerd-stills:latest
+    container_name: tgloggerd-stills
+    restart: unless-stopped
+    user: "${TG_UID:-1000}:${TG_GID:-1000}"
+    init: true
+    network_mode: none
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 256m
+    cpus: 0.5
+    environment:
+      STILLS_SOCKET: /run/tgloggerd-stills/stills.sock
+      STILLS_STORE: /store
+    volumes:
+      - ${TG_STORE_VOLUME_DIR:-./data/storage}/files:/store:ro
+      - stills-socket:/run/tgloggerd-stills
+    healthcheck:
+      test: [CMD, test, -S, /run/tgloggerd-stills/stills.sock]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      start_interval: 1s
+
   # One-off build of web/app, for the render service and the webapi
   # service alike: npm ci from the lock file, then npm run build, which
   # writes the render entry (dist/server), the client bundle the webapi
@@ -252,6 +343,13 @@ services:
 # its socket there, and no stale socket outlives a restart of the host.
 volumes:
   render-socket:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "uid=${TG_UID:-1000},gid=${TG_GID:-1000},mode=0770"
+  # The stills socket's directory, shared by stills and tgloggerd and
+  # nothing else, the same way.
+  stills-socket:
     driver_opts:
       type: tmpfs
       device: tmpfs

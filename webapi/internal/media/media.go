@@ -100,6 +100,36 @@ func IsRegular(path string) bool {
 	return err == nil && fi.Mode().IsRegular()
 }
 
+// emptySHA256 is the SHA-256 of no bytes: the only digest a 0-byte
+// blob may be stored under.
+const emptySHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+// UsableBlob reports whether the store blob at path can stand for its
+// row, whose SHA-256 is hex and whose file_size is size (0 = unknown):
+// a regular file (after symlinks), not 0 bytes unless hex is the
+// digest of empty content, and not smaller than size. It is the
+// daemon's blob::blobUsable (src/tgloggerd/BlobPublish.hpp). Blobs
+// written before the daemon published them atomically can be cut short
+// or empty; one that fails is treated as not stored, so the file is
+// fetched and the daemon replaces the blob, instead of serving it
+// short. "Smaller", not "different": file_size is the size Telegram
+// gave when the row was first written and is never updated. For an
+// alias, pass the row whose bytes are served.
+func UsableBlob(path, hex string, size uint64) bool {
+	if path == "" {
+		return false
+	}
+	fi, err := os.Stat(path)
+	if err != nil || !fi.Mode().IsRegular() {
+		return false
+	}
+	n := uint64(fi.Size())
+	if n == 0 && !strings.EqualFold(hex, emptySHA256) {
+		return false
+	}
+	return n >= size
+}
+
 // FetchRange is the part of a file to ask the daemon for. Length 0
 // means "from Offset on", which the daemon answers with one chunk.
 type FetchRange struct {
@@ -264,15 +294,21 @@ func weaklyCanonical(p string) (string, error) {
 	}
 }
 
-// TDLibDir is the directory the daemon serves partial files from: the
-// absolute, canonical form of <dataDir>/tdlib, resolved against the
-// working directory, which is the repository root (/workspace) in every
-// container. It is "" when dataDir (TG_DATA_DIR) is empty.
-func TDLibDir(dataDir string) string {
-	if dataDir == "" {
-		return ""
+// TDLibDir is the directory the daemon serves partial files from,
+// TDLib's files directory: filesDir (TG_TDLIB_FILES_DIR) when set,
+// else <dataDir>/tdlib (TG_DATA_DIR). It is absolute and canonical; a
+// relative path is resolved against the working directory, which is
+// the repository root (/workspace) in every container, as the daemon
+// does. It is "" when both are empty.
+func TDLibDir(dataDir, filesDir string) string {
+	dir := filesDir
+	if dir == "" {
+		if dataDir == "" {
+			return ""
+		}
+		dir = filepath.Join(dataDir, "tdlib")
 	}
-	d, err := weaklyCanonical(filepath.Join(dataDir, "tdlib"))
+	d, err := weaklyCanonical(dir)
 	if err != nil {
 		return ""
 	}

@@ -79,6 +79,10 @@ data:
   not stored (evicted, never fetched, or over the per-file cap) and
   can be fetched from Telegram.
 
+Migration 000052 adds `generated_from_file_id BIGINT UNSIGNED NULL`, a
+foreign key to `telegram_files(id)` ON DELETE SET NULL with a key of
+its own: the video a generated still was taken from (section 9.1).
+
 ## 4. Cross-thread TDLib requests
 
 Only the loop thread may call `send_query`; other threads have nothing
@@ -187,6 +191,11 @@ Resolving a row to a TDLib file:
 
 The row-to-TDLib-file mapping is cached in memory.
 
+A generated still (section 9.1) is never resolved: Telegram never had
+it, and its message's sources would hand over the message's own
+Telegram thumbnail instead. When its blob is not in the store the
+fetch is answered 410 `generated` at once (docs/internal-api.md).
+
 Small files (under `TG_MAX_STORE_FILE_SIZE`) are downloaded whole at
 priority 32 and handed to the existing `storeDownloadedFile` path,
 which hashes and copies them and marks the row stored with
@@ -202,8 +211,9 @@ Big files are never copied into the store. The service runs
 `downloadFile(id, 32, offset, min(length, TG_FETCH_CHUNK), true)`, asks
 `getFileDownloadedPrefixSize(offset)`, and replies `partial` with
 TDLib's `local.path` and how many bytes from `offset` are there. The
-web checks that the path is under `/workspace/<TG_DATA_DIR>/tdlib/`
-before serving it.
+web checks that the path is under TDLib's files directory before
+serving it: `TG_TDLIB_FILES_DIR` when set (section 13), else
+`/workspace/<TG_DATA_DIR>/tdlib/`.
 
 Limits and housekeeping:
 
@@ -262,6 +272,43 @@ rows (authenticated views since July 2026), the newest message that
 references the file (a file still being posted is alive) and Discord
 media forwards. Retention then evicts only files that are old and
 were never seen again.
+
+### 9.1 Generated stills
+
+The videos, animations, video notes and video (.webm) stickers that
+have neither a cover nor a Telegram thumbnail get a still taken from
+their stored bytes (docs/design/message-types.md section 4.3,
+"Generated stills"). A still is a small file of the store like any
+other: put in it through the same path as a download (hashed, named by
+its digest, under the per-file cap), counted against the total cap,
+touched and evicted like the rest. Its row says what it is:
+`tg_file_id` `generated:<sha256>`, no `tg_unique_id`, file_type
+`thumbnail`, `generated_from_file_id` the video's row.
+
+Since Telegram has no copy, an evicted still is not fetched (section
+8): it is taken again from the video. With `TG_GENERATE_STILLS` on,
+a real sweep hands the generated stills it evicted (their rows say
+`generated:`) to the stills worker once the sweep is over, and the
+worker queues the videos each one stands for: the one it was taken
+from and the main file of every message it is the thumbnail of. It
+takes them before the pass's own backlog, after the new messages. The
+message shows its minithumb or type icon meanwhile. A sweep hands on
+at most 10000 stills and the worker queues at most as many as it
+queues new messages; the rest, like the stills evicted while the
+daemon was down or the pass off, wait for the pass at the next start,
+for which a message whose thumbnail is an evicted generated still is
+a candidate again.
+
+Handing them on after the sweep, not during it, keeps the two from
+fighting: a still evicted together with its video gets nothing (a
+video whose own bytes are evicted gets no still until they are stored
+again), and a still taken again is the most recently accessed row of
+the store, so retention leaves it alone for its whole period and the
+cap reaches it only after every older file. The same frame of the
+same video, taken by the same ffmpeg, gives the same bytes, so the
+still usually comes back as the same row (a still with other bytes,
+from another ffmpeg, is a new row that takes the evicted one's place
+on the messages).
 
 ## 10. Access tracking
 
@@ -323,8 +370,115 @@ how `/files/<token>` behaves.
 | `TG_FETCH_CHUNK` | 16 MiB | default |
 | `TG_FETCH_TIMEOUT_SECS` | 30 | default |
 | `TG_FETCH_IDLE_SECS` | 900 | default |
+| `TG_TDLIB_FILES_DIR` | empty (`<TG_DATA_DIR>/tdlib`) | on the store's mount (section 13) |
+| `TG_GENERATE_STILLS` | 0 (off; `dry` counts) | on once the stills service runs |
+| `TG_STILLS_SOCKET` | `/run/tgloggerd-stills/stills.sock` | default |
 | `WEB_TGLOGGERD_API` (web) | empty (fetching off) | `http://10.0.88.5:8091` |
 
 Every variable is documented in `env/settings.env.example`
 (env/README). The daemon's database pool grows by one connection per
 new thread that uses it.
+
+## 13. Writing blobs
+
+### 13.1 Atomic, size-checked publish
+
+A blob is never written in place. `putInStore` hands TDLib's file to
+`blob::publish` (src/tgloggerd/BlobPublish.cpp), which:
+
+1. keeps a blob already under the final name when its size is the
+   source's, and replaces it otherwise (a blob cut short by an earlier
+   crash or a full disk is not adopted);
+2. clones the source with `ioctl(FICLONE)` into a temporary file in
+   the blob's own directory, `.<name>.tmp.<pid>.<counter>`; where that
+   fails with `EXDEV`, `EOPNOTSUPP`, `EINVAL`, `ENOTTY` or `ENOSYS`
+   (another mount, no reflinks) it copies the bytes instead;
+3. fsyncs the temporary file and checks its size against the
+   source's, then renames it onto the final name;
+4. fsyncs the blob's directory and the parent of every directory it
+   created, so the name survives a crash with its bytes.
+
+Only then is the row written with `on_disk = 1`. On any error the
+temporary file is removed and the row is not marked stored. TDLib's
+file is never moved: TDLib's file database and the store holds still
+use it, and `TG_PRUNE_TDLIB_FILES` deletes it later as before. A clone
+gives the blob its own inode sharing TDLib's extents, so keeping
+TDLib's copy takes no extra space and pruning it frees none.
+
+Each publish is logged at debug level with how it went (cloned,
+copied or skipped, and whether it replaced a blob of another size),
+and counted: the counts since start are in every sweep line of the
+janitor and in `GET /v1/status` (`store`, docs/internal-api.md), so a
+deployment can check that its blobs are clones.
+
+`renameBlob`, which gives a blob its row's extension, follows the same
+size rule: the name the row already has is kept only when its size is
+the new copy's, and the directory is fsynced after the rename.
+
+Blobs written before this publish existed can still be short or empty.
+So where the daemon asks whether a stored file's blob is there (the
+fetcher's "stored" answer, and the stills worker's input),
+`blob::blobUsable` stands in for a plain existence check: a blob of 0
+bytes whose digest is not that of empty content, or one smaller than
+its row's `file_size` (when that is known), counts as missing. The
+fetcher then downloads the file again and `publish` replaces the bad
+blob. The check is "smaller", not "different", because `file_size` is
+the size Telegram gave when the row was first written and is never
+updated. For an alias, the size compared is the target row's, whose
+bytes are the ones served. The web applies the same rule before it
+serves a blob from the store.
+
+A temporary file outlives its write only when the daemon dies in the
+middle of one. There is no startup sweep for them: finding them means
+walking every fan-out directory of the store, millions of them, which
+is not cheap at boot, while a leftover is never served (readers open
+only final names) and is rare. `scripts/audit_store.py` lists them as
+`temp`, apart from bad names; one older than a day is a leftover and
+can be deleted:
+
+    find "$TG_STORAGE_DIR" -mindepth 6 -maxdepth 6 -type f \
+        -name '.*.tmp.*' -mtime +1 -delete
+
+### 13.2 TDLib's files directory
+
+`TG_TDLIB_FILES_DIR` is TDLib's `files_directory`. Empty, TDLib keeps
+its files in its database directory, `<TG_DATA_DIR>/tdlib`. Set, the
+daemon creates it (mode 0700) and also sets TDLib's option
+`store_all_files_in_files_directory`, without which TDLib keeps
+profile photos, stickers, thumbnails, stories and their partial
+downloads in the database directory anyway. A relative path is taken
+from the working directory, like `TG_DATA_DIR`.
+
+For a stored file to be a clone rather than a copy, TDLib's files
+directory and `TG_STORAGE_DIR` must be on ONE mount inside the
+container, on a filesystem with reflinks (btrfs, XFS). A clone, like
+a rename or a hard link, fails with `EXDEV` across mounts even when
+both mounts are the same filesystem; the publish then copies, which is
+correct but uses the space twice until TDLib's copy is pruned. In the
+compose deployment both are under `/workspace`, one bind mount.
+
+The partial files of big files (section 8) live in this directory, so
+everything that checks their paths must use it:
+
+- the daemon's fetcher (FileFetcher) checks against it;
+- webapi (`media.TDLibDir`) and the web (`tdlibDir()` in
+  web/src/media/Fetch.cpp) read `TG_TDLIB_FILES_DIR` from the shared
+  settings, resolved the same way, and fall back to
+  `<TG_DATA_DIR>/tdlib` when it is empty.
+
+TDLib's boot purge (`optimizeStorage`, `TG_PRUNE_TDLIB_ON_START`)
+finds the directory itself and needs nothing.
+
+Changing the setting does not move files. TDLib records a file's path
+relative to the directory it belongs to and resolves it against the
+current one, so it does not look in the old place: a file left there
+counts as not downloaded, is downloaded again when needed, and is
+never pruned. To change it:
+
+1. stop the daemon;
+2. move every directory in `<TG_DATA_DIR>/tdlib` except the database
+   files (`db.sqlite*`, `td.binlog`) into the new directory: the file
+   type directories (`photos`, `videos`, `documents`, `profile_photos`,
+   `stickers`, `thumbnails`, `temp`, ...);
+3. set `TG_TDLIB_FILES_DIR` for the daemon, webapi and the web, and
+   start them together.

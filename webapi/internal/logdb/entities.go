@@ -32,6 +32,9 @@ type FileRef struct {
 	Ext    string // without the dot, or ""
 	Name   string // the name sent through Telegram, or ""
 	Type   string // file_type
+	// Generated: a still the daemon took from a stored video
+	// (generated_from_file_id set), which Telegram never had.
+	Generated bool
 }
 
 // User is a telegram_users row with what its summary shows.
@@ -54,11 +57,20 @@ type User struct {
 	Language     string
 	CreatedAt    int64 // unix seconds
 	UpdatedAt    int64
+	// OwnName is whether FirstName and LastName are known to be the
+	// user's own name (OwnNameSQL): not the logging account's
+	// address-book label (own_name_known = 0), and not a row the
+	// daemon has not reported since contacts were told apart
+	// (is_contact NULL), whose name may still be such a label.
+	OwnName bool
 }
 
-// Name is the user's display name: the own name, else the name the
-// logging account saved the contact under, else "(no name)".
-func (u User) Name() string {
+// StoredName is the user's name as stored, for a viewer who sees users
+// in full: first and last name, else the name the logging account
+// saved the contact under, else "(no name)". It may be the account's
+// address-book label (User.OwnName); every other viewer gets
+// PublicName.
+func (u User) StoredName() string {
 	if n := joinName(u.FirstName, u.LastName); n != "" {
 		return n
 	}
@@ -69,6 +81,83 @@ func (u User) Name() string {
 		return "Deleted Account"
 	}
 	return "(no name)"
+}
+
+// PublicName is the user's name for a viewer who does not see users in
+// full (PublicUserName).
+func (u User) PublicName() string {
+	return PublicUserName(u.ID, u.FirstName, u.LastName, u.Username, u.Type, u.OwnName)
+}
+
+// NameFor is the user's name for a viewer who sees users in full or
+// not.
+func (u User) NameFor(full bool) string {
+	if full {
+		return u.StoredName()
+	}
+	return u.PublicName()
+}
+
+// PublicUserName is a user's name as a viewer who does not see users
+// in full may see it: the first and last name when own says they are
+// the user's own (OwnNameSQL), else a stand-in that never comes from
+// the logging account's address book: "Deleted Account", the active
+// username, else "User #<id>". Migration 000033 promises that a page
+// never passes the account's address book off as the user's name; the
+// public chat pages are rendered for crawlers too.
+func PublicUserName(id int64, first, last, username, typ string, own bool) string {
+	if own {
+		if n := joinName(first, last); n != "" {
+			return n
+		}
+	}
+	if typ == "deleted" {
+		return "Deleted Account"
+	}
+	if username != "" {
+		return "@" + username
+	}
+	return "User #" + strconv.FormatInt(id, 10)
+}
+
+// UserNameFor is a user's name from a row's columns, for a viewer who
+// sees users in full (as stored, DisplayName) or not (PublicUserName).
+func UserNameFor(full bool, id int64, first, last, username, typ string, own bool) string {
+	if full {
+		return DisplayName(first, last)
+	}
+	return PublicUserName(id, first, last, username, typ, own)
+}
+
+// userNameCols selects what userNameOf reads of the telegram_users row
+// joined as alias, whose id is idExpr, as columns prefixed p: first and
+// last name, and for a viewer who does not see users in full whether
+// they are the user's own, the type and the active username. alias,
+// idExpr and p are constants of the caller's, never input.
+func userNameCols(sc scope.Scope, alias, idExpr, p string) string {
+	c := alias + ".first_name AS " + p + "first, " + alias + ".last_name AS " + p + "last"
+	if sc.SeesAllUsers() {
+		return c
+	}
+	return c + ", " + OwnNameSQL(alias) + " AS " + p + "own, " + alias + ".type AS " + p + "type, " +
+		"(SELECT un.username FROM telegram_user_usernames un WHERE un.user_id = " + idExpr +
+		" AND un.kind = 'active' ORDER BY un.position LIMIT 1) AS " + p + "username"
+}
+
+// userNameOf is the name, for the viewer, of the user with this id
+// whose userNameCols (prefixed p) row r holds.
+func userNameOf(sc scope.Scope, r Row, id int64, p string) string {
+	return UserNameFor(sc.SeesAllUsers(), id, r.Str(p+"first"), r.Str(p+"last"),
+		r.Str(p+"username"), r.Str(p+"type"), r.Bool(p+"own"))
+}
+
+// OwnNameSQL is the SQL condition that the first and last name of the
+// telegram_users row joined as alias are the user's own (User.OwnName):
+// own_name_known = 1 (not only the contact name) and is_contact set
+// (reported since migration 000033). It is NULL for a LEFT JOIN that
+// found no row. alias is a constant of the caller's, never input.
+func OwnNameSQL(alias string) string {
+	return "(" + alias + ".own_name_known = 1 AND " + alias + ".is_contact IS NOT NULL)"
 }
 
 // ContactName is the name the logging account saved the user under, or
@@ -135,7 +224,7 @@ func uniq(ids []int64) []int64 {
 func fileColumnsOf(alias string) string {
 	return alias + ".id, " + alias + ".on_disk, " + alias + ".file_size, " +
 		"COALESCE(" + alias + ".file_ext, ''), " + alias + ".orig_file_name, " +
-		alias + ".file_type"
+		alias + ".file_type, " + alias + ".generated_from_file_id IS NOT NULL"
 }
 
 // nullFile scans the columns of fileColumnsOf.
@@ -146,10 +235,11 @@ type nullFile struct {
 	ext    sql.NullString
 	name   sql.NullString
 	typ    sql.NullString
+	gen    sql.NullBool
 }
 
 func (n *nullFile) dest() []any {
-	return []any{&n.id, &n.onDisk, &n.size, &n.ext, &n.name, &n.typ}
+	return []any{&n.id, &n.onDisk, &n.size, &n.ext, &n.name, &n.typ, &n.gen}
 }
 
 // ref is the file, given the id the referring row holds (0 for none).
@@ -158,14 +248,17 @@ func (n *nullFile) ref(id uint64) FileRef {
 		return FileRef{ID: id}
 	}
 	return FileRef{ID: uint64(n.id.Int64), Exists: true, OnDisk: n.onDisk.Bool,
-		Size: uint64(n.size.Int64), Ext: n.ext.String, Name: n.name.String, Type: n.typ.String}
+		Size: uint64(n.size.Int64), Ext: n.ext.String, Name: n.name.String, Type: n.typ.String,
+		Generated: n.gen.Bool}
 }
 
 const userSelect = "SELECT u.id, u.first_name, u.last_name, u.type, " +
 	"(SELECT un.username FROM telegram_user_usernames un WHERE un.user_id = u.id " +
 	" AND un.kind = 'active' ORDER BY un.position LIMIT 1), " +
 	"COALESCE(u.profile_photo_file_id, 0), " + "%FILE%, " +
-	"u.contact_first_name, u.contact_last_name, u.msg_count, u.is_verified, " +
+	"u.contact_first_name, u.contact_last_name, " +
+	"(u.own_name_known = 1 AND u.is_contact IS NOT NULL), " + // OwnNameSQL("u")
+	"u.msg_count, u.is_verified, " +
 	"u.is_premium, u.is_scam, u.is_fake, u.is_support, " +
 	"COALESCE(e.language_code, ''), UNIX_TIMESTAMP(u.created_at), " +
 	"UNIX_TIMESTAMP(u.updated_at) FROM telegram_users u " +
@@ -187,7 +280,7 @@ func scanUsers(rows *sql.Rows) (map[int64]User, error) {
 		)
 		dest := []any{&u.ID, &u.FirstName, &u.LastName, &u.Type, &username, &photo}
 		dest = append(dest, f.dest()...)
-		dest = append(dest, &cFirst, &cLst, &u.MsgCount, &u.IsVerified, &u.IsPremium,
+		dest = append(dest, &cFirst, &cLst, &u.OwnName, &u.MsgCount, &u.IsVerified, &u.IsPremium,
 			&u.IsScam, &u.IsFake, &u.IsSupport, &u.Language, &u.CreatedAt, &u.UpdatedAt)
 		if err := rows.Scan(dest...); err != nil {
 			return nil, err

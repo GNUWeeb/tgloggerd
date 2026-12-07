@@ -41,15 +41,81 @@ Consequences, all verified against the running server:
 - An `or` that names a private group beside an allowed one still yields only the allowed
   one's messages.
 - `telegram_private_messages` — direct messages — is not referenced by any file under
-  `web/src/mcp/` or `webapi/internal/mcp/`. That is a grep-checkable invariant, not a
-  convention (the Go package's tests check it).
+  `web/src/mcp/`, and in `webapi/internal/mcp/` only by `private.go`, which is read only
+  for a private chat in a superadmin's token scope (below). That is a grep-checkable
+  invariant, not a convention (the Go package's tests check it).
 
 Publicness is **curated, not derived**. A group having an active public username is shown
 in the admin UI as a hint and is never acted on; see `migrations/000022` for why.
 
 `telegram_get_users` is deliberately *not* gated: it describes accounts, not
 conversations, and returns the same profile data the web UI already shows — including
-phone numbers where the archive has them.
+phone numbers where the archive has them. On a token a member or an admin owns, the
+user tools (`telegram_get_users`, `telegram_get_user`, `telegram_get_user_history`)
+describe only the users that owner sees on the web
+([decision](../../docs/design/decisions/2026-11-22-mcp-token-owner-view.md)), by the
+web's own rule (`scope.UserFilter`): an admin sees every user, a member the senders and
+admins of its granted groups, exposed or not. Any other id answers exactly as an id the
+archive does not hold: `telegram_get_user` the same error, `telegram_get_user_history`
+every category empty, `telegram_get_users` leaves it out. Tokens of superadmins, and
+tokens without an owner record, are unchanged.
+
+### Token scopes (Go service)
+
+A token may be narrowed to a **scope**
+([decision](../../docs/design/decisions/2026-11-20-mcp-token-scope.md),
+`web_mcp_token_scopes`, web migration 000019): a set of federations, groups and, on a
+superadmin's token only, private chats. The exposure list still decides; the scope only
+narrows it, except for private chats.
+
+- No entries: every exposed group, as before. Every token minted before scopes is such
+  a token, and its answers are unchanged, byte for byte.
+- Entries: the exposed groups named by a `group` entry or in a `federation` entry
+  (Default, id 0, is the groups in no other federation), plus the `private` chats. A
+  group that is not exposed is never reached, whatever names it.
+- A token a **member** or an **admin** owns reads only the exposed groups its owner
+  sees on the web: for a member those within its own grants
+  ([decision](../../docs/design/decisions/2026-11-21-mcp-token-owner-grants.md)), for
+  an admin every group but those a superadmin hid from it
+  ([decision](../../docs/design/decisions/2026-11-22-mcp-token-owner-view.md)). Its
+  entries narrow within that, never beyond it, and no entries is every exposed group
+  within it. Tokens of superadmins, and tokens without an owner record, are not bounded
+  so. One function builds the owner's web scope from its account (`mcp.OwnerScope`),
+  for `/mcp` and for the token list alike.
+- Read on every request: a group added to or taken out of a federation, a group
+  withdrawn from MCP or exposed again, a token changing owner, a grant given to or
+  withdrawn from a member owner and a group hidden from or shown to an admin owner
+  count from the next request on.
+- An entry that reaches nothing stays (a deleted federation, a withdrawn group, a
+  private chat on a token now owned by an admin or a member, an entry outside what a
+  member or admin owner sees). A token whose every entry
+  is inactive reads **nothing**; it never falls back to every exposed group.
+- The one place in the code: `telegram.readable` (`webapi/internal/mcp/gate.go`). The
+  transport resolves the token's entries into a `Reach` (`scope.go`) per request and puts
+  it in the request's context; every tool asks `readable`, which applies it to the
+  exposure list. A scope that cannot be read fails the request with 500 rather than read
+  unnarrowed.
+
+A private chat is read by **naming it**: pass its chat id (the peer user's id, positive)
+as `group_id` to `telegram_search_messages`, `telegram_list_recent_messages`,
+`telegram_get_messages`, `telegram_get_message_history`, `telegram_popular_words`,
+`telegram_list_group_senders` or `telegram_count_user_messages`. The answers have the
+groups' shape: `group_id` is the chat id, `group_title` the peer's name, and there are
+no channel posts. A private message also carries `is_outgoing`, true for one the
+logging account sent (with `compact`, only when true; `fields` may name it, though it
+is not in the tools' field lists, so group answers are unchanged). Such a message has
+the logging account as its sender (`sender_user_id`, `sender_name`,
+`sender_username`), as the web's chat shows it, once the daemon has reported the
+account (`GET /v1/status`); until then its sender is 0 with an empty name. The same
+holds for `telegram_get_message_history` (`sender_user_id`, `is_outgoing`), for
+`telegram_list_group_senders`, which lists the logging account among the chat's
+senders, and for `telegram_count_user_messages` and a `sender_user_id` filter, which
+count its messages under its id. Searching
+or listing recent messages without a `group_id` covers groups only, and the group tools
+(`telegram_get_group`, `telegram_get_group_history`, `telegram_list_group_admins`)
+answer a private chat's id as any unreadable id. `telegram_list_groups` adds
+`private_chats` (`chat_id`, `name`, `username`) and a `private_chats_note` saying how to
+read them, only for a token that has any, so every other answer stays as it was.
 
 ## Authentication
 
@@ -245,6 +311,12 @@ noise can be excluded without first discovering any bot's id:
 | `telegram_get_messages` | **Batch.** Up to 100 messages of a group by id; `include_history` inlines every revision. |
 | `telegram_popular_words` | A group's most-used words, noise filtered. Defaults to the last 30 days. |
 
+A user's `first_name`, `last_name` and a message's `sender_name` are `''`
+where the stored name may be the logging account's address-book label
+(a user first seen as a contact, or one not reported since migration
+000033), and a name filter matches `''` for such a user; `username` and
+the id still identify them ([contact-names.md](contact-names.md)).
+
 Every message result carries **`is_edited` and `is_deleted`**, always present rather than
 inferred from a missing field, plus `history_available_via` pointing at the tool that can
 say what changed. The text in a listing is only the *latest* version, which matters most
@@ -256,6 +328,15 @@ earlier version exists only if the daemon saw the edit happen — archive-wide t
 flagged edited with no captured version, `telegram_get_message_history` returns
 `previous_version_count: 0` **and a `note` saying why**, because silence there would read
 as "nothing changed" — the opposite of the truth.
+
+**An edit the server hides reads as not edited here.** Telegram can hide an edit (its
+edit_hide flag); TDLib then reports `edit_date` 0, the logger keeps it at 0 and records
+the content the edit replaced as a version stamped `0`. `is_edited`, `last_edit_date`,
+the `edited` filter and `order_by: edit_date` all read the message's `edit_date`, so such
+a message is `is_edited: false`, while its history lists the earlier versions:
+`previous_version_count` above 0 with `is_edited: false` is that case. The web's chat,
+message page and message lists count it as edited; the MCP answers keep reading
+`edit_date`, as the Drogon and Go servers must answer alike.
 
 **`edit_date` on a version means that version's own start**, not the moment it was
 replaced — `0` for the original text of a message that was later edited. It is the
@@ -407,7 +488,9 @@ call. Use it instead of looping:
 ```
 
 `telegram_get_group` takes `group_ids: [...]` for the same reason, returning
-`{groups, missing_ids}` instead of a single object.
+`{groups, missing_ids}` instead of a single object. A repeated id is looked up once, in
+the order first given. Only a group that is not readable is in `missing_ids`; a statement
+that fails for a readable one (a timeout) fails the whole call with its error.
 
 ### `telegram_popular_words`
 
@@ -583,8 +666,8 @@ The Go service serves the administration as JSON operations
     POST   /api/mcp/groups               {"group_id": -100..., "note": "..."}; 201
     DELETE /api/mcp/groups/{group_id}
     PATCH  /api/mcp/groups/{group_id}    {"note": "..."}; 204
-    POST   /api/mcp/tokens               {"name": "...", "owner_id": n}; 201 {id, token}
-    PATCH  /api/mcp/tokens/{id}          {"name": "..."}; 204
+    POST   /api/mcp/tokens               {"name": "...", "owner_id": n, "scope": [...]}; 201 {id, token}
+    PATCH  /api/mcp/tokens/{id}          {"name": "...", "scope": [...]}, either or both; 204
     POST   /api/mcp/tokens/{id}/revoke
     POST   /api/mcp/tokens/{id}/transfer {"owner_id": n}; 204
 
@@ -601,10 +684,9 @@ The Go service serves the administration as JSON operations
   token is 404 like an unknown one, and the list, the index's count
   and its last use cover only the viewer's tokens. A member given
   `mcp_tokens` has the MCP menu entry with the index and the tokens,
-  not the groups. Members do not get tokens without the ability
-  because `telegram_get_users` is not limited to the exposed groups:
-  it answers any user's profile, which is more than a member's grants
-  show it.
+  not the groups. Members do not get tokens without the ability; a
+  member's token describes only the users of the member's granted
+  groups (see the user tools above).
 - Minting: `owner_id` (the viewer when left out) must be an active
   account that may hold tokens (a superadmin, an admin, or a member
   with `mcp_tokens`) whose tokens the viewer manages, so an admin mints
@@ -621,6 +703,58 @@ The Go service serves the administration as JSON operations
   new owner. Taking `mcp_tokens` away from a member does not revoke
   its tokens: `/mcp` refuses them until the ability is given back or
   they are transferred.
+- Scope ([Token scopes](#token-scopes-go-service)): `scope` is a list
+  of `{"kind": "federation" | "group" | "private", "id": n}`, written
+  when minting or by PATCH, which replaces it as a whole (`[]` is every
+  exposed group again). Each entry once, at most 200. A federation
+  must exist and be one the viewer may be told about (as in
+  `scope_options` below), a group must be one the viewer can see (it
+  need not be exposed: the entry is inactive until it is), unless the
+  token already holds that entry, which PATCH keeps as it is even when
+  the group or federation is hidden from the viewer, so a form sending
+  the whole scope back saves (a new entry for such a group or
+  federation is 400), a private chat must be
+  a user the archive knows, by its positive id; anything else is 400
+  `bad_request` and nothing is written. A `private` entry is written
+  only by a superadmin, on a token a superadmin owns or that has no
+  owner record; otherwise 403 `forbidden`, with the reason in
+  `message`. So an admin editing a token that still carries an
+  inactive private entry from an earlier owner drops it to save. The
+  tokens list gives each token's `scope` as `{kind, id, name, active,
+  inactive_reason}` (federations, then groups, then private chats).
+  `active` is false, and `inactive_reason` says why (null while
+  active), the first that applies: `not_exposed` for a group not
+  exposed, `federation_deleted` for a deleted federation,
+  `private_not_superadmin` for a private chat on a token whose owner is
+  not a superadmin, `user_unknown` for a private chat with a user the
+  archive does not know, and `outside_owner_grants` for an entry of a
+  member's or an admin's token that reaches no group its owner sees: for
+  a member, a group not granted or a federation holding no granted
+  group; for an admin, a group hidden from it or a federation whose
+  exposed groups are all hidden from it (a federation with no exposed
+  group is not out of reach because of the hiding). Before all of
+  these, an entry the viewer cannot see tells the viewer nothing
+  ([decision](../../docs/design/decisions/2026-11-22-mcp-scope-hidden-entries.md)):
+  a group hidden from the viewer, or a federation that has at least one
+  group, exposed or not, and none the viewer sees (for Default, the
+  groups in no other federation), goes out with an empty `name`,
+  `active` null and `inactive_reason` `hidden_from_viewer`, whatever
+  the owner sees and whatever the groups' exposure, so exposing or
+  withdrawing a hidden group changes nothing the viewer is shown. A
+  federation with no group at all, or a deleted one, shows its real
+  state. Such
+  an entry may still reach something, so a token reads nothing, as far
+  as the viewer can tell, only when every entry's `active` is false.
+  The reach of `/mcp` does not change with the viewer: it follows the
+  owner. Then
+  `scope_options`: the
+  federations the viewer may be told about, by the same rule as a
+  federation entry hidden from it (one that has at least one group,
+  exposed or not, and none the viewer sees is left out; for Default,
+  the groups in no other federation; one with no group stays offered;
+  [decision](../../docs/design/decisions/2026-11-22-mcp-scope-federation-options.md)),
+  the exposed groups the viewer sees, and `private`, true for a
+  superadmin.
 - Only groups the viewer may see are exposed, listed, counted or
   withdrawn; a hidden group is 404 like an unknown one
   (web-accounts.md section 4). Exposing a group twice is 409
@@ -637,12 +771,13 @@ The Go service serves the administration as JSON operations
   `mcp_unexpose`, `mcp_note`, `mcp_token_create` (with `for <owner
   id>` when minted for another account), `mcp_token_rename`,
   `mcp_token_revoke`, `mcp_token_transfer` (`from <id> to <id>`, 0 for
-  no owner record), beside the ownership rows `owner_set` and
+  no owner record), `mcp_token_scope` (`token <id>: <entries>`, or
+  `all exposed groups`), beside the ownership rows `owner_set` and
   `owner_transfer` (with the group or the token's id and name, never
   the token; `mcp_note` and `mcp_token_rename` with `old -> new`, each
   cut to its share of the 255 characters when both do not fit). An
-  unchanged note or name, and a transfer to the owner a token has,
-  write no row.
+  unchanged note, name or scope, and a transfer to the owner a token
+  has, write no row.
 - An exposed group is owned by the account that exposed it, a token
   by the account it was minted for (`web_resource_relations`, see
   *Ownership* in [accounts.md](accounts.md)); withdrawing a group
@@ -651,8 +786,10 @@ The Go service serves the administration as JSON operations
   migration 000015. The tokens list names each token's owner (or
   "Shared", id 0, without an owner record) and minter, with `owners`,
   who the viewer may mint for or transfer to, and `can_transfer`.
-  Ownership does not change what a token reads: that is the exposure
-  list alone.
+  What a token reads is the exposure list narrowed by its scope;
+  ownership changes it for private chat entries, which work while a
+  superadmin owns the token, and for a member or admin owner, whose web
+  view bounds the token.
 
 ## Configuration
 

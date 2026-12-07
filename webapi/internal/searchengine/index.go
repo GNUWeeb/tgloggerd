@@ -25,9 +25,13 @@ import (
 // still applies every one of them to the rows it reads.
 //
 // Beside it, <name>-state holds one document, the indexer's progress
-// (State), so a restart resumes the backfill where it stopped, and
-// losing the engine's data restarts it from the beginning, as it
-// should.
+// (State), so a restart resumes the backfill where it stopped. The
+// state names the index it describes by the index's uuid, which the
+// engine gives every index it makes: a state left from an earlier index
+// of the same name (one deleted and made again, or lost with the
+// engine's data while its -state index survived) describes documents
+// the index does not hold, so it is not trusted, and the indexer starts
+// the backfill again.
 
 // The scopes of a document.
 const (
@@ -60,6 +64,10 @@ type Doc struct {
 	ContentType string `json:"content_type"`
 	Outgoing    bool   `json:"outgoing"`
 	Text        string `json:"text"`
+	// Rechecked: deleted because a recheck against Telegram found the
+	// message gone (meta.deleted_on_recheck), so it may come back. The
+	// indexer's, not in the document.
+	Rechecked bool `json:"-"`
 }
 
 // DocID is the document id of a row: the scope's letter and the row
@@ -201,36 +209,115 @@ func (x *Index) stateName() string { return x.name + "-state" }
 // Ensure creates the index and its state index when they are missing,
 // and refuses an index made with another layout.
 func (x *Index) Ensure(ctx context.Context) error {
+	_, err := x.open(ctx)
+	return err
+}
+
+// indexInfo is what the engine says of an index: its uuid, new
+// whenever an index of the name is made, and its layout version (0 for
+// an index without one).
+type indexInfo struct {
+	UUID    string
+	Version int
+}
+
+// info reads the index's uuid and layout version. A missing index is an
+// error IsNotFound tells.
+func (x *Index) info(ctx context.Context) (indexInfo, error) {
 	var m map[string]struct {
 		Mappings struct {
 			Meta struct {
 				Version int `json:"version"`
 			} `json:"_meta"`
 		} `json:"mappings"`
+		Settings struct {
+			Index struct {
+				UUID string `json:"uuid"`
+			} `json:"index"`
+		} `json:"settings"`
 	}
+	err := x.c.do(ctx, http.MethodGet, "/"+seg(x.name)+
+		"?filter_path=*.mappings._meta.version,*.settings.index.uuid", nil, &m)
+	if err != nil {
+		return indexInfo{}, err
+	}
+	in, ok := m[x.name]
+	if !ok || in.Settings.Index.UUID == "" {
+		return indexInfo{}, fmt.Errorf("search engine: no uuid of index %s in its answer", x.name)
+	}
+	return indexInfo{UUID: in.Settings.Index.UUID, Version: in.Mappings.Meta.Version}, nil
+}
+
+// describes is whether a state naming the index uuid describes the
+// index there is: it exists, has this layout and that uuid. A missing
+// index is no error.
+func (x *Index) describes(ctx context.Context, uuid string) (bool, error) {
+	in, err := x.info(ctx)
+	if IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	_, version := x.layout()
+	return uuid != "" && in.UUID == uuid && in.Version == version, nil
+}
+
+// open is Ensure, returning the index's uuid.
+//
+// An index of the name without a layout version is not one the service
+// made: the engine made it by itself when a write named the index while
+// it was missing (its automatic index creation), with a mapping guessed
+// from the documents, so it is deleted and made again. Whenever the
+// index is made, its state is removed first: a state left from an
+// earlier index of the name would claim documents the new one does not
+// hold, and without a state the indexer backfills it.
+func (x *Index) open(ctx context.Context) (string, error) {
 	settings, version := x.layout()
-	err := x.c.do(ctx, http.MethodGet, "/"+seg(x.name)+"/_mapping", nil, &m)
+	in, err := x.info(ctx)
+	remake := false
 	switch {
 	case IsNotFound(err):
-		if err := x.create(ctx, x.name, settings); err != nil {
-			return err
-		}
+		remake = true
 	case err != nil:
-		return err
-	default:
-		if v := m[x.name].Mappings.Meta.Version; v != version {
-			return fmt.Errorf("index %s has layout version %d, not %d: delete it and %s "+
-				"to have it rebuilt", x.name, v, version, x.stateName())
-		}
+		return "", err
+	case in.Version == 0:
+		remake = true
+	case in.Version != version:
+		return "", fmt.Errorf("index %s has layout version %d, not %d: delete it and %s "+
+			"to have it rebuilt", x.name, in.Version, version, x.stateName())
 	}
 	err = x.c.do(ctx, http.MethodHead, "/"+seg(x.stateName()), nil, nil)
 	if IsNotFound(err) {
-		return x.create(ctx, x.stateName(), map[string]any{
+		err = x.create(ctx, x.stateName(), map[string]any{
 			"settings": map[string]any{"number_of_shards": 1, "number_of_replicas": 0},
 			"mappings": map[string]any{"dynamic": false},
 		})
 	}
-	return err
+	if err != nil {
+		return "", err
+	}
+	if !remake {
+		return in.UUID, nil
+	}
+	// The state goes before the index is made, so a failure in between
+	// leaves no index beside an old state.
+	err = x.c.do(ctx, http.MethodDelete, "/"+seg(x.stateName())+"/_doc/"+stateID, nil, nil)
+	if err != nil && !IsNotFound(err) {
+		return "", err
+	}
+	if in.UUID != "" {
+		// The engine's own index, made by a write.
+		err = x.c.do(ctx, http.MethodDelete, "/"+seg(x.name), nil, nil)
+		if err != nil && !IsNotFound(err) {
+			return "", err
+		}
+	}
+	if err := x.create(ctx, x.name, settings); err != nil {
+		return "", err
+	}
+	in, err = x.info(ctx)
+	return in.UUID, err
 }
 
 func (x *Index) create(ctx context.Context, name string, body any) error {
@@ -314,12 +401,23 @@ func (x *Index) Bulk(ctx context.Context, ops []Op) error {
 	}
 	for _, it := range ans.Items {
 		for action, r := range it {
-			if action == "delete" && r.Status == http.StatusNotFound {
+			if r.Status/100 == 2 {
 				continue
 			}
-			if r.Status/100 != 2 {
-				return fmt.Errorf("search engine: bulk %s: HTTP %d: %s", action, r.Status, r.Error)
+			e := &Error{Status: r.Status}
+			var detail struct {
+				Type   string `json:"type"`
+				Reason string `json:"reason"`
 			}
+			if len(r.Error) > 0 && json.Unmarshal(r.Error, &detail) == nil {
+				e.Type, e.Reason = detail.Type, detail.Reason
+			}
+			if action == "delete" && r.Status == http.StatusNotFound && e.Type == "" {
+				// A document that is not there: deleted all the same.
+				// A missing index is an error (index_not_found_exception).
+				continue
+			}
+			return fmt.Errorf("search engine: bulk %s: %w", action, e)
 		}
 	}
 	return nil
@@ -333,6 +431,23 @@ type TableState struct {
 	// Done: the catch-up pass reached the table's end at least once,
 	// so every row up to NextID is in the index.
 	Done bool `json:"done"`
+	// EditID is the last row of the table's versions (its _edits
+	// table) whose message the reconcile has read again.
+	EditID int64 `json:"edit_id"`
+	// Rechecked are the rows, in id order, whose documents say deleted
+	// because a recheck found the message gone: such a message can come
+	// back, and the daemon then clears deleted_at without a version row
+	// or a newer edit date, so nothing else would bring the reconcile
+	// to it when its event is lost (Indexer.repairRestored).
+	Rechecked []int64 `json:"rechecked,omitempty"`
+	// RecheckedSeeded: Rechecked has been read from the table once; a
+	// state from before the list existed has not.
+	RecheckedSeeded bool `json:"rechecked_seeded,omitempty"`
+}
+
+// empty is whether t records no progress.
+func (t TableState) empty() bool {
+	return t.NextID == 0 && !t.Done && t.EditID == 0 && len(t.Rechecked) == 0 && !t.RecheckedSeeded
 }
 
 // State is the indexer's progress, the state index's one document.
@@ -347,6 +462,18 @@ type State struct {
 	// ReconciledAt is when the last reconcile started (Unix seconds);
 	// the next one looks for edits and deletions since then.
 	ReconciledAt int64 `json:"reconciled_at"`
+	// IndexUUID is the uuid of the index this state describes (info);
+	// searches trust the state only while the index has it.
+	IndexUUID string `json:"index_uuid,omitempty"`
+	// RepairDue: the index may lack what the event stream missed (the
+	// service started, a resync, dropped events, a failed reconcile)
+	// until a reconcile succeeds. Searches do not use it meanwhile.
+	RepairDue bool `json:"repair_due,omitempty"`
+}
+
+// fresh is whether s records no progress: a new index's state.
+func (s State) fresh() bool {
+	return s.Group.empty() && s.Private.empty() && s.SyncedAt == 0 && s.ReconciledAt == 0
 }
 
 // table is the state of one scope's table.
