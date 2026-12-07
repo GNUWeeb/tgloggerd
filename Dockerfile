@@ -42,12 +42,41 @@ ENV CMAKE_POLICY_VERSION_MINIMUM=3.5
 #
 # git is needed because run.sh initializes the vendored submodules on first
 # start; wget fetches golang-migrate below.
-RUN apt-get update && apt-get install -y --no-install-recommends \
-		build-essential cmake git ca-certificates pkg-config wget \
-		gperf libssl-dev zlib1g-dev libmysqlclient-dev libcurl4-openssl-dev \
+#
+# libmysqlclient comes from Oracle's MySQL apt repository rather than Ubuntu's:
+# MySQL's client library carries the fixes of Oracle's patch updates first
+# (9.7.4.1 for the November 2026 one), while Ubuntu's package lags behind. The
+# repository is trusted with the key in docker/mysql-apt (MySQL Release
+# Engineering <mysql-build@oss.oracle.com>, fingerprint
+# BCA4 3417 C3B4 85DD 128E C6D4 B7B3 B788 A8D3 785C, valid until 2027-10-23),
+# kept in the tree so a build never fetches a key. The client library, its
+# headers and mysql-common are installed from there at MYSQL_CLIENT_VERSION;
+# the rest of that repository is pinned below Ubuntu's packages, so only
+# their own dependencies follow. Those include mysql-community-server-core
+# (Oracle's client plugins package depends on it): the server binaries are
+# installed but never started, at the cost of about 400 MB of image size.
+ARG MYSQL_CLIENT_VERSION=9.7.4.1-1ubuntu26.04
+COPY --chmod=0644 docker/mysql-apt/mysql-release-engineering.asc /usr/share/keyrings/mysql-release-engineering.asc
+RUN set -eux; \
+	apt-get update; \
+	apt-get install -y --no-install-recommends ca-certificates; \
+	printf '%s\n' 'Types: deb' 'URIs: https://repo.mysql.com/apt/ubuntu' \
+		'Suites: resolute' 'Components: mysql-9.7-lts' \
+		'Signed-By: /usr/share/keyrings/mysql-release-engineering.asc' \
+		>/etc/apt/sources.list.d/mysql.sources; \
+	printf '%s\n' 'Package: *' 'Pin: origin repo.mysql.com' 'Pin-Priority: 100' \
+		>/etc/apt/preferences.d/mysql; \
+	apt-get update; \
+	apt-get install -y --no-install-recommends \
+		build-essential cmake git pkg-config wget \
+		gperf libssl-dev zlib1g-dev libcurl4-openssl-dev \
+		"libmysqlclient-dev=${MYSQL_CLIENT_VERSION}" \
+		"libmysqlclient24=${MYSQL_CLIENT_VERSION}" \
+		"mysql-common=${MYSQL_CLIENT_VERSION}" \
 		libsodium-dev libjsoncpp-dev uuid-dev libbrotli-dev \
-		libboost-dev nlohmann-json3-dev \
-	&& rm -rf /var/lib/apt/lists/*
+		libboost-dev nlohmann-json3-dev; \
+	test "$(dpkg-query -W -f '${Version}' libmysqlclient24)" = "${MYSQL_CLIENT_VERSION}"; \
+	rm -rf /var/lib/apt/lists/*
 
 # golang-migrate applies the SQL migrations on container start. The release
 # tarball's binary already bundles the MySQL driver, so it is not built

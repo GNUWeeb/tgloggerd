@@ -18,7 +18,7 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 NAME="tgloggerd-test-mysql-init-$$"
-IMAGE=mysql:9.7.0
+IMAGE=mysql:9.7.4.1@sha256:c9a3824e69ce61f18b2573ec26639904bd83e772e922439523729983d0d12330
 WORK=$(mktemp -d "${TMPDIR:-$HOME/tmp}/test-mysql-init.XXXXXX")
 cleanup() {
 	docker rm -f "$NAME" >/dev/null 2>&1 || true

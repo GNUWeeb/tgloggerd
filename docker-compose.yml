@@ -29,7 +29,7 @@ x-build: &build
 
 services:
   mysql:
-    image: mysql:9.7.0
+    image: mysql:9.7.4.1@sha256:c9a3824e69ce61f18b2573ec26639904bd83e772e922439523729983d0d12330
     container_name: tgloggerd-mysql
     restart: unless-stopped
     env_file:
