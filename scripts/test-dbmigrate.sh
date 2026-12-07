@@ -39,7 +39,7 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 GO_IMAGE=golang:1.27.4
-MYSQL_IMAGE=mysql:9.7.0
+MYSQL_IMAGE=mysql:9.7.4.1@sha256:c9a3824e69ce61f18b2573ec26639904bd83e772e922439523729983d0d12330
 CLI_IMAGE=${DBMIGRATE_TEST_CLI_IMAGE:-tgloggerd:latest}
 CACHE=${TGD_TEST_GO_CACHE:-$HOME/.cache/tgd-webapi-go}
 NAME="tgloggerd-test-dbmigrate-$$"

@@ -25,7 +25,7 @@ set -euo pipefail
 
 SET=${1:?usage: $0 <set dir> [work dir]}
 WORK=${2:-$(mktemp -d "${TMPDIR:-$HOME/tmp}/backup-restore.XXXXXX")}
-IMAGE=${TGL_BACKUP_MYSQL_IMAGE:-mysql:9.7.0}
+IMAGE=${TGL_BACKUP_MYSQL_IMAGE:-mysql:9.7.4.1@sha256:c9a3824e69ce61f18b2573ec26639904bd83e772e922439523729983d0d12330}
 NAME=tgl-restore-test-$$
 NET=$NAME-net
 PW=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')

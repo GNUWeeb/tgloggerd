@@ -43,7 +43,7 @@
 #   TGL_BACKUP_NETWORK     default tgloggerd_tgnet
 #   TGL_BACKUP_IP          an address on that network for the client
 #                          container, when the account is bound to one
-#   TGL_BACKUP_MYSQL_IMAGE default mysql:9.7.0 (match the server)
+#   TGL_BACKUP_MYSQL_IMAGE default the server's image (docker-compose.yml)
 #   DOCKER_HOST            as for docker compose
 #
 # TDLib's database directory is <TG_TDLIB_DB_DIR>/tdlib, with
@@ -63,7 +63,7 @@ DEST=${TGL_BACKUP_DIR:?set TGL_BACKUP_DIR to the backup directory}
 CNF=${TGL_BACKUP_DB_CNF:-$ROOT/env/backup-db.cnf}
 SCHEMAS=${TGL_BACKUP_SCHEMAS:-tgloggerd tgloggerd_web}
 NETWORK=${TGL_BACKUP_NETWORK:-tgloggerd_tgnet}
-IMAGE=${TGL_BACKUP_MYSQL_IMAGE:-mysql:9.7.0}
+IMAGE=${TGL_BACKUP_MYSQL_IMAGE:-mysql:9.7.4.1@sha256:c9a3824e69ce61f18b2573ec26639904bd83e772e922439523729983d0d12330}
 BTRBK_CONF=${TGL_BACKUP_BTRBK_CONF:-}
 CLIENT_IP=${TGL_BACKUP_IP:-}
 
