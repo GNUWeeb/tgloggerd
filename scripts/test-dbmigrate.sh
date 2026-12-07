@@ -245,6 +245,7 @@ pass "no-op on the CLI's databases; finishes one the CLI left at 10"
 echo "== c. web grants pattern"
 mkdir -p "$WORK/grants"
 sed -e 's/@TG_DB_NAME@/fresh_tg/g' -e 's/@WEB_DB_RO_USER@/web_ro/g' \
+	-e 's/@DB_CLIENT_HOST@/%/g' \
 	"$ROOT/docker/mysql/web-grants.sql" >"$WORK/grants/1_web_grants.up.sql"
 for round in 1 2; do
 	rc=0; out=$(dbm grants.env -path /work/grants force -- -1) || rc=$?
