@@ -24,7 +24,7 @@ name: tgloggerd-test
 
 services:
   mysql:
-    image: mysql:9.7.0
+    image: mysql:9.7.4.1@sha256:c9a3824e69ce61f18b2573ec26639904bd83e772e922439523729983d0d12330
     environment:
       # A throwaway server: the password only keeps the image's entrypoint
       # happy. Never reuse it anywhere else.

@@ -39,7 +39,7 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 GO_IMAGE=golang:1.27.4
-MYSQL_IMAGE=mysql:9.7.0
+MYSQL_IMAGE=mysql:9.7.4.1@sha256:c9a3824e69ce61f18b2573ec26639904bd83e772e922439523729983d0d12330
 CLI_IMAGE=${DBMIGRATE_TEST_CLI_IMAGE:-tgloggerd:latest}
 CACHE=${TGD_TEST_GO_CACHE:-$HOME/.cache/tgd-webapi-go}
 NAME="tgloggerd-test-dbmigrate-$$"
@@ -245,6 +245,7 @@ pass "no-op on the CLI's databases; finishes one the CLI left at 10"
 echo "== c. web grants pattern"
 mkdir -p "$WORK/grants"
 sed -e 's/@TG_DB_NAME@/fresh_tg/g' -e 's/@WEB_DB_RO_USER@/web_ro/g' \
+	-e 's/@DB_CLIENT_HOST@/%/g' \
 	"$ROOT/docker/mysql/web-grants.sql" >"$WORK/grants/1_web_grants.up.sql"
 for round in 1 2; do
 	rc=0; out=$(dbm grants.env -path /work/grants force -- -1) || rc=$?
