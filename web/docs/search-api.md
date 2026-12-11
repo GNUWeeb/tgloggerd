@@ -606,7 +606,14 @@ shows the message as a notice.
 A non-sargable predicate (text `LIKE`, flag equality) scans the full users
 table, and `COUNT(*)` runs the same predicate — expect multi-hundred-ms queries
 on large filters; the statement timeout caps the worst case. Deep `offset` is
-`O(offset)`.
+`O(offset)` at best, and past a share of the table MySQL gives up the index
+and scans and sorts all of it instead. The message entities therefore page
+in two steps: the page's ids are found in the messages table alone, skipping
+the offset through the sort's index without any join, and only those rows are
+then joined and read (the users entity does the same when its totals are
+scoped). A condition that no index serves in the sort's order (an unindexed
+flag, or the hidden groups of an admin's scope) still has every matching row
+read before the offset is skipped.
 
 ## Examples
 

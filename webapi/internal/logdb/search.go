@@ -919,6 +919,20 @@ func (e *Entity) build(sc scope.Scope, req SearchRequest) (*built, error) {
 	b.pageSQL = hint + sel + " FROM " + e.from + whereClause + " ORDER BY " + sortExpr +
 		" " + b.order + tiebreak + " LIMIT " + strconv.Itoa(b.limit) +
 		" OFFSET " + strconv.Itoa(b.offset)
+	if e.pageTable != "" && b.orderBind == nil && len(req.rank) == 0 {
+		// Find the page's ids in the bare table first, by its index
+		// alone, and only then join and read those rows. Skipping a
+		// deep offset in the joined statement does every join for
+		// each skipped row, and past a fraction of the table the
+		// optimizer gives up the index for a scan and sort of it all.
+		// The joins are one-to-one on primary keys, so the rows and
+		// their order are the same.
+		b.pageSQL = hint + sel + " FROM " + e.from + " JOIN (" + inner + e.idCol +
+			" AS page_id FROM " + e.pageTable + whereClause + " ORDER BY " + sortExpr + " " +
+			b.order + tiebreak + " LIMIT " + strconv.Itoa(b.limit) + " OFFSET " +
+			strconv.Itoa(b.offset) + ") page ON page.page_id = " + e.idCol +
+			" ORDER BY " + sortExpr + " " + b.order + tiebreak
+	}
 	if e == Users {
 		if t, _ := userTotal(sc, nil); t != "u.msg_count" && b.orderBind == nil {
 			// The scope's totals have no index to sort by, so the rows

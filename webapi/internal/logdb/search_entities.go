@@ -31,6 +31,12 @@ type Entity struct {
 	// the join cannot change the count, only slow it.
 	countBare string
 	joinAlias *regexp.Regexp
+	// pageTable is the entity's table alone, without from's one-to-one
+	// LEFT JOINs: a page sorted by the table's own columns finds its
+	// ids there first, then joins only those rows (build). Only for an
+	// entity whose fields, sorts and scope condition name nothing but
+	// that table; "" pages through from.
+	pageTable string
 	sel       string // the page query's columns
 	pageSel   string // more columns for the page loaders
 	idCol     string // tie breaker and EXISTS join target
@@ -810,6 +816,7 @@ var PrivateMessages = &Entity{
 	from: "telegram_private_messages m " +
 		"LEFT JOIN telegram_users u ON u.id = m.chat_id",
 	countFrom: "telegram_private_messages m",
+	pageTable: "telegram_private_messages m",
 	sel: "m.id, m.chat_id, m.message_id, m.is_outgoing, " +
 		"m.is_forwarded, m.content_type, m.text, m.deleted_at, " +
 		"FROM_UNIXTIME(m.date) AS sent_at, " +
@@ -897,6 +904,7 @@ var GroupMessages = &Entity{
 		"LEFT JOIN telegram_users su ON su.id = m.sender_user_id " +
 		"LEFT JOIN `telegram_groups` sg ON sg.id = m.sender_chat_id",
 	countFrom: "telegram_group_messages m",
+	pageTable: "telegram_group_messages m",
 	sel: "m.id, m.chat_id, m.message_id, m.sender_user_id, " +
 		"m.sender_chat_id, m.is_forwarded, " +
 		"m.content_type, m.text, m.deleted_at, " +
