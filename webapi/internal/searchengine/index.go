@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // The index: one document per message row that has text, group and
@@ -469,6 +470,13 @@ type State struct {
 	// service started, a resync, dropped events, a failed reconcile)
 	// until a reconcile succeeds. Searches do not use it meanwhile.
 	RepairDue bool `json:"repair_due,omitempty"`
+	// Seq is the seq of the daemon's event stream up to which the
+	// indexer has written the rows of the events it took. The service
+	// resumes the stream after it when it starts (ResumeSeq), so the
+	// events published while it was down are replayed: some changes
+	// (a sender rewritten on a re-ingest) reach the index by their
+	// event only, no reconcile finds them.
+	Seq uint64 `json:"seq,omitempty"`
 }
 
 // fresh is whether s records no progress: a new index's state.
@@ -485,6 +493,21 @@ func (s *State) table(scope string) *TableState {
 }
 
 const stateID = "state"
+
+// ResumeSeq is where the service's first connection to the daemon's
+// event stream resumes (live.Hub.RunFrom): the seq the indexer of x
+// had written the events up to (State.Seq). It is 0 (from now) when
+// there is none, or when the state cannot be read within a few
+// seconds; the indexer's reconcile then repairs what it can.
+func ResumeSeq(ctx context.Context, x *Index) uint64 {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	st, err := x.LoadState(ctx)
+	if err != nil {
+		return 0
+	}
+	return st.Seq
+}
 
 // LoadState reads the indexer's state; a missing one is the zero State
 // (nothing indexed yet).

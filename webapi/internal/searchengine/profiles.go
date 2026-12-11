@@ -226,7 +226,7 @@ func (px *ProfileIndexer) Run(ctx context.Context) {
 		}
 		if px.src != nil && !following {
 			following = true
-			go follow(ctx, px.src, log, ProfileEvent, &px.up, func(e live.Event) {
+			go follow(ctx, px.src, log, ProfileEvent, 0, &px.up, func(e live.Event) {
 				select {
 				case px.events <- e:
 				default:
