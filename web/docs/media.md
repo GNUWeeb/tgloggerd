@@ -341,9 +341,12 @@ writes `telegram_files`, so the web tells it which files it serves:
   `POST /v1/files/access` in batches of at most 1000 ids and empties
   it. A file served many times in a minute is reported once.
 - Best effort: when the daemon is away, slow (5 second timeout) or
-  refuses, that minute's ids are dropped, not retried, and one line is
-  logged until a report succeeds again. A file viewed again is simply
-  reported again.
+  refuses, one line is logged until a report succeeds again. The Go
+  service keeps the ids of the batch that failed and of those not sent
+  yet for the next flush (at most 200000 pending ids in all), so a
+  file served once during an outage is still reported; the Drogon web
+  drops that minute's ids. A file viewed again is reported again
+  either way.
 - With `WEB_TGLOGGERD_API` empty nothing is recorded or sent.
 
 ## Differences between the two

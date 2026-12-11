@@ -22,9 +22,9 @@ const (
 	accessFlushEvery = 60 * time.Second
 	// accessBatch is the most ids the daemon takes per request.
 	accessBatch = 1000
-	// accessMaxPending bounds the distinct ids kept between flushes. A
-	// minute of serving never comes near it; it only bounds memory
-	// should a flush stall.
+	// accessMaxPending bounds the distinct ids kept between flushes,
+	// failed ones included. A minute of serving never comes near it;
+	// it only bounds memory should flushes stall or fail for long.
 	accessMaxPending = 200000
 )
 
@@ -88,10 +88,10 @@ func (a *AccessReporter) Run(ctx context.Context) {
 }
 
 // Flush sends the ids recorded since the last flush, in batches, and
-// forgets them. Best effort: when the daemon is away, slow or refuses,
-// this flush's ids are dropped, including the batches not sent yet; a
-// file served again is reported again, and accessed_at only needs to
-// be roughly right.
+// forgets those sent. When the daemon is away, slow or refuses, the
+// batch that failed and those not sent yet are kept for the next
+// flush, within accessMaxPending: a file served once during a stall
+// is still reported once the daemon answers again.
 func (a *AccessReporter) Flush(ctx context.Context) {
 	if a == nil {
 		return
@@ -111,11 +111,12 @@ func (a *AccessReporter) Flush(ctx context.Context) {
 	for i := 0; i < len(ids); i += accessBatch {
 		r := a.c.RecordAccess(ctx, ids[i:min(len(ids), i+accessBatch)])
 		if !r.OK() {
+			kept := a.keep(ids[i:])
 			if !a.failing {
 				a.failing = true
-				a.log.Warn("access report failed; ids dropped, and no more "+
-					"of this until a report succeeds",
-					"err", r.Error, "dropped", len(ids)-i)
+				a.log.Warn("access report failed; ids kept for the next flush, "+
+					"and no more of this until a report succeeds",
+					"err", r.Error, "kept", kept, "dropped", len(ids)-i-kept)
 			}
 			return
 		}
@@ -124,4 +125,23 @@ func (a *AccessReporter) Flush(ctx context.Context) {
 		a.failing = false
 		a.log.Info("access reports work again")
 	}
+}
+
+// keep puts ids, unsent, back among the ids to report, as far as
+// accessMaxPending allows, and answers how many of them are pending
+// now.
+func (a *AccessReporter) keep(ids []uint64) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	n := 0
+	for _, id := range ids {
+		if _, ok := a.ids[id]; !ok {
+			if len(a.ids) >= accessMaxPending {
+				continue
+			}
+			a.ids[id] = struct{}{}
+		}
+		n++
+	}
+	return n
 }
