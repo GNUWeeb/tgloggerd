@@ -103,8 +103,16 @@ twice:
 
     docker compose exec web web/build/tgloggerd_web --seed-admin admin
 
-Re-running --seed-admin for an existing user resets its password,
-re-enables the account and makes it a superadmin. Further accounts are
+The password must be at least 8 bytes. Re-running --seed-admin for an
+existing user (the name compares case-insensitively; the command prints
+the stored one) resets its password, re-enables the account and makes
+it a superadmin, dropping what only admins and members have
+(federations, hidden groups, flags, abilities). The reset ends every
+session of the account on both services, the operator's own included,
+and is audited by no account (account_create or account_update,
+detail ending "seed-admin"). MCP tokens are left alone: after a
+compromise, check web_audit for tokens and accounts the intruder
+created. Further accounts are
 created by a superadmin (or, for members, an admin) through the Go
 service's accounts API (web/docs/accounts.md).
 

@@ -431,4 +431,13 @@ The Drogon pages know only "admin or not":
 - members are refused every page (403), and a member's session counts
   as none on the public chat pages, because those pages cannot apply
   grants and would show a member the whole archive;
-- `--seed-admin` creates or resets a superadmin.
+- `--seed-admin` creates or resets a superadmin, in one transaction:
+  a reset sets the password, re-enables the account, makes it a
+  superadmin, drops its federations, hidden groups, `hide_private`,
+  `join_chat` and abilities, and bumps its session_epoch, ending its
+  sessions on both services (the operator's own included). It is
+  audited by no account, as `account_create` or `account_update`
+  (detail in the terms above, ending `seed-admin`). MCP tokens are
+  left alone; after a compromise, check `web_audit` for tokens and
+  accounts the intruder created. The password must be at least 8
+  bytes.
