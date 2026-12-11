@@ -210,3 +210,75 @@ func TestMcpScopeFederationWrite(t *testing.T) {
 		t.Errorf("superadmin's write: %q", got)
 	}
 }
+
+// A deleted federation's id is never given out again, so a token's
+// entry for it stays "deleted" in the token list whatever is created
+// later: also when the deleted id was below the highest at the time
+// and the ones above it went afterwards.
+func TestFederationIDsNotReused(t *testing.T) {
+	t.Parallel()
+	e := newAdminEnv(t)
+	const gnuweeb, ctf = int64(-1001000000001), int64(-1001000000010)
+	create := func(name string) int {
+		t.Helper()
+		b := e.want(201, "superadmin", "POST", "/api/federations",
+			map[string]any{"name": name, "group_ids": []int64{gnuweeb, ctf}})
+		return int(b["id"].(float64))
+	}
+	del := func(id int) {
+		t.Helper()
+		e.want(204, "superadmin", "DELETE", fmt.Sprintf("/api/federations/%d", id), nil)
+	}
+	// scopeTo gives the superadmin token id a scope of federation fed.
+	scopeTo := func(id, fed int) {
+		t.Helper()
+		for _, q := range []string{
+			"INSERT INTO web_mcp_tokens (id, web_user_id, name, token_sha256) VALUES " +
+				"(?, 1, CONCAT('t', ?), UNHEX(SHA2(CONCAT('tok', ?), 256)))",
+			"INSERT INTO web_resource_relations (resource_type, resource_id, relation, user_id) " +
+				"VALUES ('mcp_token', ?, 'owner', 1)",
+		} {
+			args := []any{id, id, id}[:strings.Count(q, "?")]
+			if _, err := e.app.Exec(q, args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := e.app.Exec("INSERT INTO web_mcp_token_scopes (token_id, kind, target_id) "+
+			"VALUES (?, 'federation', ?)", id, fed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deleted := func(id, fed int) {
+		t.Helper()
+		want := fmt.Sprintf(`federation %d "" false federation_deleted`, fed)
+		if got, nothing := e.hiddenScope("superadmin", id); got != want || !nothing {
+			t.Errorf("token %d: %s (reads nothing %v), want %s", id, got, nothing, want)
+		}
+	}
+
+	// The newest federation deleted, then another created.
+	create("A")
+	b := create("B")
+	scopeTo(90, b)
+	if got, _ := e.hiddenScope("superadmin", 90); got != fmt.Sprintf(`federation %d "B" true null`, b) {
+		t.Errorf("before the deletion: %s", got)
+	}
+	del(b)
+	deleted(90, b)
+	if c := create("C"); c <= b {
+		t.Errorf("C got id %d, B had %d", c, b)
+	}
+	deleted(90, b)
+
+	// A middle id deleted, then every id above it, then another
+	// created.
+	d := create("D")
+	f := create("E")
+	scopeTo(91, d)
+	del(d)
+	del(f)
+	if g := create("F"); g <= f {
+		t.Errorf("F got id %d, E had %d", g, f)
+	}
+	deleted(91, d)
+}

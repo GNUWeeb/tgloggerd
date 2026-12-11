@@ -118,8 +118,11 @@ it answers 404:
 - Deleting a federation puts its groups back in Default unless
   another federation holds them, and files a member it was the only
   federation of in Default.
-- New federations get the highest id so far plus one (the ids are not
-  AUTO_INCREMENT, see web migration 000006).
+- New federations get an id above every id given before, so a deleted
+  federation's id never comes back (an MCP token's scope entry for it
+  stays inactive); ids may have gaps. The ids are not AUTO_INCREMENT
+  (web migration 000006); the next one is kept in
+  `web_federation_seq` (web migration 000020).
 - Audited as `federation_create`, `federation_update` (with what
   changed: name, whether the description was set or cleared, groups
   added and removed, admins before and after)

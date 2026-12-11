@@ -613,3 +613,60 @@ func TestMigrationAddsResourceFederations(t *testing.T) {
 		}
 	}
 }
+
+// Web migration 000020 starts the federation ids past every id given
+// before: the live ones, those token scope entries still name, and
+// those federation_create audit rows recorded; whichever is highest.
+// Its down migration drops the table again.
+func TestMigrationFederationSeq(t *testing.T) {
+	t.Parallel()
+	db := emptyAppDB(t)
+	migrateAppDB(t, db, "000019")
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := func() uint64 {
+		t.Helper()
+		var n uint64
+		if err := db.QueryRow("SELECT next_id FROM web_federation_seq").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	exec("INSERT INTO web_users (id, username, password_hash, role) VALUES (1, 'boss', 'x', 'superadmin')")
+	exec("INSERT INTO web_mcp_tokens (id, web_user_id, name, token_sha256) VALUES " +
+		"(1, 1, 't', UNHEX(SHA2('t', 256)))")
+	// Only Default: the first federation gets 1.
+	migrateAppDB(t, db, "000020")
+	if n := next(); n != 1 {
+		t.Errorf("Default only: next_id %d", n)
+	}
+	for _, c := range []struct {
+		what, q string
+		want    uint64
+	}{
+		{"a live federation", "INSERT INTO web_federations (id, name) VALUES (4, 'Live')", 5},
+		{"a scope entry", "INSERT INTO web_mcp_token_scopes (token_id, kind, target_id) " +
+			"VALUES (1, 'federation', 7), (1, 'group', -1001000000099)", 8},
+		{"an audit row", "INSERT INTO web_audit (web_user_id, action, detail) VALUES " +
+			"(1, 'federation_create', 'federation 12 Gone; groups -1001000000001'), " +
+			"(1, 'federation_create', 'something else 99'), " +
+			"(1, 'federation_update', 'federation 50 name Gone -> Other')", 13},
+	} {
+		downAppDB(t, db, "000019")
+		exec(c.q)
+		migrateAppDB(t, db, "000020")
+		if n := next(); n != c.want {
+			t.Errorf("after %s: next_id %d, want %d", c.what, n, c.want)
+		}
+	}
+	downAppDB(t, db, "000019")
+	var n int
+	if err := db.QueryRow("SELECT COUNT(*) FROM information_schema.TABLES WHERE " +
+		"TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'web_federation_seq'").Scan(&n); err != nil || n != 0 {
+		t.Errorf("down: %d tables, %v", n, err)
+	}
+}

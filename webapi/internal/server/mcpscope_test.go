@@ -7,8 +7,11 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"testing"
+
+	"tgloggerd/webapi/internal/webdb"
 )
 
 // The scope of an MCP token at /mcp (decisions/2026-11-20-mcp-token-
@@ -165,6 +168,60 @@ func TestMCPScopeFederation(t *testing.T) {
 			t.Errorf("%s after deleting the federation: %v", tool, n)
 		}
 	}
+}
+
+// A token scoped to a deleted federation reaches nothing at /mcp, also
+// after later creations: the deleted id is never given to a new
+// federation, whose groups the token would read.
+func TestMCPScopeDeletedFederationStaysDead(t *testing.T) {
+	t.Parallel()
+	e := newMCPEnv(t, MCPConfig{})
+	ctx := context.Background()
+	create := func(name string, groups ...int64) uint64 {
+		t.Helper()
+		id, err := webdb.CreateFederation(ctx, e.web.DB, 1,
+			webdb.FederationWrite{Name: &name, Groups: &groups}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	del := func(id uint64) {
+		t.Helper()
+		if err := webdb.DeleteFederation(ctx, e.web.DB, 1, id, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reach := func(what string, want float64) {
+		t.Helper()
+		for _, tool := range []string{"telegram_list_groups", "telegram_search_messages"} {
+			if n := e.count(tool, map[string]any{}); n != want {
+				t.Errorf("%s: %s counts %v, want %v", what, tool, n, want)
+			}
+		}
+	}
+	create("A", mcpG1)
+	b := create("B", mcpG2)
+	e.setScope("federation", b)
+	if n := e.count("telegram_list_groups", map[string]any{}); n != float64(1) {
+		t.Fatalf("scoped to B: %v groups", n)
+	}
+	del(b)
+	reach("B deleted", 0)
+	if c := create("C", mcpG1, mcpG2); c <= b {
+		t.Errorf("C got id %d, B had %d", c, b)
+	}
+	reach("C created", 0)
+
+	d := create("D", mcpG2)
+	f := create("E", mcpG1)
+	e.setScope("federation", d)
+	del(d)
+	del(f)
+	if g := create("F", mcpG1, mcpG2); g <= f {
+		t.Errorf("F got id %d, E had %d", g, f)
+	}
+	reach("F created", 0)
 }
 
 // Default reaches the exposed groups in no other federation; a group
