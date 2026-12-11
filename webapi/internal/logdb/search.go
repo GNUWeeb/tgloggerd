@@ -155,7 +155,7 @@ type Field struct {
 	// of the table. nil counts through the WHERE.
 	Count func(sc scope.Scope, vals []string) (string, []any)
 	// Ordered fields have an index that reads the rows in the field's
-	// descending order, the id breaking ties (its index holds the
+	// order, either way, the id breaking ties (its index holds the
 	// primary key), so a page sorted by one can stop at its last row
 	// (drivenHint).
 	Ordered bool
@@ -864,15 +864,18 @@ func (e *Entity) build(sc scope.Scope, req SearchRequest) (*built, error) {
 	b.offset = min(max(req.Offset, 0), MaxOffset)
 
 	// Stable paging: ties broken on the unique id, except for a
-	// relevance sort, whose index scan a second key would defeat.
+	// relevance sort, whose index scan a second key would defeat. The
+	// id runs in the sort's direction, as a field's index holds it
+	// (the primary key after the field), so the index gives the order
+	// either way; a tie broken against the direction would have every
+	// row sorted.
 	tiebreak := ""
 	if sortExpr != e.idCol && b.orderBind == nil {
-		tiebreak = ", " + e.idCol + " DESC"
+		tiebreak = ", " + e.idCol + " " + b.order
 	}
 	// The id's own order needs no tiebreak and an index gives it either
-	// way; another field's index gives it descending only, as the
-	// tiebreak is.
-	driven := sortExpr == e.idCol || (ordered && b.order == "DESC")
+	// way; so does an ordered field's index, read forward or backward.
+	driven := sortExpr == e.idCol || ordered
 	driven = driven && b.orderBind == nil && b.offset+b.limit <= drivenRows
 	pageWhere, countWhere := where, strings.ReplaceAll(where, drivenHint+" ", "")
 	if !driven {

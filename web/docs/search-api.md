@@ -110,6 +110,10 @@ page data (`GET /api/page/<path>`); webapi/README describes them.
 | `order`  | string | `desc`  | `asc` or `desc`. |
 | `debug`  | `1`    | off     | **admin only**: include the generated SQL, bind values and `EXPLAIN`. |
 
+Rows that tie on the sort field come in id order, in the same direction as
+`order` (so an ascending sort reads its index forward instead of sorting
+every row); a relevance sort has no id tiebreak.
+
 ## The `search` grammar
 
 `search` is a URL-encoded JSON **array** of condition objects, evaluated
@@ -281,7 +285,7 @@ message it does not see is in none. An `=` or `in` role condition that every
 row must meet (in a chain of ANDs) already checks that, so the scope's own
 condition is left out beside it. On
 a page in an indexed order (id, `file_type`, size, hits, `created_at`,
-`updated_at`; descending, or id either way) within its first 1000 rows, the
+`updated_at`; either way) within its first 1000 rows, the
 `link_preview` EXISTS is tested row by row as the files are read in that order
 (`NO_SEMIJOIN`), since a few percent of all files are previews' pictures; the
 count and other pages let the optimizer read every preview. A search whose only

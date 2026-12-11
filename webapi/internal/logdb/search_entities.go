@@ -99,7 +99,7 @@ func exists(key, label, table, column, extra string, ops Op) Field {
 		ExCol: column, ExExtra: extra, Ops: ops}
 }
 
-// ordered marks a field an index gives the descending order of
+// ordered marks a field an index gives the order of, either way
 // (Field.Ordered).
 func ordered(f Field) Field {
 	f.Ordered = true
