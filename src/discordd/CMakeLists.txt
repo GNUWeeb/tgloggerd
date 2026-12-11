@@ -120,3 +120,23 @@ set_target_properties(discordd_voice_note_test PROPERTIES
 	RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 target_compile_options(discordd_voice_note_test PRIVATE -Wall -Wextra)
 target_link_libraries(discordd_voice_note_test PRIVATE gwdiscord)
+
+# The ids of the forwarder's webhooks (DB::loadForwarderWebhookIds), against
+# a throwaway MySQL with every migration applied (TGL_TEST_MYSQL_* as the
+# daemon's *_db_test); not part of the default build:
+#   cmake --build build --target discordd_webhook_ids_db_test &&
+#   build/discordd_webhook_ids_db_test
+add_executable(discordd_webhook_ids_db_test EXCLUDE_FROM_ALL
+	tests/webhook_ids_db_test.cpp
+	DB.cpp
+	DiscordBots.cpp
+	RouteFilter.cpp
+	${CMAKE_SOURCE_DIR}/src/mysql/ConnectionPool.cpp
+	${CMAKE_SOURCE_DIR}/src/mysql/Database.cpp)
+set_target_properties(discordd_webhook_ids_db_test PROPERTIES
+	RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+target_include_directories(discordd_webhook_ids_db_test PRIVATE
+	${CMAKE_SOURCE_DIR}/src)
+target_compile_options(discordd_webhook_ids_db_test PRIVATE -Wall -Wextra)
+target_link_libraries(discordd_webhook_ids_db_test PRIVATE gwdiscord
+	connector-jdbc Threads::Threads)

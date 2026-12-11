@@ -7,6 +7,9 @@
 
 #include <gwdiscord/Events.hpp>
 
+#include <cstdint>
+#include <set>
+
 namespace discordd {
 
 /*
@@ -34,6 +37,16 @@ enum : unsigned {
 
 /* The FWD_* bit an attachment is filtered by, from its MIME type. */
 unsigned attachment_type(const gwdiscord::Attachment &a);
+
+/*
+ * Whether message @m is a post the Telegram -> Discord forwarder made
+ * through one of its webhooks (@forwarder_webhooks, DB::
+ * loadForwarderWebhookIds): it is already archived on the Telegram side,
+ * so it is neither archived again nor forwarded. A post by any other
+ * webhook is archived as usual.
+ */
+bool is_forwarder_echo(const gwdiscord::Message &m,
+		       const std::set<uint64_t> &forwarder_webhooks);
 
 /*
  * The FWD_* bit attachment @a of message @m is filtered by: FWD_VOICE for a

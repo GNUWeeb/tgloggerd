@@ -118,6 +118,7 @@ add_executable(tgloggerd
 	src/tgloggerd/FileFetcher.hpp
 	src/tgloggerd/FileIds.hpp
 	src/tgloggerd/FileIndex.hpp
+	src/tgloggerd/RecentDeletes.hpp
 	src/tgloggerd/FileTouches.hpp
 	src/tgloggerd/ChatRef.cpp
 	src/tgloggerd/ChatRef.hpp
@@ -554,6 +555,14 @@ add_executable(storage_path_test EXCLUDE_FROM_ALL
 	src/tgloggerd/tests/storage_path_test.cpp)
 target_include_directories(storage_path_test PRIVATE src)
 target_compile_options(storage_path_test PRIVATE -Wall -Wextra)
+
+# The Discord forwarder's set of recently deleted messages
+# (RecentDeletes.hpp); not part of the default build:
+#   cmake --build build --target recent_deletes_test && build/recent_deletes_test
+add_executable(recent_deletes_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/recent_deletes_test.cpp)
+target_include_directories(recent_deletes_test PRIVATE src)
+target_compile_options(recent_deletes_test PRIVATE -Wall -Wextra)
 
 # The TDLib message id helpers (MessageIds.hpp); not part of the default
 # build:
