@@ -56,7 +56,7 @@ MIG_PW='m@g/r:t%41 x'
 BAD_PW='wr0ng@pw/x:y%z'
 
 cleanup() {
-	docker rm -f "$DB" "$NAME-stop" >/dev/null 2>&1 || true
+	docker rm -f -v "$DB" "$NAME-stop" >/dev/null 2>&1 || true
 	docker network rm "$NET" >/dev/null 2>&1 || true
 	rm -rf "${WORK:?}"
 }

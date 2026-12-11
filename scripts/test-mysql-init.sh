@@ -21,7 +21,7 @@ NAME="tgloggerd-test-mysql-init-$$"
 IMAGE=mysql:9.7.4.1@sha256:c9a3824e69ce61f18b2573ec26639904bd83e772e922439523729983d0d12330
 WORK=$(mktemp -d "${TMPDIR:-$HOME/tmp}/test-mysql-init.XXXXXX")
 cleanup() {
-	docker rm -f "$NAME" >/dev/null 2>&1 || true
+	docker rm -f -v "$NAME" >/dev/null 2>&1 || true
 	rm -rf "${WORK:?}"
 }
 trap cleanup EXIT
@@ -111,7 +111,7 @@ echo "OK: the init hook quotes every value and escapes grant wildcards"
 # matches its address in a form it checks there, which neither a prefix
 # length such as /24 nor a full-host netmask is). The test signs in from
 # inside the container, over TCP from 127.0.0.1, so its /24 is the host.
-docker rm -f "$NAME" >/dev/null
+docker rm -f -v "$NAME" >/dev/null
 echo "TG_DB_CLIENT_HOST=127.0.0.0/255.255.255.0" >>"$WORK/env"
 docker run -d --name "$NAME" --network none --env-file "$WORK/env" \
 	-v "$INIT:/docker-entrypoint-initdb.d:ro" "$IMAGE" >/dev/null
