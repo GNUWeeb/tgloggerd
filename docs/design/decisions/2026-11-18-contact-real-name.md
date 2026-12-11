@@ -37,3 +37,15 @@ once in TDLib's own database (`getUser`, no request to Telegram, 50 a
 second), senders in exposed groups first, and stores each answer as an
 `updateUser` would. A user TDLib no longer knows keeps NULL and the
 stand-in.
+
+Correction 2026-12-11: the `share_phone_number` bullet above was wrong.
+TDLib reports `need_phone_number_privacy_exception` false for every
+contact, so the re-add always shared the account's phone number, and
+sharing makes the server add a standing exception to the account's
+phone number privacy for that user, which outlives the lookup. The
+re-add now always passes `share_phone_number = false`: the account's
+per-user exceptions survive the removal and the user is a contact
+again, so its privacy is as it was. Exceptions added by earlier
+lookups are not removed automatically (the daemon cannot tell them from
+intended ones); they are checked by hand in a Telegram client against
+the users with `own_name_checked_at` set.

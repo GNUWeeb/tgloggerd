@@ -49,9 +49,13 @@ void ContactLookup::readd(const ContactRecord &c)
 	 * the account is missing a contact. A short flood wait is sat out;
 	 * anything else leaves the row for restorePending().
 	 */
+	/* Never share the phone number, also for a journal row written
+	 * before the lookup stopped asking to (see lookup()). */
+	ContactRecord add = c;
+	add.share_phone_number = false;
 	for (int i = 1;; i++) {
 		try {
-			tg_.addContact(c);
+			tg_.addContact(add);
 			return;
 		} catch (const ContactError &e) {
 			bool again = e.kind() == Kind::FloodWait &&
@@ -269,12 +273,16 @@ ContactLookup::Result ContactLookup::lookup(int64_t user_id)
 	c.last_name = st.last_name;
 	c.note_json = fi.note_json;
 	/*
-	 * TDLib asks for the exception when the account's privacy settings
-	 * do not show its number to this user; without one being needed,
-	 * the number is shared, by the settings or by an exception that the
-	 * re-add must keep.
+	 * The re-add never shares the account's phone number (readd()).
+	 * userFullInfo.need_phone_number_privacy_exception cannot tell
+	 * whether it was shared: TDLib reports it false for every contact,
+	 * so it said to share always, and sharing makes the server add a
+	 * standing exception to the account's phone number privacy, which
+	 * outlives the lookup. Not sharing leaves the privacy as it was:
+	 * the exceptions are per user and survive the removal, and the
+	 * user is a contact again.
 	 */
-	c.share_phone_number = !fi.need_phone_number_privacy_exception;
+	c.share_phone_number = false;
 
 	/* Journal first: from here on the contact can always be put back. */
 	journal_.insert(c);
