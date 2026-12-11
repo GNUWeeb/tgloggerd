@@ -7,6 +7,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -242,6 +243,40 @@ func TestCompile(t *testing.T) {
 		deep = `{"not":` + deep + `}`
 	}
 	many := `{"or":[` + strings.TrimSuffix(strings.Repeat(`{"field":"date","value":0},`, 64), ",") + `]}`
+	// The full-text guards: terms counted as MySQL splits them, a
+	// phrase once, a repeat again; wildcards need a 3-character prefix.
+	match := func(v string) string {
+		b, _ := json.Marshal(v)
+		return `{"field":"text","op":"match","value":` + string(b) + `}`
+	}
+	for _, ok := range []string{
+		`+kernel -rust "io uring submit path" @8`, "kern* panic*", "ker\u00e9*",
+		"ker\u00e9* \u00e9\u00e9\u00e9*", "a b c d e f g h i j", `"a* b* c*" xyz*`,
+		"e-mail* abc", "* ** +* abc",
+	} {
+		if _, err := compile(msgSchema, f(match(ok))); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+	fourMatches := `{"and":[` + strings.TrimSuffix(strings.Repeat(match("kernel")+",", 4), ",") + `]}`
+	if _, err := compile(msgSchema, f(fourMatches)); err != nil {
+		t.Errorf("four matches: %v", err)
+	}
+	for in, msg := range map[string]string{
+		match("ab*"):                           `wildcard "ab*" is too short for "match"; put at least 3 characters before the *`,
+		match("kernel x.ab*"):                  `wildcard "ab*" is too short`,
+		match("\u00e9\u00e9*"):                 "wildcard \"\u00e9\u00e9*\" is too short",
+		match("abc* def* ghi*"):                `at most 2 wildcard terms (word*)`,
+		match("a b c d e f g h i j k"):         "at most 10 terms",
+		match(strings.Repeat("kernel ", 11)):   "at most 10 terms",
+		match(`"a b" "c d" e f g h i j k l m`): "at most 10 terms",
+		`{"or":[` + strings.TrimSuffix(strings.Repeat(match("kernel")+",", 5), ",") + `]}`: `at most 4 "match" conditions`,
+	} {
+		_, err := compile(msgSchema, f(in))
+		if err == nil || !strings.Contains(err.Error(), msg) {
+			t.Errorf("%s: %v, want %q", in, err, msg)
+		}
+	}
 	for in, msg := range map[string]string{
 		deep:                                        "nested too deeply (max 8)",
 		many:                                        "too many conditions (max 64)",

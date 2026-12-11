@@ -368,7 +368,9 @@ DateRange dateRange(const Json &args, long long defaultStart = 0)
 const flt::Field kMsgFields[] = {
 	{ "text", "m.text", flt::FType::FullText, "",
 	  "message body; word-based, so words shorter than 3 characters are "
-	  "ignored by the index", "" },
+	  "ignored by the index. A value takes at most 10 terms and 2 "
+	  "wildcards (word*, 3 or more characters before the *); a filter "
+	  "at most 4 match conditions", "" },
 	{ "group_id", "m.chat_id", flt::FType::Int, "",
 	  "the group's id (negative)", "" },
 	{ "sender_user_id", "m.sender_user_id", flt::FType::Int, "",

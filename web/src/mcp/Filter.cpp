@@ -228,10 +228,76 @@ std::string bindValue(const Field &f, const nlohmann::json &v,
 	}
 }
 
+/* A byte of a word as MySQL's full-text parser splits them: ASCII letters,
+ * digits and _, and every byte of a multibyte character. */
+bool ftWordByte(unsigned char c)
+{
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+	       (c >= '0' && c <= '9') || c == '_' || c >= 0x80;
+}
+
+/*
+ * Check a boolean-mode value against the full-text guards (Filter.hpp). A
+ * word is a run of word bytes, and a word* directly followed by '*' is a
+ * wildcard; a quoted phrase is one term, and the @N after it is skipped; the
+ * operators + - ~ < > ( ) and anything else separate words. Splitting at
+ * every other byte can only make a prefix shorter or add a term, so it errs
+ * toward refusing.
+ */
+void checkMatch(const std::string &s)
+{
+	int terms = 0, wild = 0;
+	size_t i = 0;
+	while (i < s.size()) {
+		const unsigned char c = s[i];
+		if (c == '"') {
+			const size_t e = s.find('"', i + 1);
+			i = (e == std::string::npos) ? s.size() : e + 1;
+			terms++;
+		} else if (c == '@') {
+			i++;
+			while (i < s.size() && s[i] >= '0' && s[i] <= '9')
+				i++;
+		} else if (ftWordByte(c)) {
+			size_t j = i;
+			int chars = 0;
+			while (j < s.size() && ftWordByte(s[j])) {
+				/* Count characters, not bytes: skip the
+				 * continuation bytes of UTF-8. */
+				if ((s[j] & 0xC0) != 0x80)
+					chars++;
+				j++;
+			}
+			terms++;
+			if (j < s.size() && s[j] == '*') {
+				wild++;
+				if (chars < MIN_WILD_PREFIX)
+					fail("wildcard \"" + s.substr(i, j - i) +
+					     "*\" is too short for \"match\"; put "
+					     "at least " +
+					     std::to_string(MIN_WILD_PREFIX) +
+					     " characters before the *");
+			}
+			i = j;
+		} else {
+			i++;
+		}
+	}
+	if (terms > MAX_MATCH_TERMS)
+		fail("a \"match\" value takes at most " +
+		     std::to_string(MAX_MATCH_TERMS) +
+		     " terms, a repeated word or a quoted phrase counting "
+		     "as one each");
+	if (wild > MAX_MATCH_WILD)
+		fail("a \"match\" value takes at most " +
+		     std::to_string(MAX_MATCH_WILD) + " wildcard terms (word*)");
+}
+
 struct Ctx {
 	const Schema             &schema;
 	std::vector<std::string> &binds;
 	int                       nodes = 0;
+	int                       matches = 0;
 	/* First fulltext condition seen; see Compiled::ftExpr. */
 	std::string               ftExpr;
 	std::string               ftValue;
@@ -288,6 +354,11 @@ std::string compileLeaf(Ctx &ctx, const nlohmann::json &node)
 		if (!hasValue)
 			fail("\"match\" needs a value");
 		const std::string v = bindValue(*f, node["value"]);
+		checkMatch(v);
+		if (++ctx.matches > MAX_MATCHES)
+			fail("a filter takes at most " +
+			     std::to_string(MAX_MATCHES) +
+			     " \"match\" conditions");
 		ctx.binds.push_back(v);
 		if (ctx.ftExpr.empty()) {
 			ctx.ftExpr = expr;
@@ -516,7 +587,7 @@ Compiled compile(const Schema &schema, const nlohmann::json &node)
 	if (node.is_null() || (node.is_object() && node.empty()))
 		return out;
 
-	Ctx ctx{ schema, out.binds, 0, {}, {}, out.fields };
+	Ctx ctx{ schema, out.binds, 0, 0, {}, {}, out.fields };
 	out.sql = compileNode(ctx, node, 0);
 	out.ftExpr = ctx.ftExpr;
 	out.ftValue = ctx.ftValue;

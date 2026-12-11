@@ -146,7 +146,9 @@ func parseDateRange(args map[string]any, defaultStart int64) (dateRange, error) 
 var msgSchema = schema{
 	{"text", "m.text", fFullText, "",
 		"message body; word-based, so words shorter than 3 characters are " +
-			"ignored by the index", ""},
+			"ignored by the index. A value takes at most 10 terms and 2 " +
+			"wildcards (word*, 3 or more characters before the *); a filter " +
+			"at most 4 match conditions", ""},
 	{"group_id", "m.chat_id", fInt, "", "the group's id (negative)", ""},
 	{"sender_user_id", "m.sender_user_id", fInt, "", "author's Telegram user id", ""},
 	{"message_id", "m.message_id", fInt, "", "per-group message id; needs group_id " +

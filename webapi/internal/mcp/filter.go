@@ -81,6 +81,86 @@ const (
 	maxInItems  = 100
 )
 
+// The full-text guards. MySQL does not stop the part of a boolean-mode
+// search that expands wildcard terms at the statement timeout, and that
+// part grows with how many index tokens the terms expand to, so
+// unbounded terms and short prefix wildcards make a match expensive
+// whatever the limit. The limits keep each match cheap, checked before
+// the value is bound: few wildcards, each with a prefix of at least
+// minWildPrefix characters, few terms (a repeat counts again), and few
+// match conditions per filter.
+const (
+	maxMatches    = 4  // match conditions per filter
+	maxMatchTerms = 10 // terms per value; a phrase is one
+	maxMatchWild  = 2  // word* terms per value
+	minWildPrefix = 3  // characters before the *
+)
+
+// ftWordByte is a byte of a word as MySQL's full-text parser splits
+// them: ASCII letters, digits and _, and every byte of a multibyte
+// character.
+func ftWordByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' ||
+		c >= '0' && c <= '9' || c == '_' || c >= 0x80
+}
+
+// checkMatch checks a boolean-mode value against the full-text guards.
+// A word is a run of word bytes, and one directly followed by '*' is a
+// wildcard; a quoted phrase is one term, and the @N after it is
+// skipped; the operators + - ~ < > ( ) and anything else separate
+// words. Splitting at every other byte can only make a prefix shorter
+// or add a term, so it errs toward refusing.
+func checkMatch(s string) error {
+	terms, wild := 0, 0
+	for i := 0; i < len(s); {
+		c := s[i]
+		switch {
+		case c == '"':
+			if e := strings.IndexByte(s[i+1:], '"'); e < 0 {
+				i = len(s)
+			} else {
+				i += e + 2
+			}
+			terms++
+		case c == '@':
+			i++
+			for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+				i++
+			}
+		case ftWordByte(c):
+			j, chars := i, 0
+			for j < len(s) && ftWordByte(s[j]) {
+				// Characters, not bytes: skip UTF-8's
+				// continuation bytes.
+				if s[j]&0xC0 != 0x80 {
+					chars++
+				}
+				j++
+			}
+			terms++
+			if j < len(s) && s[j] == '*' {
+				wild++
+				if chars < minWildPrefix {
+					return toolErr(`wildcard "` + s[i:j] + `*" is too short for "match"; put ` +
+						`at least ` + strconv.Itoa(minWildPrefix) + ` characters before the *`)
+				}
+			}
+			i = j
+		default:
+			i++
+		}
+	}
+	if terms > maxMatchTerms {
+		return toolErr(`a "match" value takes at most ` + strconv.Itoa(maxMatchTerms) +
+			` terms, a repeated word or a quoted phrase counting as one each`)
+	}
+	if wild > maxMatchWild {
+		return toolErr(`a "match" value takes at most ` + strconv.Itoa(maxMatchWild) +
+			` wildcard terms (word*)`)
+	}
+	return nil
+}
+
 func csvHas(csv, v string) bool {
 	for _, e := range strings.Split(csv, ",") {
 		if e == v {
@@ -393,6 +473,7 @@ type compiler struct {
 	schema          schema
 	binds           []any
 	nodes           int
+	matches         int
 	ftExpr, ftValue string
 	fields          map[string]bool
 }
@@ -445,6 +526,13 @@ func (c *compiler) leaf(node map[string]any) (string, error) {
 		s, err := bindValue(f, v)
 		if err != nil {
 			return "", err
+		}
+		if err := checkMatch(s); err != nil {
+			return "", err
+		}
+		if c.matches++; c.matches > maxMatches {
+			return "", toolErr(`a filter takes at most ` + strconv.Itoa(maxMatches) +
+				` "match" conditions`)
 		}
 		c.binds = append(c.binds, s)
 		if c.ftExpr == "" {

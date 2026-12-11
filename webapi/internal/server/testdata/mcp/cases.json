@@ -1724,5 +1724,71 @@
   },
   "body": "{\"jsonrpc\":\"2.0\",\"id\":3111,\"method\":\"tools/call\",\"params\":{\"name\":\"telegram_search_messages\",\"arguments\":{\"group_id\":-1002000000001,\"filter\":{\"field\":\"message_id\",\"op\":\"in\",\"value\":[105906176,106954752]},\"fields\":[\"message_id\"]}}}",
   "compare": "exact"
+ },
+ {
+  "name": "search-match-wild",
+  "method": "POST",
+  "query": "",
+  "headers": {
+   "Authorization": "Bearer tgmcp_1111111111111111111111111111111111111111111111111111111111111111",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":3112,\"method\":\"tools/call\",\"params\":{\"name\":\"telegram_search_messages\",\"arguments\":{\"group_id\":-1002000000001,\"filter\":{\"field\":\"text\",\"op\":\"match\",\"value\":\"kern* +pani* \\\"io uring\\\"\"},\"fields\":[\"message_id\"]}}}",
+  "compare": "exact"
+ },
+ {
+  "name": "search-match-wild-short",
+  "method": "POST",
+  "query": "",
+  "headers": {
+   "Authorization": "Bearer tgmcp_1111111111111111111111111111111111111111111111111111111111111111",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":3113,\"method\":\"tools/call\",\"params\":{\"name\":\"telegram_search_messages\",\"arguments\":{\"filter\":{\"field\":\"text\",\"op\":\"match\",\"value\":\"kernel a*\"}}}}",
+  "compare": "exact"
+ },
+ {
+  "name": "search-match-wild-utf8",
+  "method": "POST",
+  "query": "",
+  "headers": {
+   "Authorization": "Bearer tgmcp_1111111111111111111111111111111111111111111111111111111111111111",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":3114,\"method\":\"tools/call\",\"params\":{\"name\":\"telegram_search_messages\",\"arguments\":{\"filter\":{\"field\":\"text\",\"op\":\"match\",\"value\":\"caf\\u00e9 \\u00e9\\u00e9*\"}}}}",
+  "compare": "exact"
+ },
+ {
+  "name": "search-match-wild-many",
+  "method": "POST",
+  "query": "",
+  "headers": {
+   "Authorization": "Bearer tgmcp_1111111111111111111111111111111111111111111111111111111111111111",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":3115,\"method\":\"tools/call\",\"params\":{\"name\":\"telegram_search_messages\",\"arguments\":{\"filter\":{\"field\":\"text\",\"op\":\"match\",\"value\":\"kern* pani* uring*\"}}}}",
+  "compare": "exact"
+ },
+ {
+  "name": "search-match-terms",
+  "method": "POST",
+  "query": "",
+  "headers": {
+   "Authorization": "Bearer tgmcp_1111111111111111111111111111111111111111111111111111111111111111",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":3116,\"method\":\"tools/call\",\"params\":{\"name\":\"telegram_search_messages\",\"arguments\":{\"filter\":{\"field\":\"text\",\"op\":\"match\",\"value\":\"kernel kernel kernel kernel kernel kernel kernel kernel kernel kernel kernel\"}}}}",
+  "compare": "exact"
+ },
+ {
+  "name": "search-match-conditions",
+  "method": "POST",
+  "query": "",
+  "headers": {
+   "Authorization": "Bearer tgmcp_1111111111111111111111111111111111111111111111111111111111111111",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":3117,\"method\":\"tools/call\",\"params\":{\"name\":\"telegram_search_messages\",\"arguments\":{\"filter\":{\"or\":[{\"field\":\"text\",\"op\":\"match\",\"value\":\"kernel\"},{\"field\":\"text\",\"op\":\"match\",\"value\":\"rust\"},{\"field\":\"text\",\"op\":\"match\",\"value\":\"patch\"},{\"field\":\"text\",\"op\":\"match\",\"value\":\"build\"},{\"not\":{\"field\":\"text\",\"op\":\"match\",\"value\":\"meetup\"}}]}}}}",
+  "compare": "exact"
  }
 ]

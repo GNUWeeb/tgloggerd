@@ -246,8 +246,9 @@ Groups nest, so `(A OR B) AND NOT C` is expressible — which the flat grammar b
 **Operators:** `=` `!=` `<` `>` `<=` `>=` `contains` `not_contains` `starts_with` `in`
 `between` `is_null` `is_not_null` `match`.
 
-**Guards:** depth 8, 64 nodes, 512-byte values, 100 items in an `in`. A filter arrives
-from a model and may be arbitrarily shaped by accident.
+**Guards:** depth 8, 64 nodes, 512-byte values, 100 items in an `in`, and at most 4
+`match` conditions. A filter arrives from a model and may be arbitrarily shaped by
+accident.
 
 **Dates** accept `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SS`, or an integer unix timestamp;
 `m.date` is a unix BIGINT internally. An unparseable date is an error rather than a silent
@@ -268,6 +269,16 @@ messages, `telegram_get_messages` (a `group_id` and up to 100 ids) is the direct
 
 **`match`** is MySQL boolean-mode full text: `+must -exclude "phrase"` all work. Words
 shorter than three characters are ignored by the index (`innodb_ft_min_token_size`).
+
+A `match` value takes at most **10 terms**, a repeated word counting again and a quoted
+phrase once, and at most **2 wildcards** (`word*`), each with at least **3 characters**
+before the `*`; anything more is refused before it reaches MySQL. The reason is cost:
+MySQL does not stop the part of a full-text search that expands wildcard terms at the
+statement timeout, and that part grows with how many words of the index the terms expand
+to, so unbounded terms and short prefix wildcards make a match expensive whatever the time
+limit. The limits keep each match cheap. Terms are counted the way MySQL splits them:
+letters, digits and `_` (and any non-ASCII character) make a word, everything else
+separates words, so `e-mail*` is the wildcard `mail*`.
 
 ### Three timestamps, and why that matters
 

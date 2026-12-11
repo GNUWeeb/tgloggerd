@@ -124,6 +124,20 @@ constexpr size_t MAX_VALUE_LEN = 512;
 constexpr size_t MAX_IN_ITEMS = 100;
 
 /*
+ * The full-text guards. MySQL does not stop the part of a boolean-mode search
+ * that expands wildcard terms at the statement timeout, and that part grows
+ * with how many index tokens the terms expand to, so unbounded terms and
+ * short prefix wildcards make a match expensive whatever the limit. The
+ * limits keep each match cheap, checked before the value is bound: few
+ * wildcards, each with a prefix of at least MIN_WILD_PREFIX characters, few
+ * terms (a repeat counts again), and few match conditions per filter.
+ */
+constexpr int MAX_MATCHES = 4;      /* match conditions per filter */
+constexpr int MAX_MATCH_TERMS = 10; /* terms per value; a phrase is one */
+constexpr int MAX_MATCH_WILD = 2;   /* word* terms per value */
+constexpr int MIN_WILD_PREFIX = 3;  /* characters before the * */
+
+/*
  * Compile `node` against `schema`. Throws gwmcp::ToolError with a message
  * written for the caller to read -- these are user errors, not bugs, and the
  * caller is a model that can correct itself if told what was wrong.
