@@ -751,8 +751,20 @@ Json messageRow(const drogon::orm::Row &r, const RowOpts &o)
 	if (o.wants("is_channel_post") && (!o.compact || chan))
 		j["is_channel_post"] = chan;
 
-	if (o.wants("reply_to_message_id") && !r["reply_to_msg_id"].isNull())
-		j["reply_to_message_id"] = colI64(r, "reply_to_msg_id");
+	/*
+	 * A reply's message id is its chat's, which may be another one than
+	 * the row's: emitted alone, a caller would read it as a message of
+	 * this chat, an unrelated one. Only a reply within the chat (a NULL
+	 * chat is taken as this one) carries the id; a reply to another chat
+	 * says only that it is one.
+	 */
+	if (o.wants("reply_to_message_id") && !r["reply_to_msg_id"].isNull()) {
+		if (r["reply_to_chat_id"].isNull() ||
+		    colI64(r, "reply_to_chat_id") == colI64(r, "chat_id"))
+			j["reply_to_message_id"] = colI64(r, "reply_to_msg_id");
+		else
+			j["reply_is_cross_chat"] = true;
+	}
 
 	/*
 	 * Always present outside compact mode, never inferred from absence. A
@@ -864,7 +876,8 @@ constexpr const char *MSG_SELECT =
 	"SELECT /*+ MAX_EXECUTION_TIME(5000) */ "
 	"m.message_id, m.chat_id, m.sender_user_id, m.date, "
 	"FROM_UNIXTIME(m.date) AS sent_at, m.content_type, m.text, "
-	"m.is_forwarded, m.is_channel_post, m.reply_to_msg_id, m.deleted_at, "
+	"m.is_forwarded, m.is_channel_post, m.reply_to_msg_id, "
+	"m.reply_to_chat_id, m.deleted_at, "
 	"m.edit_date, "
 	"g.title AS group_title, "
 	"TRIM(CONCAT(" OWN_NAME("su", "first_name") ", ' ', "
@@ -1497,6 +1510,8 @@ void addRowShapeProps(Json &props)
 		  "is_edited, is_deleted, edit_date, deleted_at, "
 		  "previous_version_count, history_available_via, media, "
 		  "link_preview. "
+		  "reply_to_message_id is a message of the same chat; a reply "
+		  "to another chat carries reply_is_cross_chat: true instead. "
 		  "message_id is always included -- it is the handle every "
 		  "follow-up call needs. Cuts response size several-fold on a "
 		  "wide scan." }

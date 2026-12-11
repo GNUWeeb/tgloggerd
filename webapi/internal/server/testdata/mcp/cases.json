@@ -1790,5 +1790,16 @@
   },
   "body": "{\"jsonrpc\":\"2.0\",\"id\":3117,\"method\":\"tools/call\",\"params\":{\"name\":\"telegram_search_messages\",\"arguments\":{\"filter\":{\"or\":[{\"field\":\"text\",\"op\":\"match\",\"value\":\"kernel\"},{\"field\":\"text\",\"op\":\"match\",\"value\":\"rust\"},{\"field\":\"text\",\"op\":\"match\",\"value\":\"patch\"},{\"field\":\"text\",\"op\":\"match\",\"value\":\"build\"},{\"not\":{\"field\":\"text\",\"op\":\"match\",\"value\":\"meetup\"}}]}}}}",
   "compare": "exact"
+ },
+ {
+  "name": "get-messages-replies",
+  "method": "POST",
+  "query": "",
+  "headers": {
+   "Authorization": "Bearer tgmcp_1111111111111111111111111111111111111111111111111111111111111111",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":3118,\"method\":\"tools/call\",\"params\":{\"name\":\"telegram_get_messages\",\"arguments\":{\"group_id\":-1002000000001,\"message_ids\":[105906176,106954752,117440512],\"fields\":[\"reply_to_message_id\"],\"compact\":true}}}",
+  "compare": "exact"
  }
 ]

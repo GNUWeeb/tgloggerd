@@ -394,6 +394,17 @@ group, or a group nobody exposed — so when the group is not on the allowlist i
 `note` saying so. That is not a leak: the caller supplied the id, and the answer is about
 the allowlist, not about whether the group exists.
 
+### Replies
+
+A reply carries `reply_to_message_id` only when it answers a message of its **own** chat,
+so the id can be passed straight back to `telegram_get_messages` with the same `group_id`.
+Telegram also lets a message quote one from another chat, and a message id means
+something only within its chat: emitted alone, the other chat's id would be read as an
+unrelated message of this one. Such a row carries `reply_is_cross_chat: true` instead,
+and neither the other chat nor its message id, matching the anonymous web view above,
+which shows no preview of a cross-chat reply. Both keys follow `reply_to_message_id` in
+`fields`.
+
 ### Link previews
 
 A message whose text contains a URL usually carries the preview card Telegram's

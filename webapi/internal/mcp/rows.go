@@ -479,8 +479,17 @@ func (t *telegram) messageRow(r row, o *rowOpts) map[string]any {
 			j[outgoingField] = out
 		}
 	}
+	// A reply's message id is its chat's, which may be another one
+	// than the row's: emitted alone, a caller would read it as a
+	// message of this chat, an unrelated one. Only a reply within the
+	// chat (a NULL chat is taken as this one) carries the id; a reply
+	// to another chat says only that it is one.
 	if o.wants("reply_to_message_id") && !r.null("reply_to_msg_id") {
-		j["reply_to_message_id"] = r.i64("reply_to_msg_id")
+		if r.null("reply_to_chat_id") || r.i64("reply_to_chat_id") == r.i64("chat_id") {
+			j["reply_to_message_id"] = r.i64("reply_to_msg_id")
+		} else {
+			j["reply_is_cross_chat"] = true
+		}
 	}
 	edited := r.i64("edit_date") != 0
 	deleted := !r.null("deleted_at")

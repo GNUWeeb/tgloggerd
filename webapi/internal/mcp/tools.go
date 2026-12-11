@@ -112,6 +112,8 @@ func addRowShapeProps(props map[string]any) {
 			"is_edited, is_deleted, edit_date, deleted_at, " +
 			"previous_version_count, history_available_via, media, " +
 			"link_preview. " +
+			"reply_to_message_id is a message of the same chat; a reply " +
+			"to another chat carries reply_is_cross_chat: true instead. " +
 			"message_id is always included -- it is the handle every " +
 			"follow-up call needs. Cuts response size several-fold on a " +
 			"wide scan.",
