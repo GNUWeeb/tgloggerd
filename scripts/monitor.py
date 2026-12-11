@@ -25,6 +25,12 @@ Checks:
   search      OpenSearch's cluster health is green or yellow
   webapi      /api/health answers "ok"
   public      TGL_MONITOR_PUBLIC_URL answers 200 through the proxy
+  tdlib       the daemon's TDLib client is logged in and ready, from the
+              daemon's GET /v1/status (docs/internal-api.md). The key
+              is derived from WEB_APP_KEY in the daemon container's
+              settings, as Docker reports them, and only sent to the
+              daemon. Not ready means nothing is logged: see
+              docs/tdlib-login.md.
   logging     the daemon recorded something in the last
               TGL_MONITOR_IDLE_MINUTES
   store       the janitor's last sweep found no blob missing, and no
@@ -47,8 +53,10 @@ Usage: scripts/monitor.py [--dry-run | --test]
   keeps the state (for testing the alert rules).
 """
 
+import base64
 import datetime
 import fcntl
+import hashlib
 import http.client
 import json
 import os
@@ -63,8 +71,11 @@ import urllib.parse
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CHECKS = ("containers", "mysql", "search", "webapi", "public", "logging",
-          "store", "disk", "backup")
+CHECKS = ("containers", "mysql", "search", "webapi", "tdlib", "public",
+          "logging", "store", "disk", "backup")
+DOCKER_CHECKS = ("containers", "mysql", "search", "webapi", "tdlib",
+                 "logging", "store")
+RELOGIN_DOC = "docs/tdlib-login.md"
 
 
 def load_settings():
@@ -301,6 +312,53 @@ class Run:
         else:
             self.fail("public", f"{self.cfg.public_url} answered {code}")
 
+    def check_tdlib(self):
+        info = self.container("tgloggerd")
+        if not info:
+            raise RuntimeError("no tgloggerd container")
+        env = dict(e.split("=", 1) for e in info["Config"].get("Env") or []
+                   if "=" in e)
+        listen = env.get("TG_API_LISTEN", "")
+        if not listen:
+            self.fail("tdlib", "the daemon's internal API is off "
+                               "(TG_API_LISTEN): TDLib state unknown")
+            return
+        host, _, port = listen.rpartition(":")
+        host = host.strip("[]")
+        if host in ("", "0.0.0.0", "::"):
+            host = self.svc_addr("tgloggerd")
+        bearer = api_bearer(env.get("WEB_APP_KEY", ""))
+        if not bearer:
+            self.fail("tdlib", "no usable WEB_APP_KEY in the daemon's "
+                               "settings: TDLib state unknown")
+            return
+        if ":" in host:
+            host = f"[{host}]"
+        req = urllib.request.Request(
+            f"http://{host}:{port}/v1/status",
+            headers={"Authorization": "Bearer " + bearer})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                st = json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            self.fail("tdlib", f"the daemon's /v1/status answered HTTP "
+                               f"{e.code}")
+            return
+        except (OSError, urllib.error.URLError) as e:
+            self.fail("tdlib", f"no answer from the daemon's /v1/status "
+                               f"({e.__class__.__name__})")
+            return
+        state = st.get("tdlib")
+        if state == "ready":
+            self.ok("tdlib")
+            return
+        since = datetime.datetime.fromtimestamp(
+            st.get("since") or 0).strftime("%Y-%m-%d %H:%M")
+        what = {"waiting": "not logged in, or not connected yet",
+                "closing": "logged out or closed"}.get(state, "unknown state")
+        self.fail("tdlib", f"TDLib client {state} since {since} ({what}): "
+                           f"nothing is logged; see {RELOGIN_DOC}")
+
     def daemon_logs(self, seconds):
         info = self.container("tgloggerd")
         if not info:
@@ -388,15 +446,29 @@ class Run:
         try:
             self.load_containers()
         except Exception as e:
-            for c in ("containers", "mysql", "search", "webapi", "logging",
-                      "store"):
+            for c in DOCKER_CHECKS:
                 self.fail(c, f"docker unavailable: {e}")
         else:
-            for name in ("containers", "mysql", "search", "webapi",
-                         "logging", "store"):
+            for name in DOCKER_CHECKS:
                 self.guarded(name, getattr(self, "check_" + name))
         for name in ("public", "disk", "backup"):
             self.guarded(name, getattr(self, "check_" + name))
+
+
+def api_bearer(app_key):
+    """The daemon's internal API key (docs/internal-api.md): BLAKE2b-256
+    of a fixed label, keyed with the base64-decoded WEB_APP_KEY in any
+    of the standard or URL-safe alphabets, padded or not. "" when the
+    key is not usable. Never put either value in a message."""
+    k = app_key.strip().replace("-", "+").replace("_", "/").rstrip("=")
+    try:
+        raw = base64.b64decode(k + "=" * (-len(k) % 4), validate=True)
+    except ValueError:
+        return ""
+    if not 16 <= len(raw) <= 64:
+        return ""
+    return hashlib.blake2b(b"tgloggerd:internal-api:v1", key=raw,
+                           digest_size=32).hexdigest()
 
 
 def _avail(fs):
