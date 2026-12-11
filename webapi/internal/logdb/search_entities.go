@@ -112,6 +112,13 @@ func ordered(f Field) Field {
 	return f
 }
 
+// nullAs has a field's NULL compare as v (Field.NullAs); such a field
+// takes no IS [NOT] NULL.
+func nullAs(f Field, v string) Field {
+	f.NullAs = v
+	return f
+}
+
 // withMatch gives a text field's "matches" conditions their FULLTEXT
 // column (Field.Match).
 func withMatch(f Field, column string) Field {
@@ -486,7 +493,9 @@ var Files = &Entity{
 		ordered(enum(col("file_type", "f.file_type", Enum, "Type", enumOps, true),
 			"photo,video,document,audio,voice,sticker,animation,video_note,thumbnail,unknown")),
 		col("name", "f.orig_file_name", Text, "Name", textOps, true),
-		col("ext", "COALESCE(f.file_ext,'')", Text, "Extension", textOps, true),
+		// No extension (NULL) compares as the empty one, on the bare
+		// column, so idx_files_file_ext serves the filter and the sort.
+		ordered(nullAs(col("ext", "f.file_ext", Text, "Extension", textOps, true), "''")),
 		ordered(col("size", "f.file_size", Int, "Size", intOps, true)),
 		ordered(col("hits", "f.hit_count", Int, "Hits", intOps, true)),
 		col("stored", "f.on_disk", Bool, "Stored", boolOps, false),

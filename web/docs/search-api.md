@@ -256,7 +256,7 @@ page the id and thumbnail cells link to the tokenized media download
 | `id` | File ID | int | C | `= != < > <= >=` |
 | `file_type` | Type | enum | C | `= !=` — values `photo,video,document,audio,voice,sticker,animation,video_note,thumbnail,unknown` |
 | `name` | Name | text | C | `= != LIKE NOT LIKE %LIKE% NOT %LIKE%` — the original Telegram file name (may be empty) |
-| `ext` | Extension | text | C | `= != LIKE NOT LIKE %LIKE% NOT %LIKE%` |
+| `ext` | Extension | text | C | `= != LIKE NOT LIKE %LIKE% NOT %LIKE%` — a file without one compares as the empty extension; compared on the column itself, so `=` seeks `idx_files_file_ext` and the sort reads it. In the sort, files without an extension come before (ascending) or after (descending) those with an empty one |
 | `size` | Size | int | C | `= != < > <= >=` — bytes (displayed human-readable) |
 | `hits` | Hits | int | C | `= != < > <= >=` — times this content (SHA-256) was seen |
 | `stored` | Stored | bool | C | `= !=` — `0` = the bytes are not in the store (evicted, never fetched, or over the per-file cap), fetchable from Telegram |
@@ -284,7 +284,7 @@ preview of one file (`?file=<id>`) and OR searches alike; a role file of a
 message it does not see is in none. An `=` or `in` role condition that every
 row must meet (in a chain of ANDs) already checks that, so the scope's own
 condition is left out beside it. On
-a page in an indexed order (id, `file_type`, size, hits, `created_at`,
+a page in an indexed order (id, `file_type`, `ext`, size, hits, `created_at`,
 `updated_at`; either way) within its first 1000 rows, the
 `link_preview` EXISTS is tested row by row as the files are read in that order
 (`NO_SEMIJOIN`), since a few percent of all files are previews' pictures; the

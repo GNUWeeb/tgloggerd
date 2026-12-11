@@ -169,6 +169,11 @@ type Field struct {
 	// name stands for "" where it may be the logging account's
 	// address-book label (ownOnly).
 	Limited string
+	// NullAs is the value a NULL Expr compares as ("" = none): a
+	// comparison then holds for a NULL row when it holds for NullAs,
+	// as it did through COALESCE(Expr, NullAs), while Expr stays a bare
+	// column whose index a condition can seek and a sort can read.
+	NullAs string
 	// Match is the column list of a "matches" condition, the
 	// FULLTEXT index's columns; "" is Expr. A text field whose Expr
 	// wraps its column (COALESCE) names the column itself here.
@@ -630,7 +635,16 @@ func (e *Entity) chain(sc scope.Scope, conds []Cond, internal bool, exists *int,
 			if rhs == "" {
 				rhs = "?"
 			}
-			where.WriteString(f.Expr + " " + sqlTok + " " + rhs + ")")
+			where.WriteString(f.Expr + " " + sqlTok + " " + rhs)
+			if f.NullAs != "" {
+				// The constant comparison folds away when the value
+				// is bound, leaving the bare column's condition, or
+				// it with IS NULL.
+				where.WriteString(" OR " + f.Expr + " IS NULL AND " + f.NullAs + " " +
+					sqlTok + " " + rhs)
+				binds = append(binds, val)
+			}
+			where.WriteString(")")
 		default:
 			if *exists++; *exists > MaxExists {
 				return "", nil, refuse("too many history conditions (max %d)", MaxExists)
@@ -704,7 +718,13 @@ func inList(f *Field, c Cond) (string, []any, error) {
 		}
 		ph[i], binds[i] = rhs, v
 	}
-	return f.Expr + " IN (" + strings.Join(ph, ", ") + ")", binds, nil
+	in := " IN (" + strings.Join(ph, ", ") + ")"
+	if f.NullAs != "" {
+		// As a column comparison does (Field.NullAs).
+		return f.Expr + in + " OR " + f.Expr + " IS NULL AND " + f.NullAs + in,
+			append(binds, binds...), nil
+	}
+	return f.Expr + in, binds, nil
 }
 
 // chatBound refuses a search that uses a NeedsChat field without a
