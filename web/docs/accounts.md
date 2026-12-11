@@ -118,8 +118,11 @@ it answers 404:
 - Deleting a federation puts its groups back in Default unless
   another federation holds them, and files a member it was the only
   federation of in Default.
-- New federations get the highest id so far plus one (the ids are not
-  AUTO_INCREMENT, see web migration 000006).
+- New federations get an id above every id given before, so a deleted
+  federation's id never comes back (an MCP token's scope entry for it
+  stays inactive); ids may have gaps. The ids are not AUTO_INCREMENT
+  (web migration 000006); the next one is kept in
+  `web_federation_seq` (web migration 000020).
 - Audited as `federation_create`, `federation_update` (with what
   changed: name, whether the description was set or cleared, groups
   added and removed, admins before and after)
@@ -428,4 +431,13 @@ The Drogon pages know only "admin or not":
 - members are refused every page (403), and a member's session counts
   as none on the public chat pages, because those pages cannot apply
   grants and would show a member the whole archive;
-- `--seed-admin` creates or resets a superadmin.
+- `--seed-admin` creates or resets a superadmin, in one transaction:
+  a reset sets the password, re-enables the account, makes it a
+  superadmin, drops its federations, hidden groups, `hide_private`,
+  `join_chat` and abilities, and bumps its session_epoch, ending its
+  sessions on both services (the operator's own included). It is
+  audited by no account, as `account_create` or `account_update`
+  (detail in the terms above, ending `seed-admin`). MCP tokens are
+  left alone; after a compromise, check `web_audit` for tokens and
+  accounts the intruder created. The password must be at least 8
+  bytes.

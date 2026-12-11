@@ -1538,6 +1538,8 @@ int TgLoggerd::start(void)
 	steps.drain = [this] {
 		files_->shutdown();
 		serial_->shutdown();
+		/* The serial worker is done linking: the last file uses. */
+		flushFileTouches();
 		bot_watch_->stop();
 		events_->stop();
 		/* No more forward() calls arrive: stop the refresh thread and
@@ -1771,6 +1773,7 @@ void TgLoggerd::onMessageFile(const MessageFile &m)
  */
 void TgLoggerd::onMessageFileLink(const MessageFileLink &lk)
 {
+	touchLinkedFile(lk.file_id, lk.date);
 	if (lk.is_link_preview) {
 		db_->setLinkPreviewPhoto(lk.chat_id, lk.message_id, lk.is_group,
 					 lk.file_id);
@@ -1816,8 +1819,35 @@ void TgLoggerd::onMessageFileLink(const MessageFileLink &lk)
  * was written, through the same setters (and so the same photo history) as
  * onProfilePhoto and onGroupPhoto, without downloading or storing it again.
  */
+/*
+ * A file linked without a download is in use as of @date (0: now): raise
+ * its accessed_at, batched (FileTouches), so a file that keeps being posted
+ * is not evicted as unused. Runs on serial_.
+ */
+void TgLoggerd::touchLinkedFile(uint64_t file_id, int64_t date)
+{
+	if (file_touches_.add(file_id, date, std::time(nullptr)))
+		flushFileTouches();
+}
+
+void TgLoggerd::flushFileTouches(void)
+{
+	auto uses = file_touches_.take(std::time(nullptr));
+	if (uses.empty())
+		return;
+	try {
+		uint64_t n = db_->touchFilesAt(uses);
+		pr_debug(l_, "file access: %llu of %zu linked file(s) marked"
+			 " used", (unsigned long long)n, uses.size());
+	} catch (const std::exception &e) {
+		pr_warn(l_, "file access: could not mark %zu linked file(s)"
+			" used: %s", uses.size(), e.what());
+	}
+}
+
 void TgLoggerd::onPhotoLink(const PhotoLink &pl)
 {
+	touchLinkedFile(pl.file_id, 0);
 	if (pl.is_group) {
 		db_->setGroupPhoto(pl.owner_id, pl.file_id);
 		events_->groupUpdated(pl.owner_id, { "photo" });
@@ -1846,13 +1876,10 @@ void TgLoggerd::onFileMeta(const FileMeta &m)
 	f.orig_file_name = m.orig_file_name;
 	f.on_disk = false;
 	/* No local path to take an extension from: use the original name's,
-	 * if it fits the column (VARCHAR(10)). */
-	std::string ext = fs::path(m.orig_file_name).extension().string();
-	if (!ext.empty() && ext[0] == '.')
-		ext.erase(0, 1);
-	std::transform(ext.begin(), ext.end(), ext.begin(),
-		       [](unsigned char c) { return (char)std::tolower(c); });
-	if (!ext.empty() && ext.size() <= 10)
+	 * by the same rule as a stored file's (storeExt), which a later
+	 * download keeps. */
+	std::string ext = storeExt(m.orig_file_name);
+	if (!ext.empty())
 		f.file_ext = ext;
 
 	models::KnownFile k = db_->upsertFileMeta(f);
@@ -1930,11 +1957,7 @@ TgLoggerd::putInStore(const std::string &local_path, int64_t file_size,
 	}
 
 	/* Content-addressed: the blob is named <sha256>[.ext]. */
-	std::string ext = fs::path(local_path).extension().string();
-	if (!ext.empty() && ext[0] == '.')
-		ext.erase(0, 1);
-	std::transform(ext.begin(), ext.end(), ext.begin(),
-		       [](unsigned char c) { return (char)std::tolower(c); });
+	std::string ext = storeExt(local_path);
 
 	/*
 	 * Storage is limited. Files at or above max_store_file_size_ are not

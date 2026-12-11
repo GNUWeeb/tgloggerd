@@ -775,7 +775,7 @@ export interface paths {
         put?: never;
         /**
          * Create a federation
-         * @description Superadmins only; anyone else gets 404. name is required; group_ids are groups of the logger and admin_ids accounts with the admin role (superadmins administer every federation without being listed). A group may be in several federations; the groups put into one leave Default. The new id is the highest so far plus one. Audited as federation_create.
+         * @description Superadmins only; anyone else gets 404. name is required; group_ids are groups of the logger and admin_ids accounts with the admin role (superadmins administer every federation without being listed). A group may be in several federations; the groups put into one leave Default. The new id is above every id given before, so a deleted federation's id is never reused. Audited as federation_create.
          */
         post: operations["createFederation"];
         delete?: never;

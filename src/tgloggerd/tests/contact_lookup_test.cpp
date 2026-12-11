@@ -44,6 +44,7 @@ struct FakeTelegram : ContactTelegram {
 	bool		timeout_remove = false;
 	int		land_after = -1;	/* getUser calls until it lands */
 	int		adds = 0;
+	int		shared = 0;	/* adds that shared the number */
 	std::vector<std::string> calls;
 
 	ContactUserState getUser(int64_t) override
@@ -59,6 +60,7 @@ struct FakeTelegram : ContactTelegram {
 		s.phone_number = "123";
 		return s;
 	}
+	/* As TDLib answers for a contact: the exception is never needed. */
 	FullInfo getFullInfo(int64_t) override { return FullInfo{}; }
 	void removeContact(int64_t) override
 	{
@@ -69,11 +71,13 @@ struct FakeTelegram : ContactTelegram {
 					   "504 TDLib request timed out");
 		is_contact = false;
 	}
-	void addContact(const ContactRecord &) override
+	void addContact(const ContactRecord &c) override
 	{
 		std::lock_guard<std::mutex> lk(mu);
 		calls.push_back("add");
 		adds++;
+		if (c.share_phone_number)
+			shared++;
 		is_contact = true;
 	}
 };
@@ -142,6 +146,24 @@ int main(void)
 		      "the own name is looked up and stored");
 		CHECK(tg.is_contact && tg.adds == 1 && j.rows.empty(),
 		      "the contact is back and the journal row is gone");
+		CHECK(tg.shared == 0,
+		      "the re-add does not share the account's phone number");
+	}
+
+	printf("a journal row from before, asking to share the number:\n");
+	{
+		FakeTelegram tg;
+		tg.is_contact = false;
+		FakeJournal j;
+		ContactRecord old;
+		old.user_id = 9;
+		old.share_phone_number = true;
+		j.rows[9] = old;
+		ContactLookup lu(tg, j, [](int64_t, const models::Name &) {},
+				 fastConfig(), nullptr);
+		lu.restorePending();
+		CHECK(tg.adds == 1 && tg.shared == 0,
+		      "the restore re-adds it without sharing the number");
 	}
 
 	printf("a removal that times out but still lands:\n");

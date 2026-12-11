@@ -33,6 +33,12 @@ struct Group {
 	GroupType	type = GroupType::BasicGroup;
 	std::string	title;
 	std::string	description;
+	/*
+	 * Whether description is the group's: it only comes with the full
+	 * info, so a group emitted before that carries '' here, which must
+	 * not overwrite the stored description (DB::upsertGroup keeps it).
+	 */
+	bool		description_known = true;
 
 	/* telegram_files.id of the current group photo; resolved after download. */
 	std::optional<uint64_t>	photo_file_id;

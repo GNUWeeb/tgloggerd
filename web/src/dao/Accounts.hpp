@@ -31,14 +31,27 @@ struct WebUser {
  */
 namespace accounts {
 
+/* What seedAdmin did. */
+struct SeedResult {
+	uint64_t    id = 0;
+	std::string username;  /* As stored, which may differ in case. */
+	bool        created = false;
+	std::string oldRole;   /* Before a reset; empty when created. */
+	bool        wasActive = true;
+};
+
 /*
- * Create an active admin account, or, if the username already exists, reset
- * its password and re-enable it as an admin. Awaits Drogon's async client, so
- * it runs on the event loop. Throws drogon::orm::DrogonDbException on error.
+ * Create an active superadmin account or, if the username exists
+ * (compared as the column's collation does), reset its password,
+ * re-enable it and make it a superadmin, in one transaction: its
+ * sessions end (session_epoch), what only admins and members have
+ * (federations, hidden groups, flags, abilities) goes, and the change
+ * is audited by no account. Throws on a database error, after rolling
+ * back.
  */
-drogon::Task<void> seedAdmin(drogon::orm::DbClientPtr db,
-			     std::string username,
-			     std::string passwordHash);
+drogon::Task<SeedResult> seedAdmin(drogon::orm::DbClientPtr db,
+				   std::string username,
+				   std::string passwordHash);
 
 /*
  * Look up an account by username. Returns std::nullopt if no such row exists.

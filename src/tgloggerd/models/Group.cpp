@@ -42,11 +42,24 @@ void DB::upsertGroup(const models::Group &g)
 			"SELECT title, description FROM `telegram_groups` WHERE id = ?",
 			{ (int64_t)g.id });
 
+		/*
+		 * A description not known yet (the full info has not come)
+		 * keeps the stored one: writing '' would blank it until the
+		 * full info arrives, and each blank and restore leaves two
+		 * entries in the description's FULLTEXT index. The stored
+		 * value is rewritten as it is, which changes nothing. A new
+		 * row gets '' until then. upsertGroup runs on the serial
+		 * worker only, so the value read above is still current.
+		 */
+		std::string desc = g.description;
+		if (!g.description_known)
+			desc = old.empty() ? std::string()
+					   : old[0][1].value_or("");
 		tx.execute(sql, {
 			(int64_t)g.id,
 			std::string(group_type_to_string(g.type)),
 			g.title,
-			g.description,
+			desc,
 		});
 
 		if (old.empty()) {
@@ -72,8 +85,10 @@ void DB::upsertGroup(const models::Group &g)
 		 * arrives with full info after the row already exists -- is
 		 * captured instead of a run of blank rows.
 		 */
-		recordTextHistory(tx, "telegram_group_hist_description", "group_id",
-				  "description", g.id, g.description);
+		if (g.description_known)
+			recordTextHistory(tx, "telegram_group_hist_description",
+					  "group_id", "description", g.id,
+					  g.description);
 
 		syncGroupUsernames(tx, g);
 	});
@@ -204,9 +219,17 @@ void DB::syncGroupUsernames(mysql::Transaction &tx, const models::Group &g)
 		"INSERT INTO telegram_group_usernames"
 		" (group_id, username, kind, position, is_collectible)"
 		" VALUES (?, ?, ?, ?, ?) AS new ON DUPLICATE KEY UPDATE"
-		" group_id = new.group_id, kind = new.kind,"
+		" group_id = new.group_id, username = new.username,"
+		" kind = new.kind,"
 		" position = new.position, is_collectible = new.is_collectible";
 	for (auto &n : new_list) {
+		/* Only what the diff above found new or changed, as for
+		 * users (syncUsernames). */
+		auto it = old_map.find(n.first);
+		if (it != old_map.end() && it->second.kind == n.second.kind &&
+		    it->second.position == n.second.position &&
+		    it->second.collectible == n.second.collectible)
+			continue;
 		tx.execute(ins, { (int64_t)g.id, n.first, n.second.kind,
 				  (int64_t)n.second.position,
 				  (int64_t)(n.second.collectible ? 1 : 0) });

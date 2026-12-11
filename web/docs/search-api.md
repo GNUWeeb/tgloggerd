@@ -110,6 +110,10 @@ page data (`GET /api/page/<path>`); webapi/README describes them.
 | `order`  | string | `desc`  | `asc` or `desc`. |
 | `debug`  | `1`    | off     | **admin only**: include the generated SQL, bind values and `EXPLAIN`. |
 
+Rows that tie on the sort field come in id order, in the same direction as
+`order` (so an ascending sort reads its index forward instead of sorting
+every row); a relevance sort has no id tiebreak.
+
 ## The `search` grammar
 
 `search` is a URL-encoded JSON **array** of condition objects, evaluated
@@ -146,7 +150,7 @@ With `?debug=1` (admin) the response echoes the exact generated SQL.
 | `NOT LIKE` | text | negation of `LIKE` |
 | `%LIKE%` | text | **contains**: the value is wrapped as `%value%` server-side (the user's own `%`/`_` are escaped, so their text matches literally). The easy "find rows containing this text" operator |
 | `NOT %LIKE%` | text | negation of `%LIKE%` (does not contain) |
-| `matches` | fulltext | `MATCH(col) AGAINST(value IN BOOLEAN MODE)` — full-text word search (message `text` fields; in the Go service also users' `bio` and groups' `description`). Supports Telegram-style boolean queries: `+must -exclude "a phrase"`. Words shorter than the server's min token length (3) are ignored |
+| `matches` | fulltext | `MATCH(col) AGAINST(value IN BOOLEAN MODE)` — full-text word search (message `text` fields; in the Go service also users' `bio` and groups' `description`). Supports Telegram-style boolean queries: `+must -exclude "a phrase"`. On MySQL, words shorter than 3 characters and stopwords are ignored; the search engine finds them, and splits words differently in other ways too (see [The `matches` value](#the-matches-value)) |
 | `IS NULL` `IS NOT NULL` | nullable fields | presence test (no `v`) |
 
 **History / current-username fields** are `EXISTS` fields: `=`/`LIKE`/`%LIKE%`
@@ -252,7 +256,7 @@ page the id and thumbnail cells link to the tokenized media download
 | `id` | File ID | int | C | `= != < > <= >=` |
 | `file_type` | Type | enum | C | `= !=` — values `photo,video,document,audio,voice,sticker,animation,video_note,thumbnail,unknown` |
 | `name` | Name | text | C | `= != LIKE NOT LIKE %LIKE% NOT %LIKE%` — the original Telegram file name (may be empty) |
-| `ext` | Extension | text | C | `= != LIKE NOT LIKE %LIKE% NOT %LIKE%` |
+| `ext` | Extension | text | C | `= != LIKE NOT LIKE %LIKE% NOT %LIKE%` — a file without one compares as the empty extension; compared on the column itself, so `=` seeks `idx_files_file_ext` and the sort reads it. In the sort, files without an extension come before (ascending) or after (descending) those with an empty one |
 | `size` | Size | int | C | `= != < > <= >=` — bytes (displayed human-readable) |
 | `hits` | Hits | int | C | `= != < > <= >=` — times this content (SHA-256) was seen |
 | `stored` | Stored | bool | C | `= !=` — `0` = the bytes are not in the store (evicted, never fetched, or over the per-file cap), fetchable from Telegram |
@@ -280,8 +284,8 @@ preview of one file (`?file=<id>`) and OR searches alike; a role file of a
 message it does not see is in none. An `=` or `in` role condition that every
 row must meet (in a chain of ANDs) already checks that, so the scope's own
 condition is left out beside it. On
-a page in an indexed order (id, `file_type`, size, hits, `created_at`,
-`updated_at`; descending, or id either way) within its first 1000 rows, the
+a page in an indexed order (id, `file_type`, `ext`, size, hits, `created_at`,
+`updated_at`; either way) within its first 1000 rows, the
 `link_preview` EXISTS is tested row by row as the files are read in that order
 (`NO_SEMIJOIN`), since a few percent of all files are previews' pictures; the
 count and other pages let the optimizer read every preview. A search whose only
@@ -406,8 +410,10 @@ to MySQL instead.
 
 With the engine, `text matches <value>` (and `bio` or `description`
 `matches`) reads the value in the syntax
-of MySQL's boolean mode, so it means the same on both backends, plus
-`~` for typos:
+of MySQL's boolean mode, plus `~` for typos. The operators mean the
+same on both backends, but the words are not split the same way (see
+the table below), so a search can find other rows when MySQL answers
+it instead of the engine:
 
 | form | meaning |
 |------|---------|
@@ -427,6 +433,21 @@ next to each other), where MySQL, reading it as `kernel org`, also
 finds rows with either word anywhere. MySQL's `~ < >` before a word
 and parentheses are read as spaces; a value with nothing to look for
 matches nothing.
+
+Where the two backends differ (`backend.used` and `backend.fallback`
+in the answer say which one answered; MCP's `matches` always runs on
+MySQL):
+
+| text | MySQL | engine |
+|------|-------|--------|
+| words of 1 or 2 characters | ignored | found |
+| stopwords (`the`, `www`, `com`, ...) | ignored | found |
+| emoji | ignored | found |
+| a run of over 84 letters | ignored | found |
+| Chinese or Japanese (a run of Han, Hiragana or Katakana) | the whole run is one word, so a word inside it is not found: `天安门` does not find `我爱北京天安门` | each Han or Hiragana character is a word (a Katakana run stays one): `北京` finds rows with both characters anywhere (`京城以北`); `"北京"` finds them next to each other |
+| Thai (a run of Thai letters) | one word, as on the engine | one word: a word inside the run is not found |
+| accents outside Latin script | folded: `елка` finds `ёлка`, `Αθηνα` finds `Αθήνα` | not folded |
+| accents in Latin script | folded | folded |
 
 ### Parameters
 
@@ -602,7 +623,14 @@ shows the message as a notice.
 A non-sargable predicate (text `LIKE`, flag equality) scans the full users
 table, and `COUNT(*)` runs the same predicate — expect multi-hundred-ms queries
 on large filters; the statement timeout caps the worst case. Deep `offset` is
-`O(offset)`.
+`O(offset)` at best, and past a share of the table MySQL gives up the index
+and scans and sorts all of it instead. The message entities therefore page
+in two steps: the page's ids are found in the messages table alone, skipping
+the offset through the sort's index without any join, and only those rows are
+then joined and read (the users entity does the same when its totals are
+scoped). A condition that no index serves in the sort's order (an unindexed
+flag, or the hidden groups of an admin's scope) still has every matching row
+read before the offset is skipped.
 
 ## Examples
 

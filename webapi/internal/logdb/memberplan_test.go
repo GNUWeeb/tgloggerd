@@ -59,14 +59,21 @@ func planOf(t *testing.T, db *sql.DB, q string, args ...any) [][3]string {
 	return out
 }
 
-// keyOf is the index the plan uses for the table aliased alias.
+// keyOf is the index the plan uses for the table aliased alias. A
+// page that finds its ids first (build) reads the table twice: then it
+// is the index of the derived table's read, which finds the rows; the
+// outer one only reads the page's rows by primary key.
 func keyOf(plan [][3]string, alias string) (string, bool) {
+	key, found := "", false
 	for _, r := range plan {
-		if r[0] == alias {
+		if r[0] == alias && r[2] == "DERIVED" {
 			return r[1], true
 		}
+		if r[0] == alias && !found {
+			key, found = r[1], true
+		}
 	}
-	return "", false
+	return key, found
 }
 
 // A member's filters read only its groups' rows through the chat_id

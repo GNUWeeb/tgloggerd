@@ -7,6 +7,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -96,6 +97,22 @@ func TestDates(t *testing.T) {
 	if got, err := toUnixSeconds(v); err != nil || got != "1769860800" {
 		t.Errorf("a number: %s %v", got, err)
 	}
+	// An upper bound: a plain date is its day's last second, in UTC
+	// or in the offset given; anything with a time, or a timestamp,
+	// is the instant it names.
+	for in, want := range map[any]int64{
+		"2026-01-31":                1769903999,
+		"2026-01-31+07:00":          1769878799,
+		"2026-01-31T00:00:00":       1769817600,
+		"2026-01-31 12:00:00":       1769860800,
+		"2026-01-31T23:59:59+07:00": 1769878799,
+		"1769817600":                1769817600,
+		v:                           1769860800,
+	} {
+		if got, err := parseEndDate(in); err != nil || got != want {
+			t.Errorf("end %v: %d %v, want %d", in, got, err, want)
+		}
+	}
 	for in, msg := range map[any]string{
 		"yesterday":              `could not parse date "yesterday"`,
 		"2026-01-31T12:00:00+7":  "malformed UTC offset",
@@ -109,6 +126,41 @@ func TestDates(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), msg) {
 			t.Errorf("%v: %v, want %q", in, err, msg)
 		}
+	}
+}
+
+// A plain-date end_date includes its day, so one day is a window and a
+// start later that day is not after it.
+func TestDateRange(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		start, end any
+		binds      string
+		end2       int64
+	}{
+		{"2026-01-31", "2026-01-31", "1769817600|1769903999", 1769903999},
+		{"2026-01-31T12:00:00Z", "2026-01-31", "1769860800|1769903999", 1769903999},
+		{"2026-01-01", "2026-01-31T12:00:00Z", "1767225600|1769860800", 1769860800},
+	} {
+		d, err := parseDateRange(map[string]any{"start_date": c.start, "end_date": c.end}, 0)
+		if err != nil {
+			t.Errorf("%v..%v: %v", c.start, c.end, err)
+			continue
+		}
+		var b []string
+		for _, x := range d.binds {
+			b = append(b, x.(string))
+		}
+		out := map[string]any{}
+		d.stamp(out)
+		if d.sql != " AND m.date >= ? AND m.date <= ?" || strings.Join(b, "|") != c.binds ||
+			out["end_date"] != c.end2 {
+			t.Errorf("%v..%v: %q %v %v", c.start, c.end, d.sql, b, out)
+		}
+	}
+	if _, err := parseDateRange(map[string]any{"start_date": "2026-02-01",
+		"end_date": "2026-01-31"}, 0); err == nil || err.Error() != "start_date is after end_date" {
+		t.Errorf("start after end: %v", err)
 	}
 }
 
@@ -133,6 +185,31 @@ func TestCompile(t *testing.T) {
 		{`{"field":"sender_user_id","op":"in","value":[1,"+2"]}`,
 			"(m.sender_user_id IN (?, ?))", "1|+2", ""},
 		{`{"field":"edited","op":"is_not_null"}`, "(m.edit_date <> 0)", "", ""},
+		// A plain date is its whole day (UTC); a time or a timestamp
+		// is the instant it names.
+		{`{"field":"date","op":"between","value":["2026-01-31","2026-01-31"]}`,
+			"(m.date BETWEEN ? AND ?)", "1769817600|1769903999", ""},
+		{`{"field":"date","op":"between","value":["2026-01-31","2026-01-31T12:00:00Z"]}`,
+			"(m.date BETWEEN ? AND ?)", "1769817600|1769860800", ""},
+		{`{"field":"date","op":"=","value":"2026-01-31"}`,
+			"(m.date BETWEEN ? AND ?)", "1769817600|1769903999", ""},
+		{`{"field":"date","op":"!=","value":"2026-01-31"}`,
+			"(m.date NOT BETWEEN ? AND ?)", "1769817600|1769903999", ""},
+		{`{"field":"date","op":"=","value":"2026-01-31T00:00:00"}`,
+			"(m.date = ?)", "1769817600", ""},
+		{`{"field":"date","op":"<=","value":"2026-01-31"}`, "(m.date <= ?)", "1769903999", ""},
+		{`{"field":"date","op":">","value":"2026-01-31"}`, "(m.date > ?)", "1769903999", ""},
+		{`{"field":"date","op":">=","value":"2026-01-31"}`, "(m.date >= ?)", "1769817600", ""},
+		{`{"field":"date","op":"<","value":"2026-01-31"}`, "(m.date < ?)", "1769817600", ""},
+		{`{"field":"date","op":"<=","value":1769817600}`, "(m.date <= ?)", "1769817600", ""},
+		{`{"field":"edit_date","op":"<=","value":"2026-01-31 00:00:00"}`,
+			"(m.edit_date <= ?)", "1769817600", ""},
+		{`{"field":"deleted_at","op":"<=","value":"2026-01-31"}`,
+			"(m.deleted_at <= FROM_UNIXTIME(?))", "1769903999", ""},
+		{`{"field":"date","op":"in","value":[1,"2026-01-31"]}`,
+			"((m.date = ?) OR (m.date BETWEEN ? AND ?))", "1|1769817600|1769903999", ""},
+		{`{"field":"date","op":"in","value":[1,"2026-01-31T00:00:00Z"]}`,
+			"(m.date IN (?, ?))", "1|1769817600", ""},
 	} {
 		got, err := compile(msgSchema, f(c.in))
 		if err != nil {
@@ -147,6 +224,13 @@ func TestCompile(t *testing.T) {
 			t.Errorf("%s:\n got %s %v %q\nwant %s %s %q", c.in, got.sql, b, got.ftValue, c.sql, c.binds, c.ft)
 		}
 	}
+	// The fields a tree names, however deep: search refuses message_id
+	// without group_id.
+	if got, err := compile(msgSchema, f(`{"and":[{"field":"date","op":">","value":0},`+
+		`{"not":{"or":[{"field":"message_id","value":5}]}}]}`)); err != nil ||
+		!got.fields["message_id"] || !got.fields["date"] || len(got.fields) != 2 {
+		t.Errorf("fields: %v %v", got.fields, err)
+	}
 	got, _ := compile(userSchema, f(`{"field":"username","op":"contains","value":"a_b%"}`))
 	if got.sql != `(un.username LIKE ? ESCAPE '\\')` || got.binds[0] != `%a\_b\%%` {
 		t.Errorf("contains: %s %v", got.sql, got.binds)
@@ -159,6 +243,40 @@ func TestCompile(t *testing.T) {
 		deep = `{"not":` + deep + `}`
 	}
 	many := `{"or":[` + strings.TrimSuffix(strings.Repeat(`{"field":"date","value":0},`, 64), ",") + `]}`
+	// The full-text guards: terms counted as MySQL splits them, a
+	// phrase once, a repeat again; wildcards need a 3-character prefix.
+	match := func(v string) string {
+		b, _ := json.Marshal(v)
+		return `{"field":"text","op":"match","value":` + string(b) + `}`
+	}
+	for _, ok := range []string{
+		`+kernel -rust "io uring submit path" @8`, "kern* panic*", "ker\u00e9*",
+		"ker\u00e9* \u00e9\u00e9\u00e9*", "a b c d e f g h i j", `"a* b* c*" xyz*`,
+		"e-mail* abc", "* ** +* abc",
+	} {
+		if _, err := compile(msgSchema, f(match(ok))); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+	fourMatches := `{"and":[` + strings.TrimSuffix(strings.Repeat(match("kernel")+",", 4), ",") + `]}`
+	if _, err := compile(msgSchema, f(fourMatches)); err != nil {
+		t.Errorf("four matches: %v", err)
+	}
+	for in, msg := range map[string]string{
+		match("ab*"):                           `wildcard "ab*" is too short for "match"; put at least 3 characters before the *`,
+		match("kernel x.ab*"):                  `wildcard "ab*" is too short`,
+		match("\u00e9\u00e9*"):                 "wildcard \"\u00e9\u00e9*\" is too short",
+		match("abc* def* ghi*"):                `at most 2 wildcard terms (word*)`,
+		match("a b c d e f g h i j k"):         "at most 10 terms",
+		match(strings.Repeat("kernel ", 11)):   "at most 10 terms",
+		match(`"a b" "c d" e f g h i j k l m`): "at most 10 terms",
+		`{"or":[` + strings.TrimSuffix(strings.Repeat(match("kernel")+",", 5), ",") + `]}`: `at most 4 "match" conditions`,
+	} {
+		_, err := compile(msgSchema, f(in))
+		if err == nil || !strings.Contains(err.Error(), msg) {
+			t.Errorf("%s: %v, want %q", in, err, msg)
+		}
+	}
 	for in, msg := range map[string]string{
 		deep:                                        "nested too deeply (max 8)",
 		many:                                        "too many conditions (max 64)",

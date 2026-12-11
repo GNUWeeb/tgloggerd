@@ -943,15 +943,19 @@ The cycle (`src/tgloggerd/ContactLookup.cpp`):
    cannot be, the request is refused with `restore_pending` and nothing
    else happens.
 2. A row in `telegram_contact_lookups` records the contact as the account
-   has it: the contact name, the phone number if the account knows it, the
-   private note (`userFullInfo.note`, with its formatting) and whether the
-   account shares its phone number with the user
-   (`!userFullInfo.need_phone_number_privacy_exception`).
+   has it: the contact name, the phone number if the account knows it and
+   the private note (`userFullInfo.note`, with its formatting). Its
+   `share_phone_number` column is always 0.
 3. `removeContacts([id])`, then up to 10 seconds for TDLib to report the
    user as no contact, with their own name.
-4. `addContact(id, importedContact{phone, first, last, note},
-   share_phone_number)` with the journalled values. A flood wait of up to
-   30 seconds is waited out and the re-add tried again, up to 3 times.
+4. `addContact(id, importedContact{phone, first, last, note}, false)`
+   with the journalled values. `share_phone_number` is always false:
+   sharing would make the server add a standing exception to the
+   account's phone number privacy for this user, which outlives the
+   lookup. Without it the account's phone number privacy is as it was,
+   since its per-user exceptions survive the removal. A flood wait of up
+   to 30 seconds is waited out and the re-add tried again, up to 3
+   times.
 5. The own name and the check time are stored, and only then the journal
    row is deleted.
 
@@ -961,9 +965,10 @@ re-add that keeps failing while the daemon runs leaves the row, answers
 `restore_pending`, and is retried by the next lookup request or start.
 
 Side effects the web states before an admin confirms: the user can briefly
-see a change (the mutual-contact status, the account's phone number), and
-per-contact settings TDLib does not expose, such as a custom photo set for
-the contact, are not restored.
+see a change (the mutual-contact status, and the account's phone number if
+the account's privacy shows it to contacts only), and per-contact settings
+TDLib does not expose, such as a custom photo set for the contact, are not
+restored.
 
 Errors:
 

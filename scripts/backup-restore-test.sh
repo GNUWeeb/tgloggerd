@@ -35,7 +35,7 @@ die() { log "error: $*" >&2; exit 1; }
 
 cleanup() {
 	[ "${KEEP:-0}" = 1 ] && { log "kept: container $NAME, $WORK"; return; }
-	docker rm -f "$NAME" >/dev/null 2>&1 || true
+	docker rm -f -v "$NAME" >/dev/null 2>&1 || true
 	docker network rm "$NET" >/dev/null 2>&1 || true
 	rm -rf -- "${WORK:?}"
 }

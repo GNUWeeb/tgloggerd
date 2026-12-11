@@ -118,6 +118,8 @@ add_executable(tgloggerd
 	src/tgloggerd/FileFetcher.hpp
 	src/tgloggerd/FileIds.hpp
 	src/tgloggerd/FileIndex.hpp
+	src/tgloggerd/RecentDeletes.hpp
+	src/tgloggerd/FileTouches.hpp
 	src/tgloggerd/ChatRef.cpp
 	src/tgloggerd/ChatRef.hpp
 	src/tgloggerd/ChatApi.cpp
@@ -470,6 +472,37 @@ target_compile_options(shared_file_db_test PRIVATE -Wall -Wextra)
 target_link_libraries(shared_file_db_test PRIVATE connector-jdbc
 	nlohmann_json::nlohmann_json Threads::Threads)
 
+# A file linked without a download counts as used as of the message's date
+# (FileTouches.hpp, DB::touchFilesAt), against a throwaway MySQL with every
+# migration applied (TGL_TEST_MYSQL_* as community_db_test); not part of
+# the default build:
+#   cmake --build build --target file_touch_db_test && build/file_touch_db_test
+add_executable(file_touch_db_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/file_touch_db_test.cpp
+	src/tgloggerd/DB.cpp
+	${TGLOGGERD_MODEL_SOURCES}
+	src/mysql/ConnectionPool.cpp
+	src/mysql/Database.cpp)
+target_include_directories(file_touch_db_test PRIVATE src)
+target_compile_options(file_touch_db_test PRIVATE -Wall -Wextra)
+target_link_libraries(file_touch_db_test PRIVATE connector-jdbc
+	nlohmann_json::nlohmann_json Threads::Threads)
+
+# What DB::upsertGroup and DB::upsertUser write when little or nothing
+# is new, against a throwaway MySQL with every migration applied
+# (TGL_TEST_MYSQL_* as community_db_test); not part of the default build:
+#   cmake --build build --target group_user_upsert_db_test && build/group_user_upsert_db_test
+add_executable(group_user_upsert_db_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/group_user_upsert_db_test.cpp
+	src/tgloggerd/DB.cpp
+	${TGLOGGERD_MODEL_SOURCES}
+	src/mysql/ConnectionPool.cpp
+	src/mysql/Database.cpp)
+target_include_directories(group_user_upsert_db_test PRIVATE src)
+target_compile_options(group_user_upsert_db_test PRIVATE -Wall -Wextra)
+target_link_libraries(group_user_upsert_db_test PRIVATE connector-jdbc
+	nlohmann_json::nlohmann_json Threads::Threads)
+
 # ContactLookup over a fake Telegram and journal; not part of the
 # default build:
 #   cmake --build build --target contact_lookup_test && build/contact_lookup_test
@@ -514,6 +547,22 @@ add_executable(file_index_test EXCLUDE_FROM_ALL
 	src/tgloggerd/tests/file_index_test.cpp)
 target_include_directories(file_index_test PRIVATE src)
 target_compile_options(file_index_test PRIVATE -Wall -Wextra)
+
+# The extension a stored file gets and where its blob lives
+# (StoragePath.hpp); not part of the default build:
+#   cmake --build build --target storage_path_test && build/storage_path_test
+add_executable(storage_path_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/storage_path_test.cpp)
+target_include_directories(storage_path_test PRIVATE src)
+target_compile_options(storage_path_test PRIVATE -Wall -Wextra)
+
+# The Discord forwarder's set of recently deleted messages
+# (RecentDeletes.hpp); not part of the default build:
+#   cmake --build build --target recent_deletes_test && build/recent_deletes_test
+add_executable(recent_deletes_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/recent_deletes_test.cpp)
+target_include_directories(recent_deletes_test PRIVATE src)
+target_compile_options(recent_deletes_test PRIVATE -Wall -Wextra)
 
 # The TDLib message id helpers (MessageIds.hpp); not part of the default
 # build:

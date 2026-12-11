@@ -51,6 +51,28 @@ void DB::ping(void)
 	db_->query("SELECT 1");
 }
 
+std::vector<uint64_t> DB::loadForwarderWebhookIds(void)
+{
+	/* .../api/webhooks/<id>/<token>: the id, as a number (0 for a URL
+	 * of another shape, which is left out). */
+#define WEBHOOK_ID(col)							\
+	"CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(" col ", '/api/webhooks/',"	\
+	" -1), '/', 1) AS UNSIGNED)"
+	static const char *SQL =
+		"SELECT id FROM ("
+		" SELECT " WEBHOOK_ID("webhook_url") " AS id"
+		" FROM telegram_discord_webhooks"
+		" UNION SELECT " WEBHOOK_ID("webhook_url")
+		" FROM discord_endpoints) w WHERE id > 0";
+#undef WEBHOOK_ID
+	std::vector<uint64_t> out;
+	for (const auto &r : db_->query(SQL)) {
+		if (r[0].has_value())
+			out.push_back(std::stoull(*r[0]));
+	}
+	return out;
+}
+
 std::vector<Route> DB::loadRoutes(bool bots_table)
 {
 	static const char *SQL =

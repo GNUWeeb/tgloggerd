@@ -31,6 +31,12 @@ type Entity struct {
 	// the join cannot change the count, only slow it.
 	countBare string
 	joinAlias *regexp.Regexp
+	// pageTable is the entity's table alone, without from's one-to-one
+	// LEFT JOINs: a page sorted by the table's own columns finds its
+	// ids there first, then joins only those rows (build). Only for an
+	// entity whose fields, sorts and scope condition name nothing but
+	// that table; "" pages through from.
+	pageTable string
 	sel       string // the page query's columns
 	pageSel   string // more columns for the page loaders
 	idCol     string // tie breaker and EXISTS join target
@@ -99,10 +105,17 @@ func exists(key, label, table, column, extra string, ops Op) Field {
 		ExCol: column, ExExtra: extra, Ops: ops}
 }
 
-// ordered marks a field an index gives the descending order of
+// ordered marks a field an index gives the order of, either way
 // (Field.Ordered).
 func ordered(f Field) Field {
 	f.Ordered = true
+	return f
+}
+
+// nullAs has a field's NULL compare as v (Field.NullAs); such a field
+// takes no IS [NOT] NULL.
+func nullAs(f Field, v string) Field {
+	f.NullAs = v
 	return f
 }
 
@@ -480,7 +493,9 @@ var Files = &Entity{
 		ordered(enum(col("file_type", "f.file_type", Enum, "Type", enumOps, true),
 			"photo,video,document,audio,voice,sticker,animation,video_note,thumbnail,unknown")),
 		col("name", "f.orig_file_name", Text, "Name", textOps, true),
-		col("ext", "COALESCE(f.file_ext,'')", Text, "Extension", textOps, true),
+		// No extension (NULL) compares as the empty one, on the bare
+		// column, so idx_files_file_ext serves the filter and the sort.
+		ordered(nullAs(col("ext", "f.file_ext", Text, "Extension", textOps, true), "''")),
 		ordered(col("size", "f.file_size", Int, "Size", intOps, true)),
 		ordered(col("hits", "f.hit_count", Int, "Hits", intOps, true)),
 		col("stored", "f.on_disk", Bool, "Stored", boolOps, false),
@@ -810,6 +825,7 @@ var PrivateMessages = &Entity{
 	from: "telegram_private_messages m " +
 		"LEFT JOIN telegram_users u ON u.id = m.chat_id",
 	countFrom: "telegram_private_messages m",
+	pageTable: "telegram_private_messages m",
 	sel: "m.id, m.chat_id, m.message_id, m.is_outgoing, " +
 		"m.is_forwarded, m.content_type, m.text, m.deleted_at, " +
 		"FROM_UNIXTIME(m.date) AS sent_at, " +
@@ -897,6 +913,7 @@ var GroupMessages = &Entity{
 		"LEFT JOIN telegram_users su ON su.id = m.sender_user_id " +
 		"LEFT JOIN `telegram_groups` sg ON sg.id = m.sender_chat_id",
 	countFrom: "telegram_group_messages m",
+	pageTable: "telegram_group_messages m",
 	sel: "m.id, m.chat_id, m.message_id, m.sender_user_id, " +
 		"m.sender_chat_id, m.is_forwarded, " +
 		"m.content_type, m.text, m.deleted_at, " +

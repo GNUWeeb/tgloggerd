@@ -249,8 +249,10 @@ One eviction is
 
 and only when that changed exactly one row is the blob unlinked. An
 access or a re-store in between moves `accessed_at`, the guard misses
-and the file stays. Ingest's upsert sets `accessed_at = NOW()` when it
-meets a known file, so a file seen again is fresh. What remains, a
+and the file stays. A file seen again is fresh: ingest's upsert sets
+`accessed_at = NOW()` when it records or stores a known file, and a
+message linked to a known file without a download (an index hit) raises
+it to the message's own date (section 10). What remains, a
 blob unlinked just after a re-store, heals itself: the web treats a
 missing blob as a file to fetch.
 
@@ -319,6 +321,17 @@ flushes it every 60 seconds to `POST /v1/files/access`, best effort: a
 failed flush never fails a request. The daemon sets
 `accessed_at = NOW()`, keeping `updated_at`, for rows whose value is
 more than an hour old.
+
+Ingest counts as a use too. When a message, a late link preview or a
+profile or group photo is linked to a file already recorded, without a
+download, the daemon raises `accessed_at` to the message's date (its
+edit date if later; now for a preview or a photo), never past now and
+only by more than an hour, keeping `updated_at` (`DB::touchFilesAt`).
+The uses are batched on the serial worker (`FileTouches`): each file
+keeps its newest date, and they are written as one statement at 1000
+files, a minute after the last write, and at stop. Keying the use to
+the message's date keeps a backfill of old messages from pinning files
+nobody posts any more, while a file that is still being posted stays.
 
 Files are served with `Cache-Control: public, max-age=604800` instead
 of a year and `immutable`, so a browser that keeps viewing a file asks

@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstddef>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -105,7 +106,11 @@ struct Compiled {
 	std::string ftExpr;
 	std::string ftValue;
 
+	/* Every field a condition names, anywhere in the tree. */
+	std::set<std::string> fields;
+
 	bool hasFullText(void) const { return !ftExpr.empty(); }
+	bool names(const std::string &key) const { return fields.count(key) != 0; }
 };
 
 /*
@@ -117,6 +122,20 @@ constexpr int    MAX_DEPTH = 8;
 constexpr int    MAX_NODES = 64;
 constexpr size_t MAX_VALUE_LEN = 512;
 constexpr size_t MAX_IN_ITEMS = 100;
+
+/*
+ * The full-text guards. MySQL does not stop the part of a boolean-mode search
+ * that expands wildcard terms at the statement timeout, and that part grows
+ * with how many index tokens the terms expand to, so unbounded terms and
+ * short prefix wildcards make a match expensive whatever the limit. The
+ * limits keep each match cheap, checked before the value is bound: few
+ * wildcards, each with a prefix of at least MIN_WILD_PREFIX characters, few
+ * terms (a repeat counts again), and few match conditions per filter.
+ */
+constexpr int MAX_MATCHES = 4;      /* match conditions per filter */
+constexpr int MAX_MATCH_TERMS = 10; /* terms per value; a phrase is one */
+constexpr int MAX_MATCH_WILD = 2;   /* word* terms per value */
+constexpr int MIN_WILD_PREFIX = 3;  /* characters before the * */
 
 /*
  * Compile `node` against `schema`. Throws gwmcp::ToolError with a message
@@ -134,6 +153,15 @@ Compiled compile(const Schema &schema, const nlohmann::json &node);
  * identically to the same field inside a filter.
  */
 long long parseDate(const nlohmann::json &v);
+
+/*
+ * parseDate for an upper bound. A plain date (YYYY-MM-DD, no time) names its
+ * whole day, so it gives the day's last second, 23:59:59 in UTC (or in the
+ * offset given); any other value is the instant it names. A filter's date
+ * operators read a plain date the same way: <=, > and the upper value of
+ * between take its last second, = and != the whole day.
+ */
+long long parseEndDate(const nlohmann::json &v);
 
 /* The operator list, for documentation and inputSchema generation. */
 std::vector<std::string> operatorNames(void);

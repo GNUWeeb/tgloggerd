@@ -21,6 +21,7 @@
 #include "DiscordForwarder.hpp"
 #include "StoreHolds.hpp"
 #include "FileIndex.hpp"
+#include "FileTouches.hpp"
 
 namespace tgloggerd {
 
@@ -65,6 +66,8 @@ private:
 	void onMessageFile(const MessageFile &m);
 	void onMessageFileLink(const MessageFileLink &lk);
 	void onPhotoLink(const PhotoLink &pl);
+	void touchLinkedFile(uint64_t file_id, int64_t date);
+	void flushFileTouches(void);
 	void onFileMeta(const FileMeta &m);
 	uint64_t recordCommunityPhoto(const std::optional<models::File> &f);
 	void onCommunity(const models::Community &c);
@@ -103,6 +106,8 @@ private:
 	 * each metadata-only record.
 	 */
 	FileIndex known_files_;
+	/* Files linked from the index, waiting for their accessed_at. */
+	FileTouches file_touches_;
 	/*
 	 * The store jobs still reading each TDLib local file, so a file
 	 * several messages wait on is pruned after the last job, not under

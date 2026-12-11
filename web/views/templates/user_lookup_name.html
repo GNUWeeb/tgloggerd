@@ -17,13 +17,13 @@
 ## else
 	<p>The logging account has this user saved as <b>{{ user.contact_name }}</b>. Telegram shows an account only that name while the user is a contact, so to read the user's own name the daemon</p>
 	<ol>
-		<li>records the contact as it is (name, phone number, note, whether the account shares its phone number with them),</li>
+		<li>records the contact as it is (name, phone number, note),</li>
 		<li>removes the contact and reads the name Telegram then reports,</li>
 		<li>adds the contact back with the recorded name, phone number and note.</li>
 	</ol>
 	<p>Before you confirm:</p>
 	<ul>
-		<li>The user can briefly see a change: for a moment they are not a mutual contact, and they may stop or start seeing the account's phone number.</li>
+		<li>The user can briefly see a change: for a moment they are not a mutual contact, and if the account shows its phone number to contacts only, they do not see it for that moment. The lookup never shares the number with them.</li>
 		<li>Settings Telegram does not let the daemon read are not restored, such as a custom photo set for this contact.</li>
 		<li>Telegram limits how often contacts can change, so the daemon runs one lookup at a time with a pause in between and does not retry a refused one.</li>
 		<li>If the daemon stops halfway, it adds the contact back when it starts again.</li>

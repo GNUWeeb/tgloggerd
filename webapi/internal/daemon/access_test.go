@@ -21,11 +21,13 @@ import (
 )
 
 // fakeAccess is a daemon that takes access reports, or refuses them
-// while down is set.
+// while down is set; with downAfter > 0 it goes down once it has taken
+// that many batches.
 type fakeAccess struct {
-	mu      sync.Mutex
-	batches [][]uint64
-	down    bool
+	mu        sync.Mutex
+	batches   [][]uint64
+	down      bool
+	downAfter int
 }
 
 func (f *fakeAccess) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -35,7 +37,7 @@ func (f *fakeAccess) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&in)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.down {
+	if f.down || f.downAfter > 0 && len(f.batches) >= f.downAfter {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
@@ -92,7 +94,7 @@ func TestAccessReporterBatches(t *testing.T) {
 	}
 }
 
-func TestAccessReporterDropsAndLogsOnce(t *testing.T) {
+func TestAccessReporterKeepsAndLogsOnce(t *testing.T) {
 	f := &fakeAccess{down: true}
 	var log bytes.Buffer
 	a := newReporter(t, f, &log)
@@ -105,17 +107,69 @@ func TestAccessReporterDropsAndLogsOnce(t *testing.T) {
 		t.Errorf("failure logged %d times:\n%s", n, log.String())
 	}
 
-	// Back: the dropped ids are not retried, and recovery is logged.
+	// Back: the ids of the failed flushes are reported with the new
+	// one, and recovery is logged.
 	f.mu.Lock()
 	f.down = false
 	f.mu.Unlock()
 	a.Record(9)
 	a.Flush(context.Background())
-	if got := f.all(); len(got) != 1 || got[0] != 9 {
-		t.Errorf("after recovery reported %v, want [9]", got)
+	if got := f.all(); len(got) != 4 || got[0] != 1 || got[2] != 3 || got[3] != 9 {
+		t.Errorf("after recovery reported %v, want [1 2 3 9]", got)
 	}
 	if !strings.Contains(log.String(), "access reports work again") {
 		t.Errorf("recovery not logged:\n%s", log.String())
+	}
+	a.Flush(context.Background())
+	if len(f.all()) != 4 {
+		t.Error("ids sent twice")
+	}
+}
+
+// A flush that fails part way keeps only the batches not taken.
+func TestAccessReporterKeepsUnsent(t *testing.T) {
+	f := &fakeAccess{downAfter: 1}
+	var log bytes.Buffer
+	a := newReporter(t, f, &log)
+	for id := uint64(1); id <= 2500; id++ {
+		a.Record(id)
+	}
+	a.Flush(context.Background())
+	if len(f.batches) != 1 || len(f.all()) != accessBatch {
+		t.Fatalf("taken before the failure: %d batches, %d ids", len(f.batches), len(f.all()))
+	}
+	if !strings.Contains(log.String(), "kept=1500 dropped=0") {
+		t.Errorf("failure not logged with the kept ids:\n%s", log.String())
+	}
+
+	f.mu.Lock()
+	f.downAfter = 0
+	f.mu.Unlock()
+	a.Flush(context.Background())
+	got := f.all()
+	if len(got) != 2500 || got[0] != 1 || got[2499] != 2500 {
+		t.Fatalf("reported %d ids", len(got))
+	}
+	for i := 1; i < len(got); i++ {
+		if got[i] == got[i-1] {
+			t.Fatalf("id %d reported twice", got[i])
+		}
+	}
+}
+
+// The kept ids stay within accessMaxPending, beside those recorded
+// meanwhile.
+func TestAccessReporterKeepBound(t *testing.T) {
+	a := NewAccessReporter(&Client{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	for id := uint64(1); id < accessMaxPending; id++ {
+		a.ids[id] = struct{}{}
+	}
+	// 5 is pending already; one more fits; the rest do not.
+	if n := a.keep([]uint64{5, 1 << 40, 1<<40 + 1, 1<<40 + 2}); n != 2 {
+		t.Errorf("kept %d, want 2", n)
+	}
+	if len(a.ids) != accessMaxPending {
+		t.Errorf("%d pending, want %d", len(a.ids), accessMaxPending)
 	}
 }
 

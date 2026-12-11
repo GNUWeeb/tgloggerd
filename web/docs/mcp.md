@@ -246,15 +246,39 @@ Groups nest, so `(A OR B) AND NOT C` is expressible — which the flat grammar b
 **Operators:** `=` `!=` `<` `>` `<=` `>=` `contains` `not_contains` `starts_with` `in`
 `between` `is_null` `is_not_null` `match`.
 
-**Guards:** depth 8, 64 nodes, 512-byte values, 100 items in an `in`. A filter arrives
-from a model and may be arbitrarily shaped by accident.
+**Guards:** depth 8, 64 nodes, 512-byte values, 100 items in an `in`, and at most 4
+`match` conditions. A filter arrives from a model and may be arbitrarily shaped by
+accident.
 
 **Dates** accept `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SS`, or an integer unix timestamp;
 `m.date` is a unix BIGINT internally. An unparseable date is an error rather than a silent
 `0`, because `0` is a legitimate stored value and would quietly match those rows.
 
+A plain date (`YYYY-MM-DD`, no time) means that **whole day in UTC**: `=` matches any time
+on it and `!=` none, `<=` and the upper value of `between` include it, `>` starts after it,
+and `>=` and `<` start at its midnight; in an `in` list it stands for its day. So
+`["2026-01-01", "2026-01-31"]` is all of January. A value with a time, or a unix
+timestamp, is the instant it names; for a day in another time zone, give its bounds with
+an offset, e.g. `2026-01-31T23:59:59+07:00`.
+
+**`message_id`** is per chat, so a filter naming it anywhere needs the call's `group_id`;
+without one the call is refused. Across every readable group the ids would name one
+message in each, and the group list times the ids is enough ranges that MySQL gives up on
+them and walks the whole date index instead, up to the statement timeout. To fetch known
+messages, `telegram_get_messages` (a `group_id` and up to 100 ids) is the direct route.
+
 **`match`** is MySQL boolean-mode full text: `+must -exclude "phrase"` all work. Words
 shorter than three characters are ignored by the index (`innodb_ft_min_token_size`).
+
+A `match` value takes at most **10 terms**, a repeated word counting again and a quoted
+phrase once, and at most **2 wildcards** (`word*`), each with at least **3 characters**
+before the `*`; anything more is refused before it reaches MySQL. The reason is cost:
+MySQL does not stop the part of a full-text search that expands wildcard terms at the
+statement timeout, and that part grows with how many words of the index the terms expand
+to, so unbounded terms and short prefix wildcards make a match expensive whatever the time
+limit. The limits keep each match cheap. Terms are counted the way MySQL splits them:
+letters, digits and `_` (and any non-ASCII character) make a word, everything else
+separates words, so `e-mail*` is the wildcard `mail*`.
 
 ### Three timestamps, and why that matters
 
@@ -359,7 +383,9 @@ rather than by a user. The same three caveats apply to `telegram_count_user_mess
 which is the single-user form of the same question.
 
 Both take **`start_date` and `end_date`**, inclusive, in any format the filter grammar
-accepts (`2026-01-01`, `2026-01-01T10:00:00Z`, or a unix timestamp). Omitting them counts
+accepts (`2026-01-01`, `2026-01-01T10:00:00Z`, or a unix timestamp). A plain-date
+`end_date` includes that whole day (UTC), so `start_date` = `end_date` = `2026-01-31` counts
+the 31st, and the answer's `end_date` is that day's last second. Omitting them counts
 **all time**, and the result says so with `"range": "all time"` rather than leaving the
 caller to infer it from two absent fields.
 
@@ -367,6 +393,17 @@ A zero from `telegram_count_user_messages` is ambiguous on its own — unknown u
 group, or a group nobody exposed — so when the group is not on the allowlist it adds a
 `note` saying so. That is not a leak: the caller supplied the id, and the answer is about
 the allowlist, not about whether the group exists.
+
+### Replies
+
+A reply carries `reply_to_message_id` only when it answers a message of its **own** chat,
+so the id can be passed straight back to `telegram_get_messages` with the same `group_id`.
+Telegram also lets a message quote one from another chat, and a message id means
+something only within its chat: emitted alone, the other chat's id would be read as an
+unrelated message of this one. Such a row carries `reply_is_cross_chat: true` instead,
+and neither the other chat nor its message id, matching the anonymous web view above,
+which shows no preview of a cross-chat reply. Both keys follow `reply_to_message_id` in
+`fields`.
 
 ### Link previews
 
@@ -497,6 +534,8 @@ that fails for a readable one (a timeout) fails the whole call with its error.
 The one tool with a **default window rather than all time**: with no dates it covers the
 last 30 days. Word frequency is a snapshot of what is being discussed, and "ever" over a
 decade-old group is both far more expensive and much less useful than "lately".
+`start_date` and `end_date` read as for the counting tools: a plain-date `end_date`
+includes that whole day (UTC).
 
 Counting reads message text, so it scans at most `max_messages` (newest first, default
 50,000) and reports `messages_scanned` and `truncated`. When `truncated` is true the counts

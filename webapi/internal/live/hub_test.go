@@ -35,6 +35,13 @@ type env struct {
 // start runs a Hub against a fake daemon until the test ends.
 func start(t *testing.T, o live.Options) *env {
 	t.Helper()
+	return startFrom(t, o, 0)
+}
+
+// startFrom is start with the Hub's first connection resuming after
+// since (Hub.RunFrom).
+func startFrom(t *testing.T, o live.Options, since uint64) *env {
+	t.Helper()
 	d := livetest.New(t, testKey)
 	dc, err := daemon.New(d.URL, testKey, time.Second)
 	if err != nil {
@@ -48,7 +55,7 @@ func start(t *testing.T, o live.Options) *env {
 	hub := live.NewHub(live.DaemonSource{Client: dc, Log: quiet}, o)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { hub.Run(ctx); close(done) }()
+	go func() { hub.RunFrom(ctx, since); close(done) }()
 	t.Cleanup(func() {
 		cancel()
 		select {
@@ -230,6 +237,41 @@ func TestHubReconnectResumes(t *testing.T) {
 	_, st := subscribe(t, e.hub, 103, all)
 	if st.Kind != live.KindResync {
 		t.Fatalf("old client: %+v", st)
+	}
+}
+
+// A Hub started again resumes the daemon's stream where the one before
+// left it, so a subscriber that saw up to there gets the events of the
+// downtime.
+func TestHubRunFromResumesEarlierRun(t *testing.T) {
+	t.Parallel()
+	e := startFrom(t, live.Options{}, 100)
+	c := e.connect("100", 100)
+	watch, _ := subscribe(t, e.hub, 0, all)
+	c.Send(msg(101, -1))
+	c.Send(msg(102, -2))
+	next(t, watch)
+	next(t, watch)
+	_, st := subscribe(t, e.hub, 100, all)
+	if st.Kind != live.KindHello || st.Seq != 102 || len(st.Replay) != 2 ||
+		st.Replay[0].Seq != 101 || st.Replay[1].Seq != 102 {
+		t.Fatalf("resume at 100: %+v", st)
+	}
+	c.End()
+
+	// A reconnect resumes from the newest seq, not from the first.
+	e.connect("102", 102)
+
+	// A since the daemon no longer knows: it answers a resync.
+	f := startFrom(t, live.Options{}, 100)
+	c = f.d.Accept(t)
+	if c.Since != "100" {
+		t.Fatalf("since=%q", c.Since)
+	}
+	c.Send(live.Event{Seq: 7000, Kind: live.KindResync})
+	until(t, "the hub to be up", f.hub.Up)
+	if _, st = subscribe(t, f.hub, 100, all); st.Kind != live.KindResync || st.Seq != 7000 {
+		t.Fatalf("after the resync: %+v", st)
 	}
 }
 

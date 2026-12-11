@@ -790,6 +790,8 @@ struct TDLib::Impl {
 		int64_t				chat_id = 0;
 		std::string			title;
 		std::string			description;
+		/* Set once a full info gave the description. */
+		bool				description_known = false;
 		std::vector<std::string>	active_usernames;
 		std::vector<std::string>	disabled_usernames;
 		std::vector<std::string>	collectible_usernames;
@@ -821,6 +823,9 @@ struct TDLib::Impl {
 		 * position in telegram_message_files; empty for the main. */
 		std::string	role{};
 		int		position = 0;
+		/* The message's date, or edit date if later; 0 for now
+		 * (see MessageFileLink::date). */
+		int64_t		date = 0;
 	};
 	/*
 	 * Keyed by TDLib file id -- which TDLib DEDUPLICATES by remote id, so
@@ -1477,6 +1482,7 @@ void TDLib::Impl::process_update(td_api::object_ptr<td_api::Object> update)
 				auto &st = group_state_[u.supergroup_id_];
 				st.description =
 					u.supergroup_full_info_->description_;
+				st.description_known = true;
 				if (st.chat_seen)
 					emit_group(u.supergroup_id_);
 				note_group_member_info(
@@ -1519,6 +1525,7 @@ void TDLib::Impl::process_update(td_api::object_ptr<td_api::Object> update)
 				auto &st = group_state_[u.basic_group_id_];
 				st.description =
 					u.basic_group_full_info_->description_;
+				st.description_known = true;
 				/* A basic group's full info lists its members, to
 				 * every member; an empty list means the account
 				 * cannot see them. */
@@ -2981,12 +2988,17 @@ void TDLib::Impl::maybe_download_message_file(const td_api::message &message,
 
 	const char *category = "unknown";
 	std::string file_name;
+	const int64_t used = std::max<int64_t>(message.date_,
+					       message.edit_date_);
 	const td_api::file *f =
 		message_content_file(*message.content_, &category, &file_name);
-	if (f)
-		ingest_message_file(PendingMsgFile{ message.chat_id_,
+	if (f) {
+		PendingMsgFile ref{ message.chat_id_,
 			to_server_msg_id(message.id_), is_group, category,
-			file_name }, *f);
+			file_name };
+		ref.date = used;
+		ingest_message_file(std::move(ref), *f);
+	}
 
 	for (const auto &x : message_extra_files(*message.content_)) {
 		PendingMsgFile ref{ message.chat_id_,
@@ -2994,6 +3006,7 @@ void TDLib::Impl::maybe_download_message_file(const td_api::message &message,
 			x.file_name };
 		ref.role = x.role;
 		ref.position = x.position;
+		ref.date = used;
 		ingest_message_file(std::move(ref), *x.file);
 	}
 }
@@ -3031,6 +3044,7 @@ void TDLib::Impl::ingest_message_file(PendingMsgFile ref,
 					    fid->id };
 			lk.role = ref.role;
 			lk.position = ref.position;
+			lk.date = ref.date;
 			message_file_link_handler_(lk);
 			return;
 		}
@@ -4478,6 +4492,7 @@ void TDLib::Impl::emit_group(int64_t group_id)
 	g.type = st.type;
 	g.title = st.title;
 	g.description = st.description;
+	g.description_known = st.description_known;
 	g.active_usernames = st.active_usernames;
 	g.disabled_usernames = st.disabled_usernames;
 	g.collectible_usernames = st.collectible_usernames;

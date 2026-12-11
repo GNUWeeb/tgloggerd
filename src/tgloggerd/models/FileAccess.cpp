@@ -65,4 +65,32 @@ uint64_t DB::touchFiles(const std::vector<uint64_t> &files_ids)
 	return db_.execute(sql, params);
 }
 
+uint64_t DB::touchFilesAt(const std::vector<std::pair<uint64_t, int64_t>> &uses)
+{
+	if (uses.empty())
+		return 0;
+
+	/*
+	 * One statement for the batch, joined to a row constructor. The
+	 * value only ever rises, never past now, and the hour's slack is
+	 * the same as touchFiles': the eviction order cannot tell an hour
+	 * apart, and a file linked over and over costs no write.
+	 */
+	std::string sql =
+		"UPDATE telegram_files f JOIN (VALUES ";
+	std::vector<mysql::Param> params;
+	params.reserve(uses.size() * 2);
+	for (size_t i = 0; i < uses.size(); i++) {
+		sql += i ? ",ROW(?,?)" : "ROW(?,?)";
+		params.emplace_back(uses[i].first);
+		params.emplace_back(uses[i].second);
+	}
+	sql += ") AS v (id, ts) ON f.id = v.id"
+	       " SET f.accessed_at = LEAST(FROM_UNIXTIME(v.ts), NOW()),"
+	       " f.updated_at = f.updated_at"
+	       " WHERE f.accessed_at <"
+	       " LEAST(FROM_UNIXTIME(v.ts), NOW()) - INTERVAL 1 HOUR";
+	return db_.execute(sql, params);
+}
+
 } /* namespace tgloggerd */

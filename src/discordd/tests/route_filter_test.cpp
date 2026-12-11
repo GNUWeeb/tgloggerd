@@ -68,6 +68,23 @@ int main(void)
 	check_voice("", false, 2.5, FWD_DOCUMENT);
 	check_voice("image/png", true, 0, FWD_PHOTO);
 
+	printf("the forwarder's own posts\n");
+	{
+		const std::set<uint64_t> ours = { 111, 222 };
+		auto echo = [&](uint64_t webhook) {
+			gwdiscord::Message m;
+			m.webhook_id = webhook;
+			return is_forwarder_echo(m, ours);
+		};
+		const bool ok = echo(222) && !echo(333) && !echo(0) &&
+				!is_forwarder_echo(gwdiscord::Message{}, {});
+		printf("  %s: a forwarder webhook's post is an echo; another"
+		       " webhook's, or a user's, is not\n",
+		       ok ? "ok:  " : "FAIL:");
+		if (!ok)
+			g_failures++;
+	}
+
 	if (g_failures) {
 		printf("%d check(s) failed\n", g_failures);
 		return 1;

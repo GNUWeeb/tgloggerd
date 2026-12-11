@@ -261,10 +261,11 @@ func TestSearchUsers(t *testing.T) {
 		}
 	}
 
-	// Sorting, and the parameters read as Drogon reads them.
+	// Sorting, and the parameters read as Drogon reads them; ties in
+	// the sort's direction, by id.
 	b = e.ok("superadmin", search("users", "", "sort", "msg_count", "order", "ASC", "limit", "2"))
 	if b["sort"] != "msg_count" || b["order"] != "asc" || len(rows(b)) != 2 ||
-		num(rows(b)[0].([]any)[1]) != 9299100001 {
+		num(rows(b)[0].([]any)[1]) != 9299000005 {
 		t.Errorf("sorted: %v %v %v", b["sort"], b["order"], rows(b))
 	}
 	b = e.ok("superadmin", search("users", "", "sort", "bio", "limit", "abc", "offset", "-5"))

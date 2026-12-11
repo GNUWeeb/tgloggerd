@@ -155,7 +155,7 @@ type Field struct {
 	// of the table. nil counts through the WHERE.
 	Count func(sc scope.Scope, vals []string) (string, []any)
 	// Ordered fields have an index that reads the rows in the field's
-	// descending order, the id breaking ties (its index holds the
+	// order, either way, the id breaking ties (its index holds the
 	// primary key), so a page sorted by one can stop at its last row
 	// (drivenHint).
 	Ordered bool
@@ -169,6 +169,11 @@ type Field struct {
 	// name stands for "" where it may be the logging account's
 	// address-book label (ownOnly).
 	Limited string
+	// NullAs is the value a NULL Expr compares as ("" = none): a
+	// comparison then holds for a NULL row when it holds for NullAs,
+	// as it did through COALESCE(Expr, NullAs), while Expr stays a bare
+	// column whose index a condition can seek and a sort can read.
+	NullAs string
 	// Match is the column list of a "matches" condition, the
 	// FULLTEXT index's columns; "" is Expr. A text field whose Expr
 	// wraps its column (COALESCE) names the column itself here.
@@ -630,7 +635,16 @@ func (e *Entity) chain(sc scope.Scope, conds []Cond, internal bool, exists *int,
 			if rhs == "" {
 				rhs = "?"
 			}
-			where.WriteString(f.Expr + " " + sqlTok + " " + rhs + ")")
+			where.WriteString(f.Expr + " " + sqlTok + " " + rhs)
+			if f.NullAs != "" {
+				// The constant comparison folds away when the value
+				// is bound, leaving the bare column's condition, or
+				// it with IS NULL.
+				where.WriteString(" OR " + f.Expr + " IS NULL AND " + f.NullAs + " " +
+					sqlTok + " " + rhs)
+				binds = append(binds, val)
+			}
+			where.WriteString(")")
 		default:
 			if *exists++; *exists > MaxExists {
 				return "", nil, refuse("too many history conditions (max %d)", MaxExists)
@@ -704,7 +718,13 @@ func inList(f *Field, c Cond) (string, []any, error) {
 		}
 		ph[i], binds[i] = rhs, v
 	}
-	return f.Expr + " IN (" + strings.Join(ph, ", ") + ")", binds, nil
+	in := " IN (" + strings.Join(ph, ", ") + ")"
+	if f.NullAs != "" {
+		// As a column comparison does (Field.NullAs).
+		return f.Expr + in + " OR " + f.Expr + " IS NULL AND " + f.NullAs + in,
+			append(binds, binds...), nil
+	}
+	return f.Expr + in, binds, nil
 }
 
 // chatBound refuses a search that uses a NeedsChat field without a
@@ -864,15 +884,18 @@ func (e *Entity) build(sc scope.Scope, req SearchRequest) (*built, error) {
 	b.offset = min(max(req.Offset, 0), MaxOffset)
 
 	// Stable paging: ties broken on the unique id, except for a
-	// relevance sort, whose index scan a second key would defeat.
+	// relevance sort, whose index scan a second key would defeat. The
+	// id runs in the sort's direction, as a field's index holds it
+	// (the primary key after the field), so the index gives the order
+	// either way; a tie broken against the direction would have every
+	// row sorted.
 	tiebreak := ""
 	if sortExpr != e.idCol && b.orderBind == nil {
-		tiebreak = ", " + e.idCol + " DESC"
+		tiebreak = ", " + e.idCol + " " + b.order
 	}
 	// The id's own order needs no tiebreak and an index gives it either
-	// way; another field's index gives it descending only, as the
-	// tiebreak is.
-	driven := sortExpr == e.idCol || (ordered && b.order == "DESC")
+	// way; so does an ordered field's index, read forward or backward.
+	driven := sortExpr == e.idCol || ordered
 	driven = driven && b.orderBind == nil && b.offset+b.limit <= drivenRows
 	pageWhere, countWhere := where, strings.ReplaceAll(where, drivenHint+" ", "")
 	if !driven {
@@ -916,6 +939,20 @@ func (e *Entity) build(sc scope.Scope, req SearchRequest) (*built, error) {
 	b.pageSQL = hint + sel + " FROM " + e.from + whereClause + " ORDER BY " + sortExpr +
 		" " + b.order + tiebreak + " LIMIT " + strconv.Itoa(b.limit) +
 		" OFFSET " + strconv.Itoa(b.offset)
+	if e.pageTable != "" && b.orderBind == nil && len(req.rank) == 0 {
+		// Find the page's ids in the bare table first, by its index
+		// alone, and only then join and read those rows. Skipping a
+		// deep offset in the joined statement does every join for
+		// each skipped row, and past a fraction of the table the
+		// optimizer gives up the index for a scan and sort of it all.
+		// The joins are one-to-one on primary keys, so the rows and
+		// their order are the same.
+		b.pageSQL = hint + sel + " FROM " + e.from + " JOIN (" + inner + e.idCol +
+			" AS page_id FROM " + e.pageTable + whereClause + " ORDER BY " + sortExpr + " " +
+			b.order + tiebreak + " LIMIT " + strconv.Itoa(b.limit) + " OFFSET " +
+			strconv.Itoa(b.offset) + ") page ON page.page_id = " + e.idCol +
+			" ORDER BY " + sortExpr + " " + b.order + tiebreak
+	}
 	if e == Users {
 		if t, _ := userTotal(sc, nil); t != "u.msg_count" && b.orderBind == nil {
 			// The scope's totals have no index to sort by, so the rows
