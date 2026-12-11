@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+/*
+ * Copyright (C) 2026 Alviro Iskandar Setiawan <alviro.iskandar@gnuweeb.org>
+ */
+/*
+ * group_user_upsert_db_test -- what DB::upsertGroup and DB::upsertUser
+ * write when nothing, or only part, of what they are given is new. Against
+ * a MySQL with every migration applied. It writes rows under ids no real
+ * chat or user has and deletes them after; run it only against a
+ * throwaway database:
+ *
+ *   TGL_TEST_MYSQL_HOST=127.0.0.1 TGL_TEST_MYSQL_PORT=3306
+ *   TGL_TEST_MYSQL_USER=root TGL_TEST_MYSQL_PASSWORD=...
+ *   TGL_TEST_MYSQL_DB=tgloggerd build/group_user_upsert_db_test
+ *
+ * Without TGL_TEST_MYSQL_HOST it does nothing and exits 77 (skipped).
+ */
+#include <tgloggerd/DB.hpp>
+
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+using namespace tgloggerd;
+
+static int g_failures;
+
+#define CHECK(cond, what)                                                     \
+	do {                                                                  \
+		if (!(cond)) {                                                \
+			printf("  FAIL: %s\n", (what));                       \
+			g_failures++;                                         \
+		} else {                                                      \
+			printf("  ok:   %s\n", (what));                       \
+		}                                                             \
+	} while (0)
+
+/* Ids no real chat or user has. */
+static const int64_t kGroup = -4242031;
+static const int64_t kGroup2 = -4242032;
+
+static std::string env(const char *k, const char *def = "")
+{
+	const char *v = std::getenv(k);
+	return v ? v : def;
+}
+
+static void cleanup(mysql::Database &raw)
+{
+	for (int64_t g : { kGroup, kGroup2 }) {
+		raw.execute("DELETE FROM telegram_group_hist_description"
+			    " WHERE group_id = ?", { g });
+		raw.execute("DELETE FROM telegram_group_hist_title"
+			    " WHERE group_id = ?", { g });
+		raw.execute("DELETE FROM `telegram_groups` WHERE id = ?", { g });
+	}
+}
+
+static models::Group group(int64_t id, const std::string &desc, bool known)
+{
+	models::Group g;
+	g.id = id;
+	g.type = models::GroupType::Supergroup;
+	g.title = "upsert test";
+	g.description = desc;
+	g.description_known = known;
+	return g;
+}
+
+static std::string one(mysql::Database &raw, const std::string &sql,
+		       int64_t id)
+{
+	auto r = raw.query(sql, { id });
+	return r.empty() ? "(none)" : r[0][0].value_or("NULL");
+}
+
+static void descriptions(DB &db, mysql::Database &raw)
+{
+	printf("a group's description:\n");
+	const std::string desc_sql =
+		"SELECT description FROM `telegram_groups` WHERE id = ?";
+	const std::string upd_sql =
+		"SELECT updated_at FROM `telegram_groups` WHERE id = ?";
+	const std::string hist_sql =
+		"SELECT COUNT(*) FROM telegram_group_hist_description"
+		" WHERE group_id = ?";
+
+	db.upsertGroup(group(kGroup, "About us", true));
+	CHECK(one(raw, desc_sql, kGroup) == "About us",
+	      "a known description is stored");
+	raw.execute("UPDATE `telegram_groups` SET updated_at ="
+		    " '2026-01-01 00:00:00' WHERE id = ?", { kGroup });
+	const std::string hist = one(raw, hist_sql, kGroup);
+
+	db.upsertGroup(group(kGroup, "", false));
+	CHECK(one(raw, desc_sql, kGroup) == "About us",
+	      "one not known yet (no full info) keeps the stored text");
+	CHECK(one(raw, upd_sql, kGroup) == "2026-01-01 00:00:00",
+	      "and changes nothing in the row");
+	CHECK(one(raw, hist_sql, kGroup) == hist, "nor in the history");
+
+	db.upsertGroup(group(kGroup, "", true));
+	CHECK(one(raw, desc_sql, kGroup).empty(),
+	      "a known empty description clears it");
+
+	db.upsertGroup(group(kGroup2, "", false));
+	CHECK(one(raw, desc_sql, kGroup2).empty(),
+	      "a new group with none known yet gets ''");
+}
+
+int main(void)
+{
+	if (env("TGL_TEST_MYSQL_HOST").empty()) {
+		printf("TGL_TEST_MYSQL_HOST unset: skipped\n");
+		return 77;
+	}
+	mysql::Config cfg;
+	cfg.host = env("TGL_TEST_MYSQL_HOST");
+	cfg.port = (uint16_t)std::atoi(env("TGL_TEST_MYSQL_PORT", "3306").c_str());
+	cfg.user = env("TGL_TEST_MYSQL_USER", "root");
+	cfg.password = env("TGL_TEST_MYSQL_PASSWORD");
+	cfg.database = env("TGL_TEST_MYSQL_DB", "tgloggerd");
+	cfg.pool_size = 2;
+	DB db(cfg);
+	mysql::Database raw(cfg);
+	cleanup(raw);
+
+	descriptions(db, raw);
+
+	cleanup(raw);
+	if (g_failures) {
+		printf("%d check(s) failed\n", g_failures);
+		return 1;
+	}
+	printf("all checks passed\n");
+	return 0;
+}

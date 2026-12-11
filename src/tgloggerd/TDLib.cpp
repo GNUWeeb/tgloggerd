@@ -790,6 +790,8 @@ struct TDLib::Impl {
 		int64_t				chat_id = 0;
 		std::string			title;
 		std::string			description;
+		/* Set once a full info gave the description. */
+		bool				description_known = false;
 		std::vector<std::string>	active_usernames;
 		std::vector<std::string>	disabled_usernames;
 		std::vector<std::string>	collectible_usernames;
@@ -1477,6 +1479,7 @@ void TDLib::Impl::process_update(td_api::object_ptr<td_api::Object> update)
 				auto &st = group_state_[u.supergroup_id_];
 				st.description =
 					u.supergroup_full_info_->description_;
+				st.description_known = true;
 				if (st.chat_seen)
 					emit_group(u.supergroup_id_);
 				note_group_member_info(
@@ -1519,6 +1522,7 @@ void TDLib::Impl::process_update(td_api::object_ptr<td_api::Object> update)
 				auto &st = group_state_[u.basic_group_id_];
 				st.description =
 					u.basic_group_full_info_->description_;
+				st.description_known = true;
 				/* A basic group's full info lists its members, to
 				 * every member; an empty list means the account
 				 * cannot see them. */
@@ -4478,6 +4482,7 @@ void TDLib::Impl::emit_group(int64_t group_id)
 	g.type = st.type;
 	g.title = st.title;
 	g.description = st.description;
+	g.description_known = st.description_known;
 	g.active_usernames = st.active_usernames;
 	g.disabled_usernames = st.disabled_usernames;
 	g.collectible_usernames = st.collectible_usernames;

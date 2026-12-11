@@ -42,11 +42,24 @@ void DB::upsertGroup(const models::Group &g)
 			"SELECT title, description FROM `telegram_groups` WHERE id = ?",
 			{ (int64_t)g.id });
 
+		/*
+		 * A description not known yet (the full info has not come)
+		 * keeps the stored one: writing '' would blank it until the
+		 * full info arrives, and each blank and restore leaves two
+		 * entries in the description's FULLTEXT index. The stored
+		 * value is rewritten as it is, which changes nothing. A new
+		 * row gets '' until then. upsertGroup runs on the serial
+		 * worker only, so the value read above is still current.
+		 */
+		std::string desc = g.description;
+		if (!g.description_known)
+			desc = old.empty() ? std::string()
+					   : old[0][1].value_or("");
 		tx.execute(sql, {
 			(int64_t)g.id,
 			std::string(group_type_to_string(g.type)),
 			g.title,
-			g.description,
+			desc,
 		});
 
 		if (old.empty()) {
@@ -72,8 +85,10 @@ void DB::upsertGroup(const models::Group &g)
 		 * arrives with full info after the row already exists -- is
 		 * captured instead of a run of blank rows.
 		 */
-		recordTextHistory(tx, "telegram_group_hist_description", "group_id",
-				  "description", g.id, g.description);
+		if (g.description_known)
+			recordTextHistory(tx, "telegram_group_hist_description",
+					  "group_id", "description", g.id,
+					  g.description);
 
 		syncGroupUsernames(tx, g);
 	});
