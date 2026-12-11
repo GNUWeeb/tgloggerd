@@ -46,7 +46,7 @@ export function LookupName({ id, name, contactName, onClose }: { id: number; nam
 					<p>Telegram shows the logging account this user as it saved the contact{contactName ? <>, <b>{contactName}</b></> : ''}, not by the name they set. To read that name, the account removes <b>{name}</b> from its contacts, reads the name Telegram then reports, and adds the contact back exactly as it was.</p>
 					<p>Before you go ahead:</p>
 					<ul className="a-bullets">
-						<li>The user can briefly see a change: the mutual-contact status, and the account's phone number if it shares it with them.</li>
+						<li>The user can briefly see a change: the mutual-contact status, and, if the account shows its phone number to contacts only, the number. Who can see the account's phone number is otherwise left as it was.</li>
 						<li>Settings Telegram does not expose, such as a custom photo set for the contact, are not restored.</li>
 						<li>Only one lookup runs at a time, a few minutes apart.</li>
 					</ul>
