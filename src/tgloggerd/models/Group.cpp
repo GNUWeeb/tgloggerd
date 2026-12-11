@@ -223,6 +223,13 @@ void DB::syncGroupUsernames(mysql::Transaction &tx, const models::Group &g)
 		" kind = new.kind,"
 		" position = new.position, is_collectible = new.is_collectible";
 	for (auto &n : new_list) {
+		/* Only what the diff above found new or changed, as for
+		 * users (syncUsernames). */
+		auto it = old_map.find(n.first);
+		if (it != old_map.end() && it->second.kind == n.second.kind &&
+		    it->second.position == n.second.position &&
+		    it->second.collectible == n.second.collectible)
+			continue;
 		tx.execute(ins, { (int64_t)g.id, n.first, n.second.kind,
 				  (int64_t)n.second.position,
 				  (int64_t)(n.second.collectible ? 1 : 0) });

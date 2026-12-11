@@ -94,7 +94,8 @@ void DB::syncGroupAdmins(const models::GroupAdminList &list)
 	db_.transaction([&](mysql::Transaction &tx) {
 		/*
 		 * Current stored admins. Column order: user_id, status,
-		 * custom_title, then the 17 rights (indices 3..19).
+		 * custom_title, then the 17 rights (indices 3..19), then
+		 * inviter_user_id and joined_date (20, 21).
 		 */
 		auto old_rows = tx.query(
 			"SELECT user_id, status, custom_title,"
@@ -103,7 +104,8 @@ void DB::syncGroupAdmins(const models::GroupAdminList &list)
 			" can_restrict_members, can_pin_messages, can_manage_topics,"
 			" can_promote_members, can_manage_video_chats, can_post_stories,"
 			" can_edit_stories, can_delete_stories, can_manage_direct_messages,"
-			" can_manage_tags, is_anonymous"
+			" can_manage_tags, is_anonymous,"
+			" inviter_user_id, joined_date"
 			" FROM telegram_group_admins WHERE group_id = ?",
 			{ gid });
 
@@ -143,6 +145,26 @@ void DB::syncGroupAdmins(const models::GroupAdminList &list)
 			 * micro-optimization, it stops GCC's -Wmaybe-uninitialized
 			 * false positive on moving the std::string variant
 			 * elements during a growth that now cannot happen. */
+			/*
+			 * The inviter and join date have no history, but the
+			 * row stores them: a change there is still written.
+			 * An admin with nothing changed is not: the upsert
+			 * would write nothing, yet still insert and roll back
+			 * a row, flushing redo and burning an id, for every
+			 * admin of every group at every poll.
+			 */
+			bool row_changed = changed;
+			if (!is_new && !changed) {
+				const mysql::Row &old = *it->second;
+				row_changed =
+					old[20].value_or("0") !=
+						std::to_string(a.inviter_user_id) ||
+					old[21].value_or("0") !=
+						std::to_string(a.joined_date);
+			}
+			if (!is_new && !row_changed)
+				continue;
+
 			std::vector<mysql::Param> up;
 			up.reserve(6 + 17);
 			up.push_back(gid);

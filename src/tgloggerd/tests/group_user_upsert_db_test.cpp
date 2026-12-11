@@ -53,6 +53,13 @@ static std::string env(const char *k, const char *def = "")
 
 static void cleanup(mysql::Database &raw)
 {
+	/* Admins first: they reference both the group and the user. */
+	for (int64_t g : { kGroup, kGroup2 }) {
+		raw.execute("DELETE FROM telegram_group_admin_hist"
+			    " WHERE group_id = ?", { g });
+		raw.execute("DELETE FROM telegram_group_admins"
+			    " WHERE group_id = ?", { g });
+	}
 	for (int64_t u : { kUser, kUser2, kUser3 }) {
 		raw.execute("DELETE FROM telegram_user_extra_info"
 			    " WHERE user_id = ?", { u });
@@ -66,6 +73,8 @@ static void cleanup(mysql::Database &raw)
 	}
 	raw.execute("DELETE FROM telegram_user_usernames WHERE username = ?",
 		    { std::string(kName) });
+	raw.execute("DELETE FROM telegram_user_usernames WHERE username"
+		    " LIKE '9upsertTest%'");
 	raw.execute("DELETE FROM telegram_group_hist_usernames_events"
 		    " WHERE group_id = ?", { kGroup });
 	raw.execute("DELETE FROM telegram_group_usernames WHERE username = ?",
@@ -194,6 +203,69 @@ static void usernames(DB &db, mysql::Database &raw)
 	      "the row takes the new spelling");
 }
 
+/* Write operations on @table so far: inserts (attempts included, as an
+ * upsert hitting a duplicate key counts), updates and deletes. */
+static long long writes(mysql::Database &raw, const char *table)
+{
+	auto r = raw.query("SELECT COUNT_WRITE"
+			   " FROM performance_schema.table_io_waits_summary_by_table"
+			   " WHERE OBJECT_SCHEMA = DATABASE() AND OBJECT_NAME = ?",
+			   { std::string(table) });
+	return r.empty() ? -1 : std::stoll(r[0][0].value_or("-1"));
+}
+
+static void unchanged_syncs(DB &db, mysql::Database &raw)
+{
+	printf("an unchanged resync of usernames and admins:\n");
+	models::User u = user(kUser, "9upsertTestSteady_user00000001");
+	u.disabled_usernames = { "9upsertTestSteady_user00000002" };
+	db.upsertUser(u);
+	long long w = writes(raw, "telegram_user_usernames");
+	db.upsertUser(u);
+	db.upsertUser(u);
+	CHECK(writes(raw, "telegram_user_usernames") == w,
+	      "a user's usernames are not written again");
+	std::swap(u.active_usernames, u.disabled_usernames);
+	db.upsertUser(u);
+	CHECK(writes(raw, "telegram_user_usernames") > w,
+	      "but are when their kinds change");
+
+	models::Group g = group(kGroup, "", false);
+	g.active_usernames = { "9upsertTestSteady_group0000001" };
+	db.upsertGroup(g);
+	w = writes(raw, "telegram_group_usernames");
+	db.upsertGroup(g);
+	CHECK(writes(raw, "telegram_group_usernames") == w,
+	      "nor a group's");
+	raw.execute("DELETE FROM telegram_group_usernames WHERE username = ?",
+		    { std::string("9upsertTestSteady_group0000001") });
+
+	models::GroupAdminList al;
+	al.group_id = kGroup;
+	models::GroupAdmin a;
+	a.user_id = kUser;
+	a.can_pin_messages = true;
+	a.joined_date = 1700000000;
+	al.admins = { a };
+	db.syncGroupAdmins(al);
+	const std::string hist = one(raw, "SELECT COUNT(*) FROM"
+				     " telegram_group_admin_hist WHERE group_id = ?",
+				     kGroup);
+	w = writes(raw, "telegram_group_admins");
+	db.syncGroupAdmins(al);
+	db.syncGroupAdmins(al);
+	CHECK(writes(raw, "telegram_group_admins") == w,
+	      "an unchanged admin is not written again");
+	al.admins[0].joined_date = 1700000099;
+	db.syncGroupAdmins(al);
+	CHECK(one(raw, "SELECT joined_date FROM telegram_group_admins"
+		       " WHERE group_id = ?", kGroup) == "1700000099",
+	      "a new join date alone is still written");
+	CHECK(one(raw, "SELECT COUNT(*) FROM telegram_group_admin_hist"
+		       " WHERE group_id = ?", kGroup) == hist,
+	      "without a history row, as before");
+}
+
 /* Rows inserted plus deleted in telegram_user_extra_info so far. */
 static long long extra_writes(mysql::Database &raw)
 {
@@ -267,6 +339,7 @@ int main(void)
 	descriptions(db, raw);
 	usernames(db, raw);
 	extra_info(db, raw);
+	unchanged_syncs(db, raw);
 
 	cleanup(raw);
 	if (g_failures) {
