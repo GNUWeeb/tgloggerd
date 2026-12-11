@@ -85,7 +85,8 @@ func propLimit(desc string) map[string]any {
 	return map[string]any{"type": "integer", "description": desc}
 }
 
-// dateRange is an optional inclusive start/end on m.date.
+// dateRange is an optional inclusive start/end on m.date; a plain-date
+// end is the last second of its day (parseEndDate).
 type dateRange struct {
 	sql              string
 	binds            []any
@@ -119,7 +120,7 @@ func parseDateRange(args map[string]any, defaultStart int64) (dateRange, error) 
 		d.start, d.hasStart = defaultStart, true
 	}
 	if v, ok := args["end_date"]; ok && v != nil {
-		e, err := parseDate(v)
+		e, err := parseEndDate(v)
 		if err != nil {
 			return d, err
 		}

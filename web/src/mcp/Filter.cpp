@@ -56,8 +56,10 @@ std::string likeEscape(const std::string &s)
  * legitimate stored value (some messages genuinely have date = 0) and would
  * quietly match them.
  */
-std::string toUnixSeconds(const nlohmann::json &v)
+std::string toUnixSeconds(const nlohmann::json &v, bool *dayOnly = nullptr)
 {
+	if (dayOnly)
+		*dayOnly = false;
 	if (v.is_number_integer())
 		return std::to_string(v.get<long long>());
 
@@ -85,8 +87,12 @@ std::string toUnixSeconds(const nlohmann::json &v)
 	const char *p = strptime(s.c_str(), "%Y-%m-%dT%H:%M:%S", &tm_v);
 	if (!p)
 		p = strptime(s.c_str(), "%Y-%m-%d %H:%M:%S", &tm_v);
-	if (!p)
+	if (!p) {
 		p = strptime(s.c_str(), "%Y-%m-%d", &tm_v);
+		/* A plain date names a whole day; see endOfDay(). */
+		if (p && dayOnly)
+			*dayOnly = true;
+	}
 	if (!p)
 		fail("could not parse date \"" + s +
 		     "\"; use YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ");
@@ -136,9 +142,29 @@ std::string toUnixSeconds(const nlohmann::json &v)
 	return std::to_string((long long)t);
 }
 
-/* Turn one JSON value into the string that will be bound. */
-std::string bindValue(const Field &f, const nlohmann::json &v)
+/*
+ * A plain date (YYYY-MM-DD, no time) names a whole day, and a caller writing
+ * "2026-01-01 to 2026-01-31" means to include the 31st. Parsed alone it is
+ * that day's midnight, so as an upper bound it is moved to the day's last
+ * second: every column it is compared with has second precision, and UTC
+ * (or the fixed offset given) has no DST, so a day is always 86400 seconds.
+ */
+constexpr long long DAY_LAST = 86399;
+
+std::string endOfDay(const std::string &start)
 {
+	return std::to_string(strtoll(start.c_str(), nullptr, 10) + DAY_LAST);
+}
+
+/*
+ * Turn one JSON value into the string that will be bound. For a date field,
+ * *dayOnly says whether it was a plain date.
+ */
+std::string bindValue(const Field &f, const nlohmann::json &v,
+		      bool *dayOnly = nullptr)
+{
+	if (dayOnly)
+		*dayOnly = false;
 	if (v.is_null())
 		fail("field \"" + std::string(f.key) + "\" needs a value");
 	if (v.is_object() || v.is_array())
@@ -147,7 +173,7 @@ std::string bindValue(const Field &f, const nlohmann::json &v)
 
 	switch (f.type) {
 	case FType::DateTs:
-		return toUnixSeconds(v);
+		return toUnixSeconds(v, dayOnly);
 	case FType::Int: {
 		if (v.is_number_integer())
 			return std::to_string(v.get<long long>());
@@ -320,22 +346,47 @@ std::string compileLeaf(Ctx &ctx, const nlohmann::json &node)
 		if (v.size() > MAX_IN_ITEMS)
 			fail("\"in\" accepts at most " +
 			     std::to_string(MAX_IN_ITEMS) + " values");
-		std::string out = "(" + expr + " IN (";
-		for (size_t i = 0; i < v.size(); i++) {
-			if (i)
-				out += ", ";
-			out += ph;
-			ctx.binds.push_back(bindValue(*f, v[i]));
+		std::vector<std::string> vals;
+		std::vector<bool> days;
+		bool anyDay = false;
+		for (const auto &e : v) {
+			bool day = false;
+			vals.push_back(bindValue(*f, e, &day));
+			days.push_back(day);
+			anyDay = anyDay || day;
 		}
-		out += "))";
+		/* A plain date is its whole day, so the list becomes ORed
+		 * day ranges; without one it stays a plain IN. */
+		std::string out = anyDay ? "(" : "(" + expr + " IN (";
+		for (size_t i = 0; i < vals.size(); i++) {
+			if (!anyDay) {
+				out += i ? ", " + ph : ph;
+				ctx.binds.push_back(vals[i]);
+				continue;
+			}
+			if (i)
+				out += " OR ";
+			if (days[i]) {
+				out += "(" + expr + " BETWEEN " + ph + " AND " +
+				       ph + ")";
+				ctx.binds.push_back(vals[i]);
+				ctx.binds.push_back(endOfDay(vals[i]));
+			} else {
+				out += "(" + expr + " = " + ph + ")";
+				ctx.binds.push_back(vals[i]);
+			}
+		}
+		out += anyDay ? ")" : "))";
 		return out;
 	}
 
 	if (op == "between") {
 		if (!v.is_array() || v.size() != 2)
 			fail("\"between\" needs an array of exactly two values");
+		bool day = false;
 		ctx.binds.push_back(bindValue(*f, v[0]));
-		ctx.binds.push_back(bindValue(*f, v[1]));
+		const std::string hi = bindValue(*f, v[1], &day);
+		ctx.binds.push_back(day ? endOfDay(hi) : hi);
 		return "(" + expr + " BETWEEN " + ph + " AND " + ph + ")";
 	}
 
@@ -347,10 +398,26 @@ std::string compileLeaf(Ctx &ctx, const nlohmann::json &node)
 		{ ">", ">" },   { "<=", "<=" }, { ">=", ">=" },
 	};
 	for (const auto &c : kCmp) {
-		if (op == c.op) {
-			ctx.binds.push_back(bindValue(*f, v));
+		if (op != c.op)
+			continue;
+		bool day = false;
+		const std::string b = bindValue(*f, v, &day);
+		if (!day) {
+			ctx.binds.push_back(b);
 			return "(" + expr + " " + c.sql + " " + ph + ")";
 		}
+		/*
+		 * A plain date: = and != take the whole day, <= and > its
+		 * last second; >= and < keep its midnight, already right.
+		 */
+		if (op == "=" || op == "!=") {
+			ctx.binds.push_back(b);
+			ctx.binds.push_back(endOfDay(b));
+			return "(" + expr + (op == "=" ? " BETWEEN " : " NOT BETWEEN ") +
+			       ph + " AND " + ph + ")";
+		}
+		ctx.binds.push_back(op == "<=" || op == ">" ? endOfDay(b) : b);
+		return "(" + expr + " " + c.sql + " " + ph + ")";
 	}
 
 	if (op == "contains" || op == "not_contains" || op == "starts_with") {
@@ -423,6 +490,13 @@ std::string compileNode(Ctx &ctx, const nlohmann::json &node, int depth)
 long long parseDate(const nlohmann::json &v)
 {
 	return strtoll(toUnixSeconds(v).c_str(), nullptr, 10);
+}
+
+long long parseEndDate(const nlohmann::json &v)
+{
+	bool day = false;
+	const std::string s = toUnixSeconds(v, &day);
+	return strtoll((day ? endOfDay(s) : s).c_str(), nullptr, 10);
 }
 
 const Field *Schema::find(const std::string &key) const

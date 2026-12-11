@@ -965,7 +965,9 @@ var dateBoundProps = map[string]string{
 		"date. YYYY-MM-DD or a unix " +
 		"timestamp. Omit for all time.",
 	"end_date": "Only count messages on or before " +
-		"this date. Omit for all time.",
+		"this date; a plain YYYY-MM-DD " +
+		"includes that whole day (UTC). " +
+		"Omit for all time.",
 }
 
 func (t *telegram) listGroupSendersTool() Tool {
@@ -1278,7 +1280,9 @@ func (t *telegram) popularWordsTool() Tool {
 			"limit":    propLimit("How many words to return. 1-200, default 50."),
 			"start_date": map[string]any{"description": "Window start. YYYY-MM-DD or a unix " +
 				"timestamp. Default: 30 days ago."},
-			"end_date": map[string]any{"description": "Window end. Default: now."},
+			"end_date": map[string]any{"description": "Window end, inclusive; a plain " +
+				"YYYY-MM-DD includes that whole day " +
+				"(UTC). Default: now."},
 			"min_length": map[string]any{
 				"type": "integer",
 				"description": "Ignore words shorter than this. " +
@@ -1372,6 +1376,10 @@ func (t *telegram) searchMessagesTool() Tool {
 			"\nOperators: =, !=, <, >, <=, >=, contains, " +
 			"not_contains, starts_with, in, between, is_null, " +
 			"is_not_null, match.\n\n" +
+			"A plain date (YYYY-MM-DD) is that whole day in UTC: = " +
+			"matches any time on it, <= and between include it, > " +
+			"starts after it. Give a time with an offset " +
+			"(2026-01-31T23:59:59+07:00) for a day elsewhere.\n\n" +
 			"Example -- messages mentioning \"kernel\" in either of " +
 			"two groups, excluding photos:\n" +
 			"{\"and\":[{\"field\":\"text\",\"op\":\"match\"," +
@@ -1393,7 +1401,7 @@ func (t *telegram) searchMessagesTool() Tool {
 			"(include_history: true).\n\n" +
 			"Example -- everything edited in one week, cheapest form:\n" +
 			"{\"filter\":{\"field\":\"edit_date\",\"op\":\"between\"," +
-			"\"value\":[\"2026-01-01\",\"2026-01-08\"]}," +
+			"\"value\":[\"2026-01-01\",\"2026-01-07\"]}," +
 			"\"order_by\":\"edit_date\",\"limit\":200," +
 			"\"fields\":[\"message_id\",\"sender_username\"," +
 			"\"edit_date\",\"previous_version_count\"]," +
@@ -1589,7 +1597,7 @@ func (t *telegram) getMessagesTool() Tool {
 			"and what changed\":\n" +
 			"  1. telegram_search_messages with filter {\"field\":" +
 			"\"edit_date\",\"op\":\"between\",\"value\":[\"2026-01-01\"," +
-			"\"2026-01-08\"]}, order_by edit_date, " +
+			"\"2026-01-07\"]}, order_by edit_date, " +
 			"fields [\"message_id\",\"previous_version_count\"]\n" +
 			"  2. telegram_get_messages with those message_ids and " +
 			"include_history: true\n\n" +

@@ -301,7 +301,9 @@ Json propLimit(const char *desc = "1-200, default 50.")
  *
  * Absent bounds mean "all time" rather than a default window, except where a
  * tool documents otherwise. Both bounds are inclusive, which is what a caller
- * writing "2026-01-01 to 2026-01-31" means.
+ * writing "2026-01-01 to 2026-01-31" means: a plain-date end_date is the last
+ * second of its day (flt::parseEndDate), so the 31st counts, and a start_date
+ * equal to it is a one-day window.
  */
 struct DateRange {
 	std::string sql;   /* "" when unbounded */
@@ -336,7 +338,7 @@ DateRange dateRange(const Json &args, long long defaultStart = 0)
 		dr.hasStart = true;
 	}
 	if (args.contains("end_date") && !args["end_date"].is_null()) {
-		dr.end = flt::parseDate(args["end_date"]);
+		dr.end = flt::parseEndDate(args["end_date"]);
 		dr.hasEnd = true;
 	}
 	if (dr.hasStart && dr.hasEnd && dr.start > dr.end)
@@ -2439,7 +2441,9 @@ void add_telegram_list_group_senders(gwmcp::ToolRegistry &registry,
 			{ "end_date",
 			  Json{ { "description",
 				  "Only count messages on or before "
-				  "this date. Omit for all time." } } },
+				  "this date; a plain YYYY-MM-DD "
+				  "includes that whole day (UTC). "
+				  "Omit for all time." } } },
 			{ "include_total",
 			  Json{ { "type", "boolean" },
 				{ "description",
@@ -2584,7 +2588,9 @@ void add_telegram_count_user_messages(gwmcp::ToolRegistry &registry,
 			{ "end_date",
 			  Json{ { "description",
 				  "Only count messages on or before "
-				  "this date. Omit for all time." } } } } },
+				  "this date; a plain YYYY-MM-DD "
+				  "includes that whole day (UTC). "
+				  "Omit for all time." } } } } },
 		{ "required", Json::array({ "group_id", "user_id" }) },
 	};
 	t.handler = [db](const Json &args) {
@@ -2760,7 +2766,9 @@ void add_telegram_popular_words(gwmcp::ToolRegistry &registry,
 				  "timestamp. Default: 30 days ago." } } },
 			{ "end_date",
 			  Json{ { "description",
-				  "Window end. Default: now." } } },
+				  "Window end, inclusive; a plain "
+				  "YYYY-MM-DD includes that whole day "
+				  "(UTC). Default: now." } } },
 			{ "min_length",
 			  Json{ { "type", "integer" },
 				{ "description",
@@ -2850,6 +2858,10 @@ void add_telegram_search_messages(gwmcp::ToolRegistry &registry,
 		"\nOperators: =, !=, <, >, <=, >=, contains, "
 		"not_contains, starts_with, in, between, is_null, "
 		"is_not_null, match.\n\n"
+		"A plain date (YYYY-MM-DD) is that whole day in UTC: = "
+		"matches any time on it, <= and between include it, > "
+		"starts after it. Give a time with an offset "
+		"(2026-01-31T23:59:59+07:00) for a day elsewhere.\n\n"
 		"Example -- messages mentioning \"kernel\" in either of "
 		"two groups, excluding photos:\n"
 		"{\"and\":[{\"field\":\"text\",\"op\":\"match\","
@@ -2871,7 +2883,7 @@ void add_telegram_search_messages(gwmcp::ToolRegistry &registry,
 		"(include_history: true).\n\n"
 		"Example -- everything edited in one week, cheapest form:\n"
 		"{\"filter\":{\"field\":\"edit_date\",\"op\":\"between\","
-		"\"value\":[\"2026-01-01\",\"2026-01-08\"]},"
+		"\"value\":[\"2026-01-01\",\"2026-01-07\"]},"
 		"\"order_by\":\"edit_date\",\"limit\":200,"
 		"\"fields\":[\"message_id\",\"sender_username\","
 		"\"edit_date\",\"previous_version_count\"],"
@@ -3181,7 +3193,7 @@ void add_telegram_get_messages(gwmcp::ToolRegistry &registry,
 		"and what changed\":\n"
 		"  1. telegram_search_messages with filter {\"field\":"
 		"\"edit_date\",\"op\":\"between\",\"value\":[\"2026-01-01\","
-		"\"2026-01-08\"]}, order_by edit_date, "
+		"\"2026-01-07\"]}, order_by edit_date, "
 		"fields [\"message_id\",\"previous_version_count\"]\n"
 		"  2. telegram_get_messages with those message_ids and "
 		"include_history: true\n\n"

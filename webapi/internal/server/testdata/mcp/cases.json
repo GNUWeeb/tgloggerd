@@ -1614,5 +1614,82 @@
   },
   "body": "{\"jsonrpc\":\"2.0\",\"id\":134,\"method\":\"tools/call\",\"params\":{\"name\":\"telegram_get_users\",\"arguments\":{\"filter\":{\"field\":\"msg_count\",\"op\":\">=\",\"value\":\"3\"}}}}",
   "compare": "exact"
+ },
+ {
+  "name": "senders-plain-day",
+  "method": "POST",
+  "query": "",
+  "headers": {
+   "Authorization": "Bearer tgmcp_1111111111111111111111111111111111111111111111111111111111111111",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":3102,\"method\":\"tools/call\",\"params\":{\"name\":\"telegram_list_group_senders\",\"arguments\":{\"group_id\":-1002000000001,\"start_date\":\"2026-11-14\",\"end_date\":\"2026-11-14\",\"include_total\":true}}}",
+  "compare": "exact"
+ },
+ {
+  "name": "count-plain-day",
+  "method": "POST",
+  "query": "",
+  "headers": {
+   "Authorization": "Bearer tgmcp_1111111111111111111111111111111111111111111111111111111111111111",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":3103,\"method\":\"tools/call\",\"params\":{\"name\":\"telegram_count_user_messages\",\"arguments\":{\"group_id\":-1002000000001,\"user_id\":9300000001,\"start_date\":\"2026-11-15\",\"end_date\":\"2026-11-15\"}}}",
+  "compare": "exact"
+ },
+ {
+  "name": "words-plain-day",
+  "method": "POST",
+  "query": "",
+  "headers": {
+   "Authorization": "Bearer tgmcp_1111111111111111111111111111111111111111111111111111111111111111",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":3104,\"method\":\"tools/call\",\"params\":{\"name\":\"telegram_popular_words\",\"arguments\":{\"group_id\":-1002000000001,\"start_date\":\"2026-11-14\",\"end_date\":\"2026-11-14\",\"limit\":5}}}",
+  "compare": "exact"
+ },
+ {
+  "name": "search-date-day",
+  "method": "POST",
+  "query": "",
+  "headers": {
+   "Authorization": "Bearer tgmcp_1111111111111111111111111111111111111111111111111111111111111111",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":3105,\"method\":\"tools/call\",\"params\":{\"name\":\"telegram_search_messages\",\"arguments\":{\"group_id\":-1002000000001,\"filter\":{\"field\":\"date\",\"op\":\"=\",\"value\":\"2026-11-15\"},\"fields\":[\"message_id\",\"date\"]}}}",
+  "compare": "exact"
+ },
+ {
+  "name": "search-date-in",
+  "method": "POST",
+  "query": "",
+  "headers": {
+   "Authorization": "Bearer tgmcp_1111111111111111111111111111111111111111111111111111111111111111",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":3106,\"method\":\"tools/call\",\"params\":{\"name\":\"telegram_search_messages\",\"arguments\":{\"group_id\":-1002000000001,\"filter\":{\"field\":\"date\",\"op\":\"in\",\"value\":[\"2026-11-15\",1794700100]},\"fields\":[\"message_id\",\"date\"]}}}",
+  "compare": "exact"
+ },
+ {
+  "name": "search-date-le-gt",
+  "method": "POST",
+  "query": "",
+  "headers": {
+   "Authorization": "Bearer tgmcp_1111111111111111111111111111111111111111111111111111111111111111",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":3107,\"method\":\"tools/call\",\"params\":{\"name\":\"telegram_search_messages\",\"arguments\":{\"group_id\":-1002000000001,\"filter\":{\"and\":[{\"field\":\"date\",\"op\":\"<=\",\"value\":\"2026-11-14\"},{\"field\":\"date\",\"op\":\">\",\"value\":\"2026-11-13\"}]},\"fields\":[\"message_id\",\"date\"]}}}",
+  "compare": "exact"
+ },
+ {
+  "name": "search-date-between-ne",
+  "method": "POST",
+  "query": "",
+  "headers": {
+   "Authorization": "Bearer tgmcp_1111111111111111111111111111111111111111111111111111111111111111",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":3108,\"method\":\"tools/call\",\"params\":{\"name\":\"telegram_search_messages\",\"arguments\":{\"group_id\":-1002000000001,\"filter\":{\"and\":[{\"field\":\"edit_date\",\"op\":\"between\",\"value\":[\"2026-11-14\",\"2026-11-14\"]},{\"field\":\"date\",\"op\":\"!=\",\"value\":\"2026-11-15\"}]},\"fields\":[\"message_id\",\"date\",\"edit_date\"]}}}",
+  "compare": "exact"
  }
 ]

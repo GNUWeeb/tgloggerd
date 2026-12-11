@@ -96,6 +96,22 @@ func TestDates(t *testing.T) {
 	if got, err := toUnixSeconds(v); err != nil || got != "1769860800" {
 		t.Errorf("a number: %s %v", got, err)
 	}
+	// An upper bound: a plain date is its day's last second, in UTC
+	// or in the offset given; anything with a time, or a timestamp,
+	// is the instant it names.
+	for in, want := range map[any]int64{
+		"2026-01-31":                1769903999,
+		"2026-01-31+07:00":          1769878799,
+		"2026-01-31T00:00:00":       1769817600,
+		"2026-01-31 12:00:00":       1769860800,
+		"2026-01-31T23:59:59+07:00": 1769878799,
+		"1769817600":                1769817600,
+		v:                           1769860800,
+	} {
+		if got, err := parseEndDate(in); err != nil || got != want {
+			t.Errorf("end %v: %d %v, want %d", in, got, err, want)
+		}
+	}
 	for in, msg := range map[any]string{
 		"yesterday":              `could not parse date "yesterday"`,
 		"2026-01-31T12:00:00+7":  "malformed UTC offset",
@@ -109,6 +125,41 @@ func TestDates(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), msg) {
 			t.Errorf("%v: %v, want %q", in, err, msg)
 		}
+	}
+}
+
+// A plain-date end_date includes its day, so one day is a window and a
+// start later that day is not after it.
+func TestDateRange(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		start, end any
+		binds      string
+		end2       int64
+	}{
+		{"2026-01-31", "2026-01-31", "1769817600|1769903999", 1769903999},
+		{"2026-01-31T12:00:00Z", "2026-01-31", "1769860800|1769903999", 1769903999},
+		{"2026-01-01", "2026-01-31T12:00:00Z", "1767225600|1769860800", 1769860800},
+	} {
+		d, err := parseDateRange(map[string]any{"start_date": c.start, "end_date": c.end}, 0)
+		if err != nil {
+			t.Errorf("%v..%v: %v", c.start, c.end, err)
+			continue
+		}
+		var b []string
+		for _, x := range d.binds {
+			b = append(b, x.(string))
+		}
+		out := map[string]any{}
+		d.stamp(out)
+		if d.sql != " AND m.date >= ? AND m.date <= ?" || strings.Join(b, "|") != c.binds ||
+			out["end_date"] != c.end2 {
+			t.Errorf("%v..%v: %q %v %v", c.start, c.end, d.sql, b, out)
+		}
+	}
+	if _, err := parseDateRange(map[string]any{"start_date": "2026-02-01",
+		"end_date": "2026-01-31"}, 0); err == nil || err.Error() != "start_date is after end_date" {
+		t.Errorf("start after end: %v", err)
 	}
 }
 
@@ -133,6 +184,31 @@ func TestCompile(t *testing.T) {
 		{`{"field":"sender_user_id","op":"in","value":[1,"+2"]}`,
 			"(m.sender_user_id IN (?, ?))", "1|+2", ""},
 		{`{"field":"edited","op":"is_not_null"}`, "(m.edit_date <> 0)", "", ""},
+		// A plain date is its whole day (UTC); a time or a timestamp
+		// is the instant it names.
+		{`{"field":"date","op":"between","value":["2026-01-31","2026-01-31"]}`,
+			"(m.date BETWEEN ? AND ?)", "1769817600|1769903999", ""},
+		{`{"field":"date","op":"between","value":["2026-01-31","2026-01-31T12:00:00Z"]}`,
+			"(m.date BETWEEN ? AND ?)", "1769817600|1769860800", ""},
+		{`{"field":"date","op":"=","value":"2026-01-31"}`,
+			"(m.date BETWEEN ? AND ?)", "1769817600|1769903999", ""},
+		{`{"field":"date","op":"!=","value":"2026-01-31"}`,
+			"(m.date NOT BETWEEN ? AND ?)", "1769817600|1769903999", ""},
+		{`{"field":"date","op":"=","value":"2026-01-31T00:00:00"}`,
+			"(m.date = ?)", "1769817600", ""},
+		{`{"field":"date","op":"<=","value":"2026-01-31"}`, "(m.date <= ?)", "1769903999", ""},
+		{`{"field":"date","op":">","value":"2026-01-31"}`, "(m.date > ?)", "1769903999", ""},
+		{`{"field":"date","op":">=","value":"2026-01-31"}`, "(m.date >= ?)", "1769817600", ""},
+		{`{"field":"date","op":"<","value":"2026-01-31"}`, "(m.date < ?)", "1769817600", ""},
+		{`{"field":"date","op":"<=","value":1769817600}`, "(m.date <= ?)", "1769817600", ""},
+		{`{"field":"edit_date","op":"<=","value":"2026-01-31 00:00:00"}`,
+			"(m.edit_date <= ?)", "1769817600", ""},
+		{`{"field":"deleted_at","op":"<=","value":"2026-01-31"}`,
+			"(m.deleted_at <= FROM_UNIXTIME(?))", "1769903999", ""},
+		{`{"field":"date","op":"in","value":[1,"2026-01-31"]}`,
+			"((m.date = ?) OR (m.date BETWEEN ? AND ?))", "1|1769817600|1769903999", ""},
+		{`{"field":"date","op":"in","value":[1,"2026-01-31T00:00:00Z"]}`,
+			"(m.date IN (?, ?))", "1|1769817600", ""},
 	} {
 		got, err := compile(msgSchema, f(c.in))
 		if err != nil {

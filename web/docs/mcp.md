@@ -253,6 +253,13 @@ from a model and may be arbitrarily shaped by accident.
 `m.date` is a unix BIGINT internally. An unparseable date is an error rather than a silent
 `0`, because `0` is a legitimate stored value and would quietly match those rows.
 
+A plain date (`YYYY-MM-DD`, no time) means that **whole day in UTC**: `=` matches any time
+on it and `!=` none, `<=` and the upper value of `between` include it, `>` starts after it,
+and `>=` and `<` start at its midnight; in an `in` list it stands for its day. So
+`["2026-01-01", "2026-01-31"]` is all of January. A value with a time, or a unix
+timestamp, is the instant it names; for a day in another time zone, give its bounds with
+an offset, e.g. `2026-01-31T23:59:59+07:00`.
+
 **`match`** is MySQL boolean-mode full text: `+must -exclude "phrase"` all work. Words
 shorter than three characters are ignored by the index (`innodb_ft_min_token_size`).
 
@@ -359,7 +366,9 @@ rather than by a user. The same three caveats apply to `telegram_count_user_mess
 which is the single-user form of the same question.
 
 Both take **`start_date` and `end_date`**, inclusive, in any format the filter grammar
-accepts (`2026-01-01`, `2026-01-01T10:00:00Z`, or a unix timestamp). Omitting them counts
+accepts (`2026-01-01`, `2026-01-01T10:00:00Z`, or a unix timestamp). A plain-date
+`end_date` includes that whole day (UTC), so `start_date` = `end_date` = `2026-01-31` counts
+the 31st, and the answer's `end_date` is that day's last second. Omitting them counts
 **all time**, and the result says so with `"range": "all time"` rather than leaving the
 caller to infer it from two absent fields.
 
@@ -497,6 +506,8 @@ that fails for a readable one (a timeout) fails the whole call with its error.
 The one tool with a **default window rather than all time**: with no dates it covers the
 last 30 days. Word frequency is a snapshot of what is being discussed, and "ever" over a
 decade-old group is both far more expensive and much less useful than "lately".
+`start_date` and `end_date` read as for the counting tools: a plain-date `end_date`
+includes that whole day (UTC).
 
 Counting reads message text, so it scans at most `max_messages` (newest first, default
 50,000) and reports `messages_scanned` and `truncated`. When `truncated` is true the counts

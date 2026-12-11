@@ -135,6 +135,15 @@ Compiled compile(const Schema &schema, const nlohmann::json &node);
  */
 long long parseDate(const nlohmann::json &v);
 
+/*
+ * parseDate for an upper bound. A plain date (YYYY-MM-DD, no time) names its
+ * whole day, so it gives the day's last second, 23:59:59 in UTC (or in the
+ * offset given); any other value is the instant it names. A filter's date
+ * operators read a plain date the same way: <=, > and the upper value of
+ * between take its last second, = and != the whole day.
+ */
+long long parseEndDate(const nlohmann::json &v);
+
 /* The operator list, for documentation and inputSchema generation. */
 std::vector<std::string> operatorNames(void);
 
