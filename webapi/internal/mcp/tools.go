@@ -1326,6 +1326,12 @@ func (t *telegram) searchMessages(ctx context.Context, args map[string]any) (any
 			return nil, err
 		}
 	}
+	// message_id is per chat: without group_id the gate's groups times
+	// the ids make so many ranges that MySQL walks the whole date index
+	// instead, up to the statement timeout.
+	if _, named := intValue(args["group_id"]); c.fields["message_id"] && !named {
+		return nil, toolErr("message_id is per chat; pass group_id, or use telegram_get_messages")
+	}
 	q := &queryReq{whereExtra: c.sql, binds: c.binds, gate: g}
 	if q.order, err = parseOrder(args, c.ftExpr); err != nil {
 		return nil, err

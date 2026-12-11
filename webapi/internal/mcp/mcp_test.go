@@ -223,6 +223,13 @@ func TestCompile(t *testing.T) {
 			t.Errorf("%s:\n got %s %v %q\nwant %s %s %q", c.in, got.sql, b, got.ftValue, c.sql, c.binds, c.ft)
 		}
 	}
+	// The fields a tree names, however deep: search refuses message_id
+	// without group_id.
+	if got, err := compile(msgSchema, f(`{"and":[{"field":"date","op":">","value":0},`+
+		`{"not":{"or":[{"field":"message_id","value":5}]}}]}`)); err != nil ||
+		!got.fields["message_id"] || !got.fields["date"] || len(got.fields) != 2 {
+		t.Errorf("fields: %v %v", got.fields, err)
+	}
 	got, _ := compile(userSchema, f(`{"field":"username","op":"contains","value":"a_b%"}`))
 	if got.sql != `(un.username LIKE ? ESCAPE '\\')` || got.binds[0] != `%a\_b\%%` {
 		t.Errorf("contains: %s %v", got.sql, got.binds)

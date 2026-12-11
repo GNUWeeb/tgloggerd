@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstddef>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -105,7 +106,11 @@ struct Compiled {
 	std::string ftExpr;
 	std::string ftValue;
 
+	/* Every field a condition names, anywhere in the tree. */
+	std::set<std::string> fields;
+
 	bool hasFullText(void) const { return !ftExpr.empty(); }
+	bool names(const std::string &key) const { return fields.count(key) != 0; }
 };
 
 /*

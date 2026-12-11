@@ -69,6 +69,8 @@ type compiled struct {
 	// The first positive full-text condition: ordering a match by
 	// relevance needs its expression and term, the term bound again.
 	ftExpr, ftValue string
+	// fields is every field a condition names, anywhere in the tree.
+	fields map[string]bool
 }
 
 // The guards: a filter comes from a model and may be any shape.
@@ -392,6 +394,7 @@ type compiler struct {
 	binds           []any
 	nodes           int
 	ftExpr, ftValue string
+	fields          map[string]bool
 }
 
 func (c *compiler) group(arr any, depth int, joiner string) (string, error) {
@@ -422,6 +425,7 @@ func (c *compiler) leaf(node map[string]any) (string, error) {
 	if f == nil {
 		return "", toolErr(`unknown field "` + key + `"`)
 	}
+	c.fields[key] = true
 	op := "="
 	if s, ok := node["op"].(string); ok {
 		op = s
@@ -655,12 +659,13 @@ func compile(s schema, n any) (compiled, error) {
 	if o, ok := n.(map[string]any); ok && len(o) == 0 {
 		return compiled{}, nil
 	}
-	c := &compiler{schema: s}
+	c := &compiler{schema: s, fields: map[string]bool{}}
 	sqlText, err := c.node(n, 0)
 	if err != nil {
 		return compiled{}, err
 	}
-	return compiled{sql: sqlText, binds: c.binds, ftExpr: c.ftExpr, ftValue: c.ftValue}, nil
+	return compiled{sql: sqlText, binds: c.binds, ftExpr: c.ftExpr, ftValue: c.ftValue,
+		fields: c.fields}, nil
 }
 
 // describeFields lists a schema's fields for a tool's description.

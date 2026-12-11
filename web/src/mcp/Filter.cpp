@@ -235,6 +235,7 @@ struct Ctx {
 	/* First fulltext condition seen; see Compiled::ftExpr. */
 	std::string               ftExpr;
 	std::string               ftValue;
+	std::set<std::string>    &fields;
 };
 
 std::string compileNode(Ctx &ctx, const nlohmann::json &node, int depth);
@@ -268,6 +269,7 @@ std::string compileLeaf(Ctx &ctx, const nlohmann::json &node)
 	const Field *f = ctx.schema.find(key);
 	if (!f)
 		fail("unknown field \"" + key + "\"");
+	ctx.fields.insert(key);
 
 	const std::string op = node.contains("op") && node["op"].is_string()
 				       ? node["op"].get<std::string>()
@@ -514,7 +516,7 @@ Compiled compile(const Schema &schema, const nlohmann::json &node)
 	if (node.is_null() || (node.is_object() && node.empty()))
 		return out;
 
-	Ctx ctx{ schema, out.binds, 0, {}, {} };
+	Ctx ctx{ schema, out.binds, 0, {}, {}, out.fields };
 	out.sql = compileNode(ctx, node, 0);
 	out.ftExpr = ctx.ftExpr;
 	out.ftValue = ctx.ftValue;

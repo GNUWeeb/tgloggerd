@@ -1084,7 +1084,7 @@
    "Authorization": "Bearer tgmcp_1111111111111111111111111111111111111111111111111111111111111111",
    "Content-Type": "application/json"
   },
-  "body": "{\"jsonrpc\":\"2.0\",\"id\":86,\"method\":\"tools/call\",\"params\":{\"name\":\"telegram_search_messages\",\"arguments\":{\"filter\":{\"field\":\"message_id\",\"op\":\"=\",\"value\":105906176},\"truncate_text\":20,\"compact\":true}}}",
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":86,\"method\":\"tools/call\",\"params\":{\"name\":\"telegram_search_messages\",\"arguments\":{\"group_id\":-1002000000001,\"filter\":{\"field\":\"message_id\",\"op\":\"=\",\"value\":105906176},\"truncate_text\":20,\"compact\":true}}}",
   "compare": "exact"
  },
  {
@@ -1690,6 +1690,39 @@
    "Content-Type": "application/json"
   },
   "body": "{\"jsonrpc\":\"2.0\",\"id\":3108,\"method\":\"tools/call\",\"params\":{\"name\":\"telegram_search_messages\",\"arguments\":{\"group_id\":-1002000000001,\"filter\":{\"and\":[{\"field\":\"edit_date\",\"op\":\"between\",\"value\":[\"2026-11-14\",\"2026-11-14\"]},{\"field\":\"date\",\"op\":\"!=\",\"value\":\"2026-11-15\"}]},\"fields\":[\"message_id\",\"date\",\"edit_date\"]}}}",
+  "compare": "exact"
+ },
+ {
+  "name": "search-msgid-no-group",
+  "method": "POST",
+  "query": "",
+  "headers": {
+   "Authorization": "Bearer tgmcp_1111111111111111111111111111111111111111111111111111111111111111",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":3109,\"method\":\"tools/call\",\"params\":{\"name\":\"telegram_search_messages\",\"arguments\":{\"filter\":{\"field\":\"message_id\",\"op\":\"in\",\"value\":[105906176,106954752]},\"fields\":[\"message_id\"]}}}",
+  "compare": "exact"
+ },
+ {
+  "name": "search-msgid-nested-no-group",
+  "method": "POST",
+  "query": "",
+  "headers": {
+   "Authorization": "Bearer tgmcp_1111111111111111111111111111111111111111111111111111111111111111",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":3110,\"method\":\"tools/call\",\"params\":{\"name\":\"telegram_search_messages\",\"arguments\":{\"filter\":{\"and\":[{\"field\":\"date\",\"op\":\">\",\"value\":0},{\"not\":{\"field\":\"message_id\",\"op\":\"=\",\"value\":105906176}}]},\"limit\":1}}}",
+  "compare": "exact"
+ },
+ {
+  "name": "search-msgid-group",
+  "method": "POST",
+  "query": "",
+  "headers": {
+   "Authorization": "Bearer tgmcp_1111111111111111111111111111111111111111111111111111111111111111",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":3111,\"method\":\"tools/call\",\"params\":{\"name\":\"telegram_search_messages\",\"arguments\":{\"group_id\":-1002000000001,\"filter\":{\"field\":\"message_id\",\"op\":\"in\",\"value\":[105906176,106954752]},\"fields\":[\"message_id\"]}}}",
   "compare": "exact"
  }
 ]

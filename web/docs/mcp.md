@@ -260,6 +260,12 @@ and `>=` and `<` start at its midnight; in an `in` list it stands for its day. S
 timestamp, is the instant it names; for a day in another time zone, give its bounds with
 an offset, e.g. `2026-01-31T23:59:59+07:00`.
 
+**`message_id`** is per chat, so a filter naming it anywhere needs the call's `group_id`;
+without one the call is refused. Across every readable group the ids would name one
+message in each, and the group list times the ids is enough ranges that MySQL gives up on
+them and walks the whole date index instead, up to the statement timeout. To fetch known
+messages, `telegram_get_messages` (a `group_id` and up to 100 ids) is the direct route.
+
 **`match`** is MySQL boolean-mode full text: `+must -exclude "phrase"` all work. Words
 shorter than three characters are ignored by the index (`innodb_ft_min_token_size`).
 

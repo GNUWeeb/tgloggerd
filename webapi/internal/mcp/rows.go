@@ -149,7 +149,8 @@ var msgSchema = schema{
 			"ignored by the index", ""},
 	{"group_id", "m.chat_id", fInt, "", "the group's id (negative)", ""},
 	{"sender_user_id", "m.sender_user_id", fInt, "", "author's Telegram user id", ""},
-	{"message_id", "m.message_id", fInt, "", "per-group message id", ""},
+	{"message_id", "m.message_id", fInt, "", "per-group message id; needs group_id " +
+		"(for a list of ids, use telegram_get_messages)", ""},
 	{"date", "m.date", fDateTs, "",
 		"when it was SENT; accepts YYYY-MM-DD or a unix timestamp", ""},
 	{"content_type", "m.content_type", fEnum,

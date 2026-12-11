@@ -374,7 +374,8 @@ const flt::Field kMsgFields[] = {
 	{ "sender_user_id", "m.sender_user_id", flt::FType::Int, "",
 	  "author's Telegram user id", "" },
 	{ "message_id", "m.message_id", flt::FType::Int, "",
-	  "per-group message id", "" },
+	  "per-group message id; needs group_id (for a list of ids, use "
+	  "telegram_get_messages)", "" },
 	{ "date", "m.date", flt::FType::DateTs, "",
 	  "when it was SENT; accepts YYYY-MM-DD or a unix timestamp", "" },
 	{ "content_type", "m.content_type", flt::FType::Enum,
@@ -2805,6 +2806,16 @@ Json run_telegram_search_messages(const drogon::orm::DbClientPtr &db, const Json
 	flt::Compiled c;
 	if (args.contains("filter"))
 		c = flt::compile(kMsgSchema, args["filter"]);
+
+	/*
+	 * message_id is per chat, so without group_id it names one message
+	 * in each readable group, and the gate's list of groups times the
+	 * ids gives MySQL so many ranges that it walks the whole date index
+	 * instead, up to the statement timeout. Ask for the group.
+	 */
+	if (c.names("message_id") &&
+	    !(args.contains("group_id") && args["group_id"].is_number_integer()))
+		throw ToolError("message_id is per chat; pass group_id, or use telegram_get_messages");
 
 	QueryReq q;
 	/* group_id is folded into the gate rather than ANDed separately, so
