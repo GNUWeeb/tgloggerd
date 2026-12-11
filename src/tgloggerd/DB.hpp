@@ -930,11 +930,17 @@ private:
 	 * column is back at its default, so a row exists only when something is
 	 * set. personal_chat_id is stored only when its group is already known
 	 * (else NULL), keeping the FK to groups satisfiable.
+	 *
+	 * @row_exists says whether the user has a row now (the callers read it
+	 * with what they read anyway). Without one, values that are all at
+	 * their defaults write nothing: most users have no row, and inserting
+	 * one only to prune it again made every unchanged user a real write.
 	 */
 	void upsertUserExtraFromUser(mysql::Transaction &tx,
-				     const models::User &u);
+				     const models::User &u, bool row_exists);
 	void upsertUserExtraFromFullInfo(mysql::Transaction &tx,
-					 const models::UserFullInfo &fi);
+					 const models::UserFullInfo &fi,
+					 bool row_exists);
 	void pruneUserExtraIfEmpty(mysql::Transaction &tx, int64_t user_id);
 	/* Own-name backfill for a contact stored before the contact split. */
 	std::optional<models::Name> ownNameFromHistory(mysql::Transaction &tx,

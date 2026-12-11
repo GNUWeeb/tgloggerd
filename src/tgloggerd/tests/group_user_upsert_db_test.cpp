@@ -39,7 +39,7 @@ static int g_failures;
 /* Ids no real chat or user has. */
 static const int64_t kGroup = -4242031;
 static const int64_t kGroup2 = -4242032;
-static const int64_t kUser = 4231, kUser2 = 4232;
+static const int64_t kUser = 4231, kUser2 = 4232, kUser3 = 4233;
 /* Usernames no real account holds (Telegram's are at least 4 chars of
  * [A-Za-z0-9_]; these are 31-32 and start with a digit). */
 static const char *kName = "9upsertTestCaseName_user000001";
@@ -53,7 +53,11 @@ static std::string env(const char *k, const char *def = "")
 
 static void cleanup(mysql::Database &raw)
 {
-	for (int64_t u : { kUser, kUser2 }) {
+	for (int64_t u : { kUser, kUser2, kUser3 }) {
+		raw.execute("DELETE FROM telegram_user_extra_info"
+			    " WHERE user_id = ?", { u });
+		raw.execute("DELETE FROM telegram_user_hist_bio"
+			    " WHERE user_id = ?", { u });
 		raw.execute("DELETE FROM telegram_user_hist_usernames_events"
 			    " WHERE user_id = ?", { u });
 		raw.execute("DELETE FROM telegram_user_usernames"
@@ -190,6 +194,59 @@ static void usernames(DB &db, mysql::Database &raw)
 	      "the row takes the new spelling");
 }
 
+/* Rows inserted plus deleted in telegram_user_extra_info so far. */
+static long long extra_writes(mysql::Database &raw)
+{
+	auto r = raw.query("SELECT COUNT_INSERT + COUNT_DELETE"
+			   " FROM performance_schema.table_io_waits_summary_by_table"
+			   " WHERE OBJECT_SCHEMA = DATABASE()"
+			   " AND OBJECT_NAME = 'telegram_user_extra_info'");
+	return r.empty() ? -1 : std::stoll(r[0][0].value_or("-1"));
+}
+
+static void extra_info(DB &db, mysql::Database &raw)
+{
+	printf("a user whose extra info is all default:\n");
+	const std::string has_row =
+		"SELECT COUNT(*) FROM telegram_user_extra_info WHERE user_id = ?";
+	models::User u;
+	u.id = kUser3;
+	u.first_name = "extra test";
+	long long w = extra_writes(raw);
+	db.upsertUser(u);
+	db.upsertUser(u);
+	CHECK(extra_writes(raw) == w && one(raw, has_row, kUser3) == "0",
+	      "the user object writes no extra info row");
+	models::UserFullInfo fi;
+	fi.user_id = kUser3;
+	fi.personal_chat_id = -4242099;		/* a channel not stored */
+	w = extra_writes(raw);
+	db.upsertUserFullInfo(fi);
+	CHECK(extra_writes(raw) == w && one(raw, has_row, kUser3) == "0",
+	      "nor does a full info without bio or stored personal chat");
+
+	printf("one value set, then back to its default:\n");
+	u.language_code = "en";
+	db.upsertUser(u);
+	CHECK(one(raw, has_row, kUser3) == "1", "the row is created");
+	u.language_code.clear();
+	db.upsertUser(u);
+	CHECK(one(raw, has_row, kUser3) == "0", "and removed again");
+
+	printf("a bio, with the user object's values at default:\n");
+	fi.bio = "\xc2\xad\xc2\xad";		/* two soft hyphens */
+	db.upsertUserFullInfo(fi);
+	db.upsertUser(u);
+	CHECK(one(raw, has_row, kUser3) == "1",
+	      "a bio of zero-weight characters keeps the row");
+	fi.bio = "about me";
+	db.upsertUserFullInfo(fi);
+	db.upsertUser(u);
+	CHECK(one(raw, "SELECT bio FROM telegram_user_extra_info"
+		       " WHERE user_id = ?", kUser3) == "about me",
+	      "a bio keeps the row when the user object comes again");
+}
+
 int main(void)
 {
 	if (env("TGL_TEST_MYSQL_HOST").empty()) {
@@ -209,6 +266,7 @@ int main(void)
 
 	descriptions(db, raw);
 	usernames(db, raw);
+	extra_info(db, raw);
 
 	cleanup(raw);
 	if (g_failures) {
