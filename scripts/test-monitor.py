@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Tests of scripts/monitor.py's rules that need no Docker: the TDLib
 login check against a stand-in for the daemon's GET /v1/status on
-loopback, and the alert it leads to. Nothing is sent and no settings
-file is read.
+loopback, the integrity hook with a stand-in for
+scripts/integrity-check.sh, and the alerts they lead to. Nothing is sent
+and no settings file is read.
 
 Usage: scripts/test-monitor.py [-v]
 """
@@ -142,6 +143,80 @@ class TdlibCheck(unittest.TestCase):
             msg = monitor.decide({"tdlib": "TDLib client waiting"}, state,
                                  1000.0 + i * 300, 6, 25, "h")
             self.assertEqual("tdlib: TDLib client waiting" in msg, want)
+
+
+class IntegrityHook(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.script = os.path.join(self.dir, "fake-integrity.sh")
+        self.log = os.path.join(self.dir, "calls")
+
+    def fake(self, rc, out="", err=""):
+        with open(self.script, "w") as f:
+            f.write("#!/bin/sh\n"
+                    'echo "$* dir=$TGL_INTEGRITY_DIR'
+                    f' db=$TGL_INTEGRITY_DB_CNF" >>"{self.log}"\n'
+                    f"printf '%s' '{out}'\n"
+                    f"printf '%s' '{err}' >&2\n"
+                    f"exit {rc}\n")
+        os.chmod(self.script, 0o700)
+
+    def calls(self):
+        try:
+            with open(self.log) as f:
+                return f.read().splitlines()
+        except OSError:
+            return []
+
+    def hook(self, state, dry=False, **raw):
+        raw.setdefault("TGL_MONITOR_INTEGRITY_HOURS", "168")
+        cfg = settings(**raw)
+        run = monitor.Run(cfg, state, dry)
+        run.integrity_script = self.script
+        run.run_integrity()
+        return run
+
+    def test_off_unless_configured(self):
+        self.fake(1, "x: 0 -> 1\n")
+        run = self.hook({}, TGL_MONITOR_INTEGRITY_HOURS="")
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(run.notices, [])
+
+    def test_change_is_a_notice_once(self):
+        self.fake(1, "msg_count_off.users: 3 -> 4\n")
+        state = {}
+        run = self.hook(state, TGL_INTEGRITY_DB_CNF="/x/db.cnf")
+        self.assertEqual(len(run.notices), 1)
+        self.assertIn("msg_count_off.users: 3 -> 4", run.notices[0])
+        self.assertEqual(len(self.calls()), 1)
+        self.assertIn("db=/x/db.cnf", self.calls()[0])
+        self.assertIn("dir=" + os.path.join(run.cfg.state_dir, "integrity"),
+                      self.calls()[0])
+        msg = monitor.decide({}, state, time.time(), 6, 25, "h",
+                             run.notices)
+        self.assertIn("msg_count_off.users: 3 -> 4", msg)
+        # Not due again until the interval has passed.
+        run = self.hook(state)
+        self.assertEqual(len(self.calls()), 1)
+        self.assertEqual(run.notices, [])
+        state["integrity_at"] -= 169 * 3600
+        self.fake(0)
+        run = self.hook(state)
+        self.assertEqual(len(self.calls()), 2)
+        self.assertEqual(run.notices, [])
+
+    def test_failure_is_a_notice(self):
+        self.fake(2, "", "integrity-check: the checks failed (exit 1): "
+                         "ERROR 3024 (HY000): timeout\n")
+        run = self.hook({})
+        self.assertEqual(len(run.notices), 1)
+        self.assertIn("could not run", run.notices[0])
+        self.assertIn("ERROR 3024", run.notices[0])
+
+    def test_dry_run_keeps_the_baseline(self):
+        self.fake(0)
+        self.hook({}, dry=True)
+        self.assertTrue(self.calls()[0].startswith("--no-save"))
 
 
 if __name__ == "__main__":
