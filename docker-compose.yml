@@ -57,6 +57,21 @@ services:
       - --sync-binlog=1
     mem_reservation: 1024m
     mem_limit: 12g
+    # Healthy once the server accepts connections on its TCP port, which
+    # the first initialization's temporary server does not open. The
+    # ping needs no account: an "access denied" still proves the server
+    # answers, and the user name is one that does not exist, so no real
+    # account collects failed logins. Like every healthcheck here it
+    # only marks the container: nothing restarts it, and nothing waits
+    # for it (run.sh waits for the port itself); scripts/monitor.py
+    # alerts on it.
+    healthcheck:
+      test: [CMD, mysqladmin, ping, -h, 127.0.0.1, --user=healthcheck, --connect-timeout=5, --silent]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 5m
+      start_interval: 5s
     volumes:
       # TG_MYSQL_DATA_DIR (in .env) can put the data directory on a
       # volume of its own, outside the checkout.
@@ -109,6 +124,16 @@ services:
     # login can prompt for the phone number, code and 2FA password.
     stdin_open: true
     tty: true
+    # The internal API answers (scripts/healthcheck.sh). Whether TDLib is
+    # logged in is scripts/monitor.py's "tdlib" check. The start period
+    # covers a build from scratch and the migrations run.sh runs first.
+    healthcheck:
+      test: [CMD, scripts/healthcheck.sh, daemon]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 1h
+      start_interval: 10s
     networks:
       tgnet:
         ipv4_address: 10.0.88.5
@@ -186,6 +211,16 @@ services:
       - render-socket:/run/tgloggerd-render
     # Not published to the host; nginx reaches it on http://10.0.88.7:8081
     # (WEBAPI_LISTEN_PORT) over the tgnet network.
+    #
+    # /api/health answers 200: the service runs and its database pools
+    # answer (scripts/healthcheck.sh). The start period covers a build.
+    healthcheck:
+      test: [CMD, scripts/healthcheck.sh, webapi]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 15m
+      start_interval: 5s
     networks:
       tgnet:
         ipv4_address: 10.0.88.7
