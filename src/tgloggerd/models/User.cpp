@@ -76,7 +76,7 @@ void DB::upsertUser(const models::User &u)
 		 */
 		auto old = tx.query(
 			"SELECT u.first_name, u.last_name, e.phone_number,"
-			" u.is_contact, u.own_name_known"
+			" u.is_contact, u.own_name_known, e.user_id"
 			" FROM telegram_users u"
 			" LEFT JOIN telegram_user_extra_info e ON e.user_id = u.id"
 			" WHERE u.id = ?",
@@ -152,7 +152,8 @@ void DB::upsertUser(const models::User &u)
 			}
 		}
 
-		upsertUserExtraFromUser(tx, u);
+		upsertUserExtraFromUser(tx, u,
+					!old.empty() && old[0][5].has_value());
 		syncUsernames(tx, u);
 	});
 }
@@ -178,8 +179,22 @@ std::optional<models::Name> DB::ownNameFromHistory(mysql::Transaction &tx,
 	return std::nullopt;
 }
 
-void DB::upsertUserExtraFromUser(mysql::Transaction &tx, const models::User &u)
+void DB::upsertUserExtraFromUser(mysql::Transaction &tx, const models::User &u,
+				 bool row_exists)
 {
+	/* Every column this path owns at its default (as the prune tests,
+	 * byte for byte): nothing to write where no row exists. */
+	if (!row_exists && u.phone_number.empty() &&
+	    u.background_custom_emoji_id == 0 &&
+	    u.profile_accent_color_id == -1 &&
+	    u.profile_background_custom_emoji_id == 0 &&
+	    !u.emoji_status_custom_emoji_id.has_value() &&
+	    !u.emoji_status_expiration_date.has_value() &&
+	    u.restriction_reason.empty() && u.language_code.empty() &&
+	    !u.has_sensitive_content && !u.restricts_new_chats &&
+	    u.paid_message_star_count == 0)
+		return;
+
 	mysql::Param emoji_id = std::monostate{};
 	if (u.emoji_status_custom_emoji_id.has_value())
 		emoji_id = (int64_t)*u.emoji_status_custom_emoji_id;
@@ -229,7 +244,8 @@ void DB::upsertUserExtraFromUser(mysql::Transaction &tx, const models::User &u)
 }
 
 void DB::upsertUserExtraFromFullInfo(mysql::Transaction &tx,
-				     const models::UserFullInfo &fi)
+				     const models::UserFullInfo &fi,
+				     bool row_exists)
 {
 	/*
 	 * Link the personal chat only when its channel is already stored, so
@@ -244,6 +260,11 @@ void DB::upsertUserExtraFromFullInfo(mysql::Transaction &tx,
 		if (!g.empty())
 			personal = (int64_t)fi.personal_chat_id;
 	}
+	/* Both columns this path owns at their defaults, the personal chat
+	 * as it would be stored: nothing to write where no row exists. */
+	if (!row_exists && fi.bio.empty() &&
+	    std::holds_alternative<std::monostate>(personal))
+		return;
 
 	tx.execute(
 		"INSERT INTO telegram_user_extra_info (user_id, bio, personal_chat_id)"
@@ -261,13 +282,17 @@ void DB::pruneUserExtraIfEmpty(mysql::Transaction &tx, int64_t user_id)
 	 * so unset users cost no storage. */
 	tx.execute(
 		"DELETE FROM telegram_user_extra_info WHERE user_id = ?"
-		" AND bio = '' AND phone_number = ''"
+		/* LENGTH, not = '': under the column's collation = '' also
+		 * matches a string of zero-weight characters, such as a bio
+		 * of soft hyphens, which would be dropped. */
+		" AND LENGTH(bio) = 0 AND LENGTH(phone_number) = 0"
 		" AND background_custom_emoji_id = 0"
 		" AND profile_accent_color_id = -1"
 		" AND profile_background_custom_emoji_id = 0"
 		" AND emoji_status_custom_emoji_id IS NULL"
 		" AND emoji_status_expiration_date IS NULL"
-		" AND restriction_reason = '' AND language_code = ''"
+		" AND LENGTH(restriction_reason) = 0"
+		" AND LENGTH(language_code) = 0"
 		" AND has_sensitive_content = 0 AND restricts_new_chats = 0"
 		" AND paid_message_star_count = 0"
 		" AND personal_chat_id IS NULL",
@@ -389,14 +414,26 @@ void DB::syncUsernames(mysql::Transaction &tx, const models::User &u)
 	 * Upsert the current usernames. The UNIQUE key on username lets a
 	 * single statement claim a new username, transfer ownership of an
 	 * existing one, and update its kind, position and collectible flag.
+	 * The key ignores case, so the spelling is updated too: a row kept
+	 * at an old capitalisation never matches the diff above, which
+	 * compares bytes, and every sync logged it removed and added again.
 	 */
 	static const char *ins =
 		"INSERT INTO telegram_user_usernames"
 		" (user_id, username, kind, position, is_collectible)"
 		" VALUES (?, ?, ?, ?, ?) AS new ON DUPLICATE KEY UPDATE"
-		" user_id = new.user_id, kind = new.kind,"
+		" user_id = new.user_id, username = new.username,"
+		" kind = new.kind,"
 		" position = new.position, is_collectible = new.is_collectible";
 	for (auto &n : new_list) {
+		/* Only what the diff above found new or changed: an
+		 * unchanged name's upsert writes nothing, but still inserts
+		 * and rolls back a row, flushing redo and burning an id. */
+		auto it = old_map.find(n.first);
+		if (it != old_map.end() && it->second.kind == n.second.kind &&
+		    it->second.position == n.second.position &&
+		    it->second.collectible == n.second.collectible)
+			continue;
 		tx.execute(ins, { (int64_t)u.id, n.first, n.second.kind,
 				  (int64_t)n.second.position,
 				  (int64_t)(n.second.collectible ? 1 : 0) });
@@ -438,8 +475,10 @@ void DB::upsertUserFullInfo(const models::UserFullInfo &fi)
 		 * before full info is fetched. If it is somehow not present
 		 * yet, skip rather than create a partial row.
 		 */
-		auto exists = tx.query("SELECT 1 FROM telegram_users WHERE id = ?",
-				       { (int64_t)fi.user_id });
+		auto exists = tx.query(
+			"SELECT e.user_id FROM telegram_users u"
+			" LEFT JOIN telegram_user_extra_info e ON e.user_id = u.id"
+			" WHERE u.id = ?", { (int64_t)fi.user_id });
 		if (exists.empty())
 			return;
 
@@ -469,7 +508,7 @@ void DB::upsertUserFullInfo(const models::UserFullInfo &fi)
 			" birthday_year = ? WHERE id = ?",
 			{ bday, bmon, byear, (int64_t)fi.user_id });
 
-		upsertUserExtraFromFullInfo(tx, fi);
+		upsertUserExtraFromFullInfo(tx, fi, exists[0][0].has_value());
 	});
 }
 

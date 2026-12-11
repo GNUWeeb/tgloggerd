@@ -487,6 +487,21 @@ target_compile_options(file_touch_db_test PRIVATE -Wall -Wextra)
 target_link_libraries(file_touch_db_test PRIVATE connector-jdbc
 	nlohmann_json::nlohmann_json Threads::Threads)
 
+# What DB::upsertGroup and DB::upsertUser write when little or nothing
+# is new, against a throwaway MySQL with every migration applied
+# (TGL_TEST_MYSQL_* as community_db_test); not part of the default build:
+#   cmake --build build --target group_user_upsert_db_test && build/group_user_upsert_db_test
+add_executable(group_user_upsert_db_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/group_user_upsert_db_test.cpp
+	src/tgloggerd/DB.cpp
+	${TGLOGGERD_MODEL_SOURCES}
+	src/mysql/ConnectionPool.cpp
+	src/mysql/Database.cpp)
+target_include_directories(group_user_upsert_db_test PRIVATE src)
+target_compile_options(group_user_upsert_db_test PRIVATE -Wall -Wextra)
+target_link_libraries(group_user_upsert_db_test PRIVATE connector-jdbc
+	nlohmann_json::nlohmann_json Threads::Threads)
+
 # ContactLookup over a fake Telegram and journal; not part of the
 # default build:
 #   cmake --build build --target contact_lookup_test && build/contact_lookup_test
