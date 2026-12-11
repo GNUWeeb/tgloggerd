@@ -734,8 +734,9 @@ func (l *listSpec) run(ctx context.Context, pr *pageRequest) (*listRun, error) {
 	}
 	// fallBack drops the search and shows the whole list, with err as
 	// the reason; a plain list whose asked-for sort ran out of time
-	// falls back to the default sort. False when nothing is left to
-	// drop.
+	// falls back to the default sort, unless it is that sort already
+	// (the same statement would only run out of time again). False
+	// when nothing is left to drop.
 	fallBack := func(err error) bool {
 		switch {
 		case len(req.Conds) > 0 || len(req.And) > 0:
@@ -744,7 +745,8 @@ func (l *listSpec) run(ctx context.Context, pr *pageRequest) (*listRun, error) {
 				st.Sort = l.defSort(sc)
 				req.Sort = l.sorts[st.Sort]
 			}
-		case explicit && errors.Is(err, logdb.ErrSearchTimeout):
+		case explicit && errors.Is(err, logdb.ErrSearchTimeout) &&
+			req.Sort != l.sorts[l.defSort(sc)]:
 			explicit = false
 			st.Sort = l.defSort(sc)
 			req.Sort = l.sorts[st.Sort]

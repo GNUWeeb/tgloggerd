@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"tgloggerd/webapi/internal/logdb"
@@ -434,8 +435,10 @@ func TestListTimeout(t *testing.T) {
 	// The search runs out of time for a condition or for the sort by
 	// paid stars; with always, for everything.
 	always := false
+	var runs atomic.Int32
 	slow := func(ctx context.Context, db *sql.DB, sc scope.Scope, en *logdb.Entity,
 		req logdb.SearchRequest) (*logdb.SearchResult, error) {
+		runs.Add(1)
 		if always || len(req.Conds) > 0 || len(req.And) > 0 || req.Sort == "paid_star_count" {
 			return nil, logdb.ErrSearchTimeout
 		}
@@ -462,6 +465,15 @@ func TestListTimeout(t *testing.T) {
 	if js(p["error"]) != timeout || num(p["total"]) != 0 || p["total_exact"] != false ||
 		len(p["rows"].([]any)) != 0 || num(p["pages"]) != 1 {
 		t.Errorf("plain list: %v", p)
+	}
+	// The default sort asked for by name, either way: falling back to
+	// it would only run the same statement again.
+	for _, dir := range []string{"desc", "asc"} {
+		runs.Store(0)
+		p = e.props("superadmin", "users", "sort", "msg_count", "dir", dir)
+		if js(p["error"]) != timeout || num(p["total"]) != 0 || runs.Load() != 1 {
+			t.Errorf("default sort %s: %d runs, %v", dir, runs.Load(), p)
+		}
 	}
 }
 
