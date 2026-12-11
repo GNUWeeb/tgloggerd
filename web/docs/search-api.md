@@ -146,7 +146,7 @@ With `?debug=1` (admin) the response echoes the exact generated SQL.
 | `NOT LIKE` | text | negation of `LIKE` |
 | `%LIKE%` | text | **contains**: the value is wrapped as `%value%` server-side (the user's own `%`/`_` are escaped, so their text matches literally). The easy "find rows containing this text" operator |
 | `NOT %LIKE%` | text | negation of `%LIKE%` (does not contain) |
-| `matches` | fulltext | `MATCH(col) AGAINST(value IN BOOLEAN MODE)` — full-text word search (message `text` fields; in the Go service also users' `bio` and groups' `description`). Supports Telegram-style boolean queries: `+must -exclude "a phrase"`. Words shorter than the server's min token length (3) are ignored |
+| `matches` | fulltext | `MATCH(col) AGAINST(value IN BOOLEAN MODE)` — full-text word search (message `text` fields; in the Go service also users' `bio` and groups' `description`). Supports Telegram-style boolean queries: `+must -exclude "a phrase"`. On MySQL, words shorter than 3 characters and stopwords are ignored; the search engine finds them, and splits words differently in other ways too (see [The `matches` value](#the-matches-value)) |
 | `IS NULL` `IS NOT NULL` | nullable fields | presence test (no `v`) |
 
 **History / current-username fields** are `EXISTS` fields: `=`/`LIKE`/`%LIKE%`
@@ -406,8 +406,10 @@ to MySQL instead.
 
 With the engine, `text matches <value>` (and `bio` or `description`
 `matches`) reads the value in the syntax
-of MySQL's boolean mode, so it means the same on both backends, plus
-`~` for typos:
+of MySQL's boolean mode, plus `~` for typos. The operators mean the
+same on both backends, but the words are not split the same way (see
+the table below), so a search can find other rows when MySQL answers
+it instead of the engine:
 
 | form | meaning |
 |------|---------|
@@ -427,6 +429,21 @@ next to each other), where MySQL, reading it as `kernel org`, also
 finds rows with either word anywhere. MySQL's `~ < >` before a word
 and parentheses are read as spaces; a value with nothing to look for
 matches nothing.
+
+Where the two backends differ (`backend.used` and `backend.fallback`
+in the answer say which one answered; MCP's `matches` always runs on
+MySQL):
+
+| text | MySQL | engine |
+|------|-------|--------|
+| words of 1 or 2 characters | ignored | found |
+| stopwords (`the`, `www`, `com`, ...) | ignored | found |
+| emoji | ignored | found |
+| a run of over 84 letters | ignored | found |
+| Chinese or Japanese (a run of Han, Hiragana or Katakana) | the whole run is one word, so a word inside it is not found: `天安门` does not find `我爱北京天安门` | each Han or Hiragana character is a word (a Katakana run stays one): `北京` finds rows with both characters anywhere (`京城以北`); `"北京"` finds them next to each other |
+| Thai (a run of Thai letters) | one word, as on the engine | one word: a word inside the run is not found |
+| accents outside Latin script | folded: `елка` finds `ёлка`, `Αθηνα` finds `Αθήνα` | not folded |
+| accents in Latin script | folded | folded |
 
 ### Parameters
 

@@ -16,8 +16,19 @@ import (
 )
 
 // The engine's queries: a full-text value read in the syntax of
-// MySQL's boolean mode, so a search means the same on both backends,
-// and the request scope as a filter of every query.
+// MySQL's boolean mode, and the request scope as a filter of every
+// query.
+//
+// The operators mean the same on both backends; the words do not,
+// since the engine's analyzers (index.go) split text otherwise than
+// MySQL's built-in full-text parser. MySQL ignores words under 3
+// characters, stopwords, emoji and runs over 84 letters, all of which
+// the engine finds; MySQL takes a run of Han or kana as one word, the
+// engine each Han or Hiragana character (a plain word matches its
+// characters anywhere, a phrase next to each other); MySQL folds
+// accents in every script, the engine in Latin only. A search MySQL
+// answers in the engine's place can so find other rows.
+// web/docs/search-api.md, "The matches value", has the table.
 //
 // The syntax (web/docs/search-api.md, "Search engine"):
 //
