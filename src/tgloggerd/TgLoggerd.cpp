@@ -1876,13 +1876,10 @@ void TgLoggerd::onFileMeta(const FileMeta &m)
 	f.orig_file_name = m.orig_file_name;
 	f.on_disk = false;
 	/* No local path to take an extension from: use the original name's,
-	 * if it fits the column (VARCHAR(10)). */
-	std::string ext = fs::path(m.orig_file_name).extension().string();
-	if (!ext.empty() && ext[0] == '.')
-		ext.erase(0, 1);
-	std::transform(ext.begin(), ext.end(), ext.begin(),
-		       [](unsigned char c) { return (char)std::tolower(c); });
-	if (!ext.empty() && ext.size() <= 10)
+	 * by the same rule as a stored file's (storeExt), which a later
+	 * download keeps. */
+	std::string ext = storeExt(m.orig_file_name);
+	if (!ext.empty())
 		f.file_ext = ext;
 
 	models::KnownFile k = db_->upsertFileMeta(f);
@@ -1960,11 +1957,7 @@ TgLoggerd::putInStore(const std::string &local_path, int64_t file_size,
 	}
 
 	/* Content-addressed: the blob is named <sha256>[.ext]. */
-	std::string ext = fs::path(local_path).extension().string();
-	if (!ext.empty() && ext[0] == '.')
-		ext.erase(0, 1);
-	std::transform(ext.begin(), ext.end(), ext.begin(),
-		       [](unsigned char c) { return (char)std::tolower(c); });
+	std::string ext = storeExt(local_path);
 
 	/*
 	 * Storage is limited. Files at or above max_store_file_size_ are not

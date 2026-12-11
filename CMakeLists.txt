@@ -547,6 +547,14 @@ add_executable(file_index_test EXCLUDE_FROM_ALL
 target_include_directories(file_index_test PRIVATE src)
 target_compile_options(file_index_test PRIVATE -Wall -Wextra)
 
+# The extension a stored file gets and where its blob lives
+# (StoragePath.hpp); not part of the default build:
+#   cmake --build build --target storage_path_test && build/storage_path_test
+add_executable(storage_path_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/storage_path_test.cpp)
+target_include_directories(storage_path_test PRIVATE src)
+target_compile_options(storage_path_test PRIVATE -Wall -Wextra)
+
 # The TDLib message id helpers (MessageIds.hpp); not part of the default
 # build:
 #   cmake --build build --target message_ids_test && build/message_ids_test
