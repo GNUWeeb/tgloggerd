@@ -137,11 +137,13 @@ func run(log *slog.Logger, cfg *config.Config) error {
 			MaxSubscribers: cfg.LiveMaxSubscribers,
 			Log:            log,
 		})
-		go hub.Run(ctx)
 	}
-	engine, err := startSearchEngine(ctx, log, cfg, hub, dc)
+	engine, resume, err := startSearchEngine(ctx, log, cfg, hub, dc)
 	if err != nil {
 		return err
+	}
+	if hub != nil {
+		go func() { hub.RunFrom(ctx, resume(ctx)) }()
 	}
 
 	// Pages link the client bundle vite build wrote; without it they
@@ -281,28 +283,35 @@ func run(log *slog.Logger, cfg *config.Config) error {
 // the daemon's stream, so the three hold one subscription of the
 // daemon's. Without the daemon's API the reconciles alone keep the
 // indices in step.
+//
+// It does not start hub, the live hub (nil when live updates are off):
+// the caller runs it from the seq resume returns, which is where the
+// messages' indexer left the daemon's stream (searchengine.ResumeSeq),
+// so the events of a downtime reach the indexer; 0 when this instance
+// does not index.
 func startSearchEngine(ctx context.Context, log *slog.Logger, cfg *config.Config,
-	hub *live.Hub, dc *daemon.Client) (server.SearchEngine, error) {
+	hub *live.Hub, dc *daemon.Client) (server.SearchEngine, func(context.Context) uint64, error) {
+	resume := func(context.Context) uint64 { return 0 }
 	se := cfg.SearchEngine
 	if se.URL == "" {
 		log.Info("search engine: off (no WEBAPI_SEARCH_ENGINE_URL); search uses MySQL")
-		return nil, nil
+		return nil, resume, nil
 	}
 	c, err := searchengine.NewClient(se.URL)
 	if err != nil {
-		return nil, fmt.Errorf("WEBAPI_SEARCH_ENGINE_URL: %w", err)
+		return nil, nil, fmt.Errorf("WEBAPI_SEARCH_ENGINE_URL: %w", err)
 	}
 	x, err := c.Index(se.Index)
 	if err != nil {
-		return nil, fmt.Errorf("WEBAPI_SEARCH_ENGINE_INDEX: %w", err)
+		return nil, nil, fmt.Errorf("WEBAPI_SEARCH_ENGINE_INDEX: %w", err)
 	}
 	ux, err := c.ProfileIndex(se.UsersIndex, searchengine.ProfileUsers)
 	if err != nil {
-		return nil, fmt.Errorf("WEBAPI_SEARCH_ENGINE_USERS_INDEX: %w", err)
+		return nil, nil, fmt.Errorf("WEBAPI_SEARCH_ENGINE_USERS_INDEX: %w", err)
 	}
 	gx, err := c.ProfileIndex(se.GroupsIndex, searchengine.ProfileGroups)
 	if err != nil {
-		return nil, fmt.Errorf("WEBAPI_SEARCH_ENGINE_GROUPS_INDEX: %w", err)
+		return nil, nil, fmt.Errorf("WEBAPI_SEARCH_ENGINE_GROUPS_INDEX: %w", err)
 	}
 	engine := searchengine.NewEngine(x, searchengine.EngineOptions{
 		Timeout: se.Timeout,
@@ -318,20 +327,22 @@ func startSearchEngine(ctx context.Context, log *slog.Logger, cfg *config.Config
 		log.Info("search engine: another instance indexes (WEBAPI_SEARCH_ENGINE_INDEXER=0)",
 			"url", c.URL(), "index", x.Name(), "users_index", ux.Name(),
 			"groups_index", gx.Name())
-		return engine, nil
+		return engine, resume, nil
 	}
 	pc := cfg.RO
 	// One connection per indexer below.
 	pc.Name, pc.Conns = "index", 3
 	pool, err := openPool(log, pc)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if hub == nil && dc.Enabled() {
 		// Live updates are off: the indexers' own hub, which stops
 		// with ctx.
 		hub = live.NewHub(live.DaemonSource{Client: dc, Log: log}, live.Options{Log: log})
-		go hub.Run(ctx)
+		go func() { hub.RunFrom(ctx, searchengine.ResumeSeq(ctx, x)) }()
+	} else if hub != nil {
+		resume = func(ctx context.Context) uint64 { return searchengine.ResumeSeq(ctx, x) }
 	}
 	var src, psrc live.Source
 	if hub != nil {
@@ -351,12 +362,12 @@ func startSearchEngine(ctx context.Context, log *slog.Logger, cfg *config.Config
 	uix, err := searchengine.NewProfileIndexer(pool, ux, psrc, o)
 	if err != nil {
 		pool.Close()
-		return nil, err
+		return nil, nil, err
 	}
 	gix, err := searchengine.NewProfileIndexer(pool, gx, psrc, o)
 	if err != nil {
 		pool.Close()
-		return nil, err
+		return nil, nil, err
 	}
 	var wg sync.WaitGroup
 	for _, run := range []func(context.Context){ix.Run, uix.Run, gix.Run} {
@@ -372,7 +383,7 @@ func startSearchEngine(ctx context.Context, log *slog.Logger, cfg *config.Config
 	}()
 	log.Info("search engine: indexing", "url", c.URL(), "index", x.Name(),
 		"users_index", ux.Name(), "groups_index", gx.Name())
-	return engine, nil
+	return engine, resume, nil
 }
 
 // commandTimeout bounds a one-off command.

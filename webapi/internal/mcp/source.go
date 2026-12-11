@@ -43,7 +43,8 @@ func newSource(s msgSource) *msgSource {
 	s.selectCols = "SELECT /*+ MAX_EXECUTION_TIME(5000) */ " +
 		"m.message_id, m.chat_id, " + s.sender + " AS sender_user_id, m.date, " +
 		"FROM_UNIXTIME(m.date) AS sent_at, m.content_type, m.text, " +
-		"m.is_forwarded, " + s.channel + " AS is_channel_post, m.reply_to_msg_id, m.deleted_at, " +
+		"m.is_forwarded, " + s.channel + " AS is_channel_post, m.reply_to_msg_id, " +
+		"m.reply_to_chat_id, m.deleted_at, " +
 		"m.edit_date, " +
 		s.chatTitle + " AS group_title, " +
 		s.senderName + " AS sender_name, " +

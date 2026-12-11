@@ -301,7 +301,9 @@ Json propLimit(const char *desc = "1-200, default 50.")
  *
  * Absent bounds mean "all time" rather than a default window, except where a
  * tool documents otherwise. Both bounds are inclusive, which is what a caller
- * writing "2026-01-01 to 2026-01-31" means.
+ * writing "2026-01-01 to 2026-01-31" means: a plain-date end_date is the last
+ * second of its day (flt::parseEndDate), so the 31st counts, and a start_date
+ * equal to it is a one-day window.
  */
 struct DateRange {
 	std::string sql;   /* "" when unbounded */
@@ -336,7 +338,7 @@ DateRange dateRange(const Json &args, long long defaultStart = 0)
 		dr.hasStart = true;
 	}
 	if (args.contains("end_date") && !args["end_date"].is_null()) {
-		dr.end = flt::parseDate(args["end_date"]);
+		dr.end = flt::parseEndDate(args["end_date"]);
 		dr.hasEnd = true;
 	}
 	if (dr.hasStart && dr.hasEnd && dr.start > dr.end)
@@ -366,13 +368,16 @@ DateRange dateRange(const Json &args, long long defaultStart = 0)
 const flt::Field kMsgFields[] = {
 	{ "text", "m.text", flt::FType::FullText, "",
 	  "message body; word-based, so words shorter than 3 characters are "
-	  "ignored by the index", "" },
+	  "ignored by the index. A value takes at most 10 terms and 2 "
+	  "wildcards (word*, 3 or more characters before the *); a filter "
+	  "at most 4 match conditions", "" },
 	{ "group_id", "m.chat_id", flt::FType::Int, "",
 	  "the group's id (negative)", "" },
 	{ "sender_user_id", "m.sender_user_id", flt::FType::Int, "",
 	  "author's Telegram user id", "" },
 	{ "message_id", "m.message_id", flt::FType::Int, "",
-	  "per-group message id", "" },
+	  "per-group message id; needs group_id (for a list of ids, use "
+	  "telegram_get_messages)", "" },
 	{ "date", "m.date", flt::FType::DateTs, "",
 	  "when it was SENT; accepts YYYY-MM-DD or a unix timestamp", "" },
 	{ "content_type", "m.content_type", flt::FType::Enum,
@@ -746,8 +751,20 @@ Json messageRow(const drogon::orm::Row &r, const RowOpts &o)
 	if (o.wants("is_channel_post") && (!o.compact || chan))
 		j["is_channel_post"] = chan;
 
-	if (o.wants("reply_to_message_id") && !r["reply_to_msg_id"].isNull())
-		j["reply_to_message_id"] = colI64(r, "reply_to_msg_id");
+	/*
+	 * A reply's message id is its chat's, which may be another one than
+	 * the row's: emitted alone, a caller would read it as a message of
+	 * this chat, an unrelated one. Only a reply within the chat (a NULL
+	 * chat is taken as this one) carries the id; a reply to another chat
+	 * says only that it is one.
+	 */
+	if (o.wants("reply_to_message_id") && !r["reply_to_msg_id"].isNull()) {
+		if (r["reply_to_chat_id"].isNull() ||
+		    colI64(r, "reply_to_chat_id") == colI64(r, "chat_id"))
+			j["reply_to_message_id"] = colI64(r, "reply_to_msg_id");
+		else
+			j["reply_is_cross_chat"] = true;
+	}
 
 	/*
 	 * Always present outside compact mode, never inferred from absence. A
@@ -859,7 +876,8 @@ constexpr const char *MSG_SELECT =
 	"SELECT /*+ MAX_EXECUTION_TIME(5000) */ "
 	"m.message_id, m.chat_id, m.sender_user_id, m.date, "
 	"FROM_UNIXTIME(m.date) AS sent_at, m.content_type, m.text, "
-	"m.is_forwarded, m.is_channel_post, m.reply_to_msg_id, m.deleted_at, "
+	"m.is_forwarded, m.is_channel_post, m.reply_to_msg_id, "
+	"m.reply_to_chat_id, m.deleted_at, "
 	"m.edit_date, "
 	"g.title AS group_title, "
 	"TRIM(CONCAT(" OWN_NAME("su", "first_name") ", ' ', "
@@ -1492,6 +1510,8 @@ void addRowShapeProps(Json &props)
 		  "is_edited, is_deleted, edit_date, deleted_at, "
 		  "previous_version_count, history_available_via, media, "
 		  "link_preview. "
+		  "reply_to_message_id is a message of the same chat; a reply "
+		  "to another chat carries reply_is_cross_chat: true instead. "
 		  "message_id is always included -- it is the handle every "
 		  "follow-up call needs. Cuts response size several-fold on a "
 		  "wide scan." }
@@ -2439,7 +2459,9 @@ void add_telegram_list_group_senders(gwmcp::ToolRegistry &registry,
 			{ "end_date",
 			  Json{ { "description",
 				  "Only count messages on or before "
-				  "this date. Omit for all time." } } },
+				  "this date; a plain YYYY-MM-DD "
+				  "includes that whole day (UTC). "
+				  "Omit for all time." } } },
 			{ "include_total",
 			  Json{ { "type", "boolean" },
 				{ "description",
@@ -2584,7 +2606,9 @@ void add_telegram_count_user_messages(gwmcp::ToolRegistry &registry,
 			{ "end_date",
 			  Json{ { "description",
 				  "Only count messages on or before "
-				  "this date. Omit for all time." } } } } },
+				  "this date; a plain YYYY-MM-DD "
+				  "includes that whole day (UTC). "
+				  "Omit for all time." } } } } },
 		{ "required", Json::array({ "group_id", "user_id" }) },
 	};
 	t.handler = [db](const Json &args) {
@@ -2760,7 +2784,9 @@ void add_telegram_popular_words(gwmcp::ToolRegistry &registry,
 				  "timestamp. Default: 30 days ago." } } },
 			{ "end_date",
 			  Json{ { "description",
-				  "Window end. Default: now." } } },
+				  "Window end, inclusive; a plain "
+				  "YYYY-MM-DD includes that whole day "
+				  "(UTC). Default: now." } } },
 			{ "min_length",
 			  Json{ { "type", "integer" },
 				{ "description",
@@ -2797,6 +2823,16 @@ Json run_telegram_search_messages(const drogon::orm::DbClientPtr &db, const Json
 	flt::Compiled c;
 	if (args.contains("filter"))
 		c = flt::compile(kMsgSchema, args["filter"]);
+
+	/*
+	 * message_id is per chat, so without group_id it names one message
+	 * in each readable group, and the gate's list of groups times the
+	 * ids gives MySQL so many ranges that it walks the whole date index
+	 * instead, up to the statement timeout. Ask for the group.
+	 */
+	if (c.names("message_id") &&
+	    !(args.contains("group_id") && args["group_id"].is_number_integer()))
+		throw ToolError("message_id is per chat; pass group_id, or use telegram_get_messages");
 
 	QueryReq q;
 	/* group_id is folded into the gate rather than ANDed separately, so
@@ -2850,6 +2886,10 @@ void add_telegram_search_messages(gwmcp::ToolRegistry &registry,
 		"\nOperators: =, !=, <, >, <=, >=, contains, "
 		"not_contains, starts_with, in, between, is_null, "
 		"is_not_null, match.\n\n"
+		"A plain date (YYYY-MM-DD) is that whole day in UTC: = "
+		"matches any time on it, <= and between include it, > "
+		"starts after it. Give a time with an offset "
+		"(2026-01-31T23:59:59+07:00) for a day elsewhere.\n\n"
 		"Example -- messages mentioning \"kernel\" in either of "
 		"two groups, excluding photos:\n"
 		"{\"and\":[{\"field\":\"text\",\"op\":\"match\","
@@ -2871,7 +2911,7 @@ void add_telegram_search_messages(gwmcp::ToolRegistry &registry,
 		"(include_history: true).\n\n"
 		"Example -- everything edited in one week, cheapest form:\n"
 		"{\"filter\":{\"field\":\"edit_date\",\"op\":\"between\","
-		"\"value\":[\"2026-01-01\",\"2026-01-08\"]},"
+		"\"value\":[\"2026-01-01\",\"2026-01-07\"]},"
 		"\"order_by\":\"edit_date\",\"limit\":200,"
 		"\"fields\":[\"message_id\",\"sender_username\","
 		"\"edit_date\",\"previous_version_count\"],"
@@ -3181,7 +3221,7 @@ void add_telegram_get_messages(gwmcp::ToolRegistry &registry,
 		"and what changed\":\n"
 		"  1. telegram_search_messages with filter {\"field\":"
 		"\"edit_date\",\"op\":\"between\",\"value\":[\"2026-01-01\","
-		"\"2026-01-08\"]}, order_by edit_date, "
+		"\"2026-01-07\"]}, order_by edit_date, "
 		"fields [\"message_id\",\"previous_version_count\"]\n"
 		"  2. telegram_get_messages with those message_ids and "
 		"include_history: true\n\n"

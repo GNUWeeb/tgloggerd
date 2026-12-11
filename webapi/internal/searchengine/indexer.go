@@ -28,6 +28,10 @@ import (
 //     row again by the tables' unique (chat_id, message_id) keys and
 //     writes its document, gathering the events of half a second into
 //     one read and one bulk.
+//     The state keeps the seq up to which the events are written
+//     (State.Seq), and the service resumes the daemon's stream after
+//     it when it starts (ResumeSeq, live.Hub.RunFrom), so the events
+//     of a downtime the daemon still holds are replayed.
 //   - The catch-up pass: the rows above the state's NextID, in primary
 //     key order, a batch at a time with a pause between batches, so
 //     the live MySQL is never starved. From an empty state it is the
@@ -133,6 +137,9 @@ type Indexer struct {
 	saved      time.Time // when st was last written
 	pending    map[msgKey]struct{}
 	reconcile  time.Time // when the next reconcile is due
+	// taken is the seq of the last event taken from the stream; a
+	// flush that empties pending moves the state's Seq to it.
+	taken uint64
 }
 
 // NewIndexer is an indexer reading db (the logger's schema) into x, fed
@@ -281,7 +288,7 @@ func (ix *Indexer) Run(ctx context.Context) {
 		}
 		if ix.src != nil && !following {
 			following = true
-			go follow(ctx, ix.src, log, isMessageEvent, &ix.up, func(e live.Event) {
+			go follow(ctx, ix.src, log, isMessageEvent, ix.st.Seq, &ix.up, func(e live.Event) {
 				select {
 				case ix.events <- e:
 				default:
@@ -475,12 +482,12 @@ func retry(ctx context.Context, log *slog.Logger, what string, f func() error) b
 // done is whether the catch-up pass reached the end of both tables.
 func (ix *Indexer) done() bool { return ix.st.Group.Done && ix.st.Private.Done }
 
-// follow keeps the event source connected, resuming after the last
-// seq seen, until ctx ends. It hands deliver the resyncs and the events
-// of the kinds want takes, and keeps up set while the stream delivers.
+// follow keeps the event source connected, from since (0: now) and
+// then resuming after the last seq seen, until ctx ends. It hands
+// deliver the resyncs and the events of the kinds want takes, and
+// keeps up set while the stream delivers.
 func follow(ctx context.Context, src live.Source, log *slog.Logger, want func(string) bool,
-	up *atomic.Bool, deliver func(live.Event)) {
-	var since uint64
+	since uint64, up *atomic.Bool, deliver func(live.Event)) {
 	wait := time.Second
 	for ctx.Err() == nil {
 		got := false
@@ -520,10 +527,12 @@ func (ix *Indexer) event(e live.Event) {
 	case live.KindResync:
 		// Events were missed: reconcile soon.
 		ix.repairDue(context.Background())
+		ix.taken = e.Seq
 	case live.KindMessageNew, live.KindMessageEdited, live.KindMessageDeleted:
 		if e.ChatID != 0 && e.MessageID != 0 {
 			ix.pending[msgKey{e.ChatID, e.MessageID}] = struct{}{}
 		}
+		ix.taken = e.Seq
 	}
 }
 
@@ -538,6 +547,7 @@ func (ix *Indexer) flush(ctx context.Context) {
 		ix.repairDue(ctx)
 	}
 	if len(ix.pending) == 0 {
+		ix.st.Seq = ix.taken
 		return
 	}
 	by := map[*table][]msgKey{}
@@ -568,6 +578,7 @@ func (ix *Indexer) flush(ctx context.Context) {
 		return
 	}
 	clear(ix.pending)
+	ix.st.Seq = ix.taken
 }
 
 func (ix *Indexer) flushFailed(err error) {

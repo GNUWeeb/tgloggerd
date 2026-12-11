@@ -112,12 +112,21 @@ func NewHub(src Source, o Options) *Hub {
 // Run keeps the source connected until ctx ends, resuming from the last
 // seq after every disconnect. When ctx ends every subscriber's stream
 // ends too.
-func (h *Hub) Run(ctx context.Context) {
+func (h *Hub) Run(ctx context.Context) { h.RunFrom(ctx, 0) }
+
+// RunFrom is Run with the first connection resuming after since, a seq
+// the source sent to an earlier run of the service (0: from now). The
+// source then replays the events after it that it still holds, as for
+// a reconnect, so a subscriber that last saw since (a search indexer,
+// from its saved state) gets the events published while the service
+// was down; a since the source no longer knows gives a resync.
+func (h *Hub) RunFrom(ctx context.Context, since uint64) {
+	first := since
 	wait := h.o.RetryMin
 	failing := false
 	for {
 		h.mu.Lock()
-		since := uint64(0)
+		since := first
 		if h.started {
 			since = h.hi
 		}

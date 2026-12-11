@@ -85,7 +85,8 @@ func propLimit(desc string) map[string]any {
 	return map[string]any{"type": "integer", "description": desc}
 }
 
-// dateRange is an optional inclusive start/end on m.date.
+// dateRange is an optional inclusive start/end on m.date; a plain-date
+// end is the last second of its day (parseEndDate).
 type dateRange struct {
 	sql              string
 	binds            []any
@@ -119,7 +120,7 @@ func parseDateRange(args map[string]any, defaultStart int64) (dateRange, error) 
 		d.start, d.hasStart = defaultStart, true
 	}
 	if v, ok := args["end_date"]; ok && v != nil {
-		e, err := parseDate(v)
+		e, err := parseEndDate(v)
 		if err != nil {
 			return d, err
 		}
@@ -145,10 +146,13 @@ func parseDateRange(args map[string]any, defaultStart int64) (dateRange, error) 
 var msgSchema = schema{
 	{"text", "m.text", fFullText, "",
 		"message body; word-based, so words shorter than 3 characters are " +
-			"ignored by the index", ""},
+			"ignored by the index. A value takes at most 10 terms and 2 " +
+			"wildcards (word*, 3 or more characters before the *); a filter " +
+			"at most 4 match conditions", ""},
 	{"group_id", "m.chat_id", fInt, "", "the group's id (negative)", ""},
 	{"sender_user_id", "m.sender_user_id", fInt, "", "author's Telegram user id", ""},
-	{"message_id", "m.message_id", fInt, "", "per-group message id", ""},
+	{"message_id", "m.message_id", fInt, "", "per-group message id; needs group_id " +
+		"(for a list of ids, use telegram_get_messages)", ""},
 	{"date", "m.date", fDateTs, "",
 		"when it was SENT; accepts YYYY-MM-DD or a unix timestamp", ""},
 	{"content_type", "m.content_type", fEnum,
@@ -475,8 +479,17 @@ func (t *telegram) messageRow(r row, o *rowOpts) map[string]any {
 			j[outgoingField] = out
 		}
 	}
+	// A reply's message id is its chat's, which may be another one
+	// than the row's: emitted alone, a caller would read it as a
+	// message of this chat, an unrelated one. Only a reply within the
+	// chat (a NULL chat is taken as this one) carries the id; a reply
+	// to another chat says only that it is one.
 	if o.wants("reply_to_message_id") && !r.null("reply_to_msg_id") {
-		j["reply_to_message_id"] = r.i64("reply_to_msg_id")
+		if r.null("reply_to_chat_id") || r.i64("reply_to_chat_id") == r.i64("chat_id") {
+			j["reply_to_message_id"] = r.i64("reply_to_msg_id")
+		} else {
+			j["reply_is_cross_chat"] = true
+		}
 	}
 	edited := r.i64("edit_date") != 0
 	deleted := !r.null("deleted_at")

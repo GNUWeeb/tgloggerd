@@ -50,8 +50,8 @@ func roleArchive(t *testing.T, db *sql.DB) {
 // them reads the files in the order asked for and tests each by its
 // preview (a dependent subquery, the LIMIT ending the scan), rather
 // than reading every preview, looking each file up and sorting them
-// all. A count, an order no index gives and a deep page read every
-// match anyway and keep the semijoin.
+// all, in either direction. A count, an order no index gives and a
+// deep page read every match anyway and keep the semijoin.
 func TestFileRolePlans(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t, testdb.Logger, "sample").DB
@@ -73,7 +73,7 @@ func TestFileRolePlans(t *testing.T) {
 		{"member", member, SearchRequest{Conds: lp, Limit: 24, Sort: "created_at"}, true},
 		{"name", scope.Everything(), SearchRequest{Conds: lp, Limit: 24, Sort: "name"}, false},
 		{"created_at asc", scope.Everything(),
-			SearchRequest{Conds: lp, Limit: 24, Sort: "created_at", Order: "asc"}, false},
+			SearchRequest{Conds: lp, Limit: 24, Sort: "created_at", Order: "asc"}, true},
 		{"deep", scope.Everything(), SearchRequest{Conds: lp, Limit: 24, Offset: 2000}, false},
 	} {
 		b, err := Files.build(c.sc, c.req)

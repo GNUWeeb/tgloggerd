@@ -141,6 +141,12 @@ INSERT INTO telegram_group_messages (id, chat_id, message_id, sender_user_id, is
 	(5301, -1002000000004, 401 << 20, 9300000005, 0, 1794700170, 0, 'text',
 	 'family dinner, kernel talk banned', NULL, NULL, 0, NULL);
 
+-- Replies, chat included as the daemon stores them: 5002 answers 5001
+-- in its own group, 5012 quotes a message of the unexposed group.
+UPDATE telegram_group_messages SET reply_to_chat_id = -1002000000001 WHERE id = 5002;
+UPDATE telegram_group_messages SET reply_to_chat_id = -1002000000003,
+	reply_to_msg_id = 301 << 20 WHERE id = 5012;
+
 INSERT INTO telegram_group_message_edits (group_message_id, content_type, text, file_id,
 	edit_date, created_at) VALUES
 	(5003, 'document', 'patch attached\nTested on one box', NULL, 0,

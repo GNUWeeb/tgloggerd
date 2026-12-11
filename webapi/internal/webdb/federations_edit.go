@@ -211,10 +211,13 @@ func fedName(err error) error {
 // over it; the creation is tried again.
 var errNextID = errors.New("federation id taken meanwhile")
 
-// CreateFederation makes a federation with the next id, MAX(id) + 1,
-// and audits it, in one transaction. Two creations at once may pick
-// the same id, or deadlock over the end of the table; the loser is
-// rolled back and tried again with the next id.
+// CreateFederation makes a federation with the next id and audits it,
+// in one transaction. An id is never given out twice: an MCP token's
+// scope keeps a deleted federation's entry, which must reach nothing
+// forever. The next id is web_federation_seq's next_id, or MAX(id) + 1
+// when a row was inserted behind it; creations take turns on that
+// row's lock. Should two still collide on an id or deadlock, the loser
+// is rolled back and tried again.
 func CreateFederation(ctx context.Context, db *sql.DB, actor uint64, w FederationWrite,
 	ip string) (uint64, error) {
 	if w.Name == nil {
@@ -240,11 +243,16 @@ func createFederation(ctx context.Context, db *sql.DB, actor uint64, w Federatio
 		return 0, err
 	}
 	defer tx.Rollback()
-	var id uint64
-	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(id), 0) + 1 FROM web_federations").
-		Scan(&id); err != nil {
+	var id, above uint64
+	if err := tx.QueryRowContext(ctx, "SELECT next_id FROM web_federation_seq "+
+		"WHERE one = 1 FOR UPDATE").Scan(&id); err != nil {
 		return 0, nextID(err)
 	}
+	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(id), 0) + 1 FROM web_federations").
+		Scan(&above); err != nil {
+		return 0, nextID(err)
+	}
+	id = max(id, above)
 	var description string
 	if w.Description != nil {
 		description = *w.Description
@@ -252,6 +260,10 @@ func createFederation(ctx context.Context, db *sql.DB, actor uint64, w Federatio
 	if _, err := tx.ExecContext(ctx, "INSERT INTO web_federations (id, name, description, "+
 		"created_by) VALUES (?, ?, ?, ?)", id, *w.Name, description, actor); err != nil {
 		return 0, nextID(fedName(err))
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE web_federation_seq SET next_id = ? WHERE one = 1",
+		id+1); err != nil {
+		return 0, nextID(err)
 	}
 	detail, err := writeFederation(ctx, tx, id, w, nil)
 	if err != nil {

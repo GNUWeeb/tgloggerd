@@ -76,8 +76,8 @@ std::string readSecret(const char *prompt)
 
 /*
  * Seed (or reset) a superadmin account. Prompts for the password twice on
- * stdin, hashes it with argon2id, then upserts the row over the "app"
- * DbClient. The write is driven by Drogon's own event loop
+ * stdin, hashes it with argon2id, then creates or resets the account
+ * (dao::accounts::seedAdmin) over the "app" DbClient. The write is driven by Drogon's own event loop
  * (registerBeginningAdvice + async_run) rather than a standalone client, then
  * the loop quits. Returns a process exit code.
  */
@@ -90,8 +90,9 @@ int seedAdmin(const tgweb::Config &cfg, const std::string &username)
 
 	std::string p1 = readSecret("New superadmin password: ");
 	std::string p2 = readSecret("Confirm password: ");
-	if (p1.empty()) {
-		std::cerr << "error: password must not be empty\n";
+	/* As both services require (webapi MinPasswordLen). */
+	if (p1.size() < 8) {
+		std::cerr << "error: the password must be at least 8 bytes\n";
 		return 1;
 	}
 	if (p1 != p2) {
@@ -112,10 +113,17 @@ int seedAdmin(const tgweb::Config &cfg, const std::string &username)
 		drogon::async_run([&]() -> drogon::Task<> {
 			try {
 				auto db = drogon::app().getDbClient("app");
-				co_await tgweb::dao::accounts::seedAdmin(db,
-						username, hash);
-				std::cerr << "Seeded superadmin account '"
-					  << username << "'.\n";
+				auto res = co_await tgweb::dao::accounts::seedAdmin(
+						db, username, hash);
+				if (res.created)
+					std::cerr << "Created superadmin account '"
+						  << res.username << "'.\n";
+				else
+					std::cerr << "Reset account '" << res.username
+						  << "' (was " << res.oldRole
+						  << (res.wasActive ? "" : ", disabled")
+						  << ") to an active superadmin; "
+						  << "its sessions are ended.\n";
 			} catch (const std::exception &e) {
 				std::cerr << "error: " << e.what() << "\n";
 				rc = 1;
