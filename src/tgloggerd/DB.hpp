@@ -533,6 +533,16 @@ public:
 	uint64_t touchFiles(const std::vector<uint64_t> &files_ids);
 
 	/*
+	 * Raise accessed_at of each file to the time it was last used
+	 * (pairs of id and Unix time, see FileTouches), capped at now,
+	 * only where that is more than an hour newer than what the row
+	 * holds, keeping updated_at. A use older than the row's
+	 * accessed_at changes nothing. Returns the rows moved.
+	 */
+	uint64_t touchFilesAt(
+		const std::vector<std::pair<uint64_t, int64_t>> &uses);
+
+	/*
 	 * StorageJanitor queries (models/FileEvict.cpp). Times are DATETIME
 	 * strings as the database prints them, so they compare back exactly.
 	 */

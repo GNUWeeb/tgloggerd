@@ -118,6 +118,7 @@ add_executable(tgloggerd
 	src/tgloggerd/FileFetcher.hpp
 	src/tgloggerd/FileIds.hpp
 	src/tgloggerd/FileIndex.hpp
+	src/tgloggerd/FileTouches.hpp
 	src/tgloggerd/ChatRef.cpp
 	src/tgloggerd/ChatRef.hpp
 	src/tgloggerd/ChatApi.cpp
@@ -468,6 +469,22 @@ add_executable(shared_file_db_test EXCLUDE_FROM_ALL
 target_include_directories(shared_file_db_test PRIVATE src)
 target_compile_options(shared_file_db_test PRIVATE -Wall -Wextra)
 target_link_libraries(shared_file_db_test PRIVATE connector-jdbc
+	nlohmann_json::nlohmann_json Threads::Threads)
+
+# A file linked without a download counts as used as of the message's date
+# (FileTouches.hpp, DB::touchFilesAt), against a throwaway MySQL with every
+# migration applied (TGL_TEST_MYSQL_* as community_db_test); not part of
+# the default build:
+#   cmake --build build --target file_touch_db_test && build/file_touch_db_test
+add_executable(file_touch_db_test EXCLUDE_FROM_ALL
+	src/tgloggerd/tests/file_touch_db_test.cpp
+	src/tgloggerd/DB.cpp
+	${TGLOGGERD_MODEL_SOURCES}
+	src/mysql/ConnectionPool.cpp
+	src/mysql/Database.cpp)
+target_include_directories(file_touch_db_test PRIVATE src)
+target_compile_options(file_touch_db_test PRIVATE -Wall -Wextra)
+target_link_libraries(file_touch_db_test PRIVATE connector-jdbc
 	nlohmann_json::nlohmann_json Threads::Threads)
 
 # ContactLookup over a fake Telegram and journal; not part of the

@@ -1538,6 +1538,8 @@ int TgLoggerd::start(void)
 	steps.drain = [this] {
 		files_->shutdown();
 		serial_->shutdown();
+		/* The serial worker is done linking: the last file uses. */
+		flushFileTouches();
 		bot_watch_->stop();
 		events_->stop();
 		/* No more forward() calls arrive: stop the refresh thread and
@@ -1771,6 +1773,7 @@ void TgLoggerd::onMessageFile(const MessageFile &m)
  */
 void TgLoggerd::onMessageFileLink(const MessageFileLink &lk)
 {
+	touchLinkedFile(lk.file_id, lk.date);
 	if (lk.is_link_preview) {
 		db_->setLinkPreviewPhoto(lk.chat_id, lk.message_id, lk.is_group,
 					 lk.file_id);
@@ -1816,8 +1819,35 @@ void TgLoggerd::onMessageFileLink(const MessageFileLink &lk)
  * was written, through the same setters (and so the same photo history) as
  * onProfilePhoto and onGroupPhoto, without downloading or storing it again.
  */
+/*
+ * A file linked without a download is in use as of @date (0: now): raise
+ * its accessed_at, batched (FileTouches), so a file that keeps being posted
+ * is not evicted as unused. Runs on serial_.
+ */
+void TgLoggerd::touchLinkedFile(uint64_t file_id, int64_t date)
+{
+	if (file_touches_.add(file_id, date, std::time(nullptr)))
+		flushFileTouches();
+}
+
+void TgLoggerd::flushFileTouches(void)
+{
+	auto uses = file_touches_.take(std::time(nullptr));
+	if (uses.empty())
+		return;
+	try {
+		uint64_t n = db_->touchFilesAt(uses);
+		pr_debug(l_, "file access: %llu of %zu linked file(s) marked"
+			 " used", (unsigned long long)n, uses.size());
+	} catch (const std::exception &e) {
+		pr_warn(l_, "file access: could not mark %zu linked file(s)"
+			" used: %s", uses.size(), e.what());
+	}
+}
+
 void TgLoggerd::onPhotoLink(const PhotoLink &pl)
 {
+	touchLinkedFile(pl.file_id, 0);
 	if (pl.is_group) {
 		db_->setGroupPhoto(pl.owner_id, pl.file_id);
 		events_->groupUpdated(pl.owner_id, { "photo" });

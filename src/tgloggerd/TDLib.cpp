@@ -821,6 +821,9 @@ struct TDLib::Impl {
 		 * position in telegram_message_files; empty for the main. */
 		std::string	role{};
 		int		position = 0;
+		/* The message's date, or edit date if later; 0 for now
+		 * (see MessageFileLink::date). */
+		int64_t		date = 0;
 	};
 	/*
 	 * Keyed by TDLib file id -- which TDLib DEDUPLICATES by remote id, so
@@ -2981,12 +2984,17 @@ void TDLib::Impl::maybe_download_message_file(const td_api::message &message,
 
 	const char *category = "unknown";
 	std::string file_name;
+	const int64_t used = std::max<int64_t>(message.date_,
+					       message.edit_date_);
 	const td_api::file *f =
 		message_content_file(*message.content_, &category, &file_name);
-	if (f)
-		ingest_message_file(PendingMsgFile{ message.chat_id_,
+	if (f) {
+		PendingMsgFile ref{ message.chat_id_,
 			to_server_msg_id(message.id_), is_group, category,
-			file_name }, *f);
+			file_name };
+		ref.date = used;
+		ingest_message_file(std::move(ref), *f);
+	}
 
 	for (const auto &x : message_extra_files(*message.content_)) {
 		PendingMsgFile ref{ message.chat_id_,
@@ -2994,6 +3002,7 @@ void TDLib::Impl::maybe_download_message_file(const td_api::message &message,
 			x.file_name };
 		ref.role = x.role;
 		ref.position = x.position;
+		ref.date = used;
 		ingest_message_file(std::move(ref), *x.file);
 	}
 }
@@ -3031,6 +3040,7 @@ void TDLib::Impl::ingest_message_file(PendingMsgFile ref,
 					    fid->id };
 			lk.role = ref.role;
 			lk.position = ref.position;
+			lk.date = ref.date;
 			message_file_link_handler_(lk);
 			return;
 		}

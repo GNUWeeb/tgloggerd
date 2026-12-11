@@ -117,6 +117,13 @@ struct MessageFileLink {
 	uint64_t	file_id;	/* existing telegram_files.id */
 	std::string	role{};		/* see MessageFile */
 	int		position = 0;
+	/*
+	 * When the message last used the file: its date, or its edit date
+	 * if later; 0 for now (a link preview that resolved late). The
+	 * file's accessed_at is raised to it (FileTouches). Appended: the
+	 * struct is aggregate-initialized.
+	 */
+	int64_t		date = 0;
 };
 
 /*
