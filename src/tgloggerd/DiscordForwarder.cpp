@@ -790,6 +790,27 @@ void DiscordForwarder::post_one_and_record(const std::string &url,
 		} catch (const std::exception &e) {
 			pr_warn(l_, "discord: record sent-message failed: %s",
 				e.what());
+			return;
+		}
+		/*
+		 * The message may have been deleted while this POST was in
+		 * flight: its delete then found no row and tombstoned
+		 * nothing. forward_delete marks the message before it
+		 * queues the delete, and the row is committed before this
+		 * check, so one of the two always sees the other. Tombstone
+		 * the copy just posted.
+		 */
+		bool deleted;
+		{
+			std::lock_guard<std::mutex> lk(media_mtx_);
+			deleted = recent_deletes_.contains(chat_id, message_id,
+							   now_epoch());
+		}
+		if (deleted) {
+			pr_info(l_, "discord: chat_id=%lld msg_id=%lld was"
+				" deleted while being posted; tombstoning it",
+				(long long)chat_id, (long long)message_id);
+			do_delete_forward(chat_id, message_id);
 		}
 	}
 }
@@ -919,6 +940,16 @@ void DiscordForwarder::do_edit_forward(ForwardMessage fm)
 
 void DiscordForwarder::forward_delete(int64_t chat_id, int64_t message_id)
 {
+	/*
+	 * Before anything is queued: the media of a deleted message is not
+	 * posted any more, and a post of it still in flight tombstones what
+	 * it posted (post_one_and_record).
+	 */
+	{
+		std::lock_guard<std::mutex> lk(media_mtx_);
+		pending_media_.erase({ chat_id, message_id });
+		recent_deletes_.mark(chat_id, message_id, now_epoch());
+	}
 	if (webhooks_for(chat_id).empty())
 		return;
 	pool_.post([this, chat_id, message_id] {
@@ -1014,6 +1045,11 @@ void DiscordForwarder::on_media_stored(int64_t chat_id, int64_t message_id,
 			return; /* not a live message (e.g. backfill) -> ignore */
 		pm = it->second;
 		pending_media_.erase(it);
+		/* Deleted after its entry was made (forward_delete erases
+		 * the entry too; this covers a delete marked first). */
+		if (recent_deletes_.contains(chat_id, message_id,
+					     now_epoch()))
+			return;
 	}
 
 	/* Only the webhooks that take this type of media. */

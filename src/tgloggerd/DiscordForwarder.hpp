@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "RecentDeletes.hpp"
 #include "helpers/log.h"
 #include "DB.hpp" /* DiscordWebhook */
 #include "DiscordClient.hpp"
@@ -202,6 +203,10 @@ private:
 
 	std::mutex	media_mtx_;
 	std::map<std::pair<int64_t, int64_t>, PendingMedia> pending_media_;
+	/* Deleted while a post or its media could still be on the way;
+	 * under media_mtx_ too (forward_delete, on_media_stored,
+	 * post_one_and_record). */
+	RecentDeletes	recent_deletes_;
 
 	std::thread			refresh_thr_;
 	std::mutex			wake_mtx_;
