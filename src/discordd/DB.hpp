@@ -79,6 +79,15 @@ public:
 	std::vector<Route> loadRoutes(bool bots_table);
 
 	/*
+	 * The ids of the webhooks the Telegram -> Discord forwarder posts
+	 * through: those configured (telegram_discord_webhooks) and those it
+	 * has posted through (discord_endpoints, which keeps a removed
+	 * configuration's), taken from the URLs in SQL so no webhook token
+	 * reaches discordd.
+	 */
+	std::vector<uint64_t> loadForwarderWebhookIds(void);
+
+	/*
 	 * Whether discord_bots exists, i.e. whether tgloggerd has applied
 	 * migration 000040. Before it, routes name no Discord bot and the
 	 * bots have no status columns.

@@ -69,6 +69,8 @@ struct DiscordD::Impl {
 	std::map<RouteKey, std::vector<Route>>	routes_by_channel;
 	/* Telegram bot user ids we send as; used to ignore our own echo. */
 	std::vector<int64_t>			our_bot_user_ids;
+	/* The forwarder's webhooks (is_forwarder_echo); under routes_mtx. */
+	std::set<uint64_t>			forwarder_webhooks;
 
 	/*
 	 * Telegram bots, touched by the refresh thread only: the status last
@@ -348,8 +350,11 @@ void DiscordD::Impl::reload_routes(const std::set<uint64_t> &live,
 				   std::vector<int64_t> bot_ids)
 {
 	std::vector<Route> rows;
+	std::set<uint64_t> hooks;
 	try {
 		rows = db->loadRoutes(bots_table);
+		for (uint64_t id : db->loadForwarderWebhookIds())
+			hooks.insert(id);
 		const uint64_t unbound =
 			bots_table ? db->countRoutesWithoutDiscordBot() : 0;
 		if (unbound != unbound_routes && unbound && !legacy_running) {
@@ -379,6 +384,7 @@ void DiscordD::Impl::reload_routes(const std::set<uint64_t> &live,
 		std::lock_guard<std::mutex> lk(routes_mtx);
 		routes_by_channel.swap(next);
 		our_bot_user_ids.swap(bot_ids);
+		forwarder_webhooks.swap(hooks);
 	}
 	log(LOG_DEBUG, "loaded " + std::to_string(n) + " route(s) across " +
 			       std::to_string(routes_by_channel.size()) +
@@ -565,6 +571,22 @@ void DiscordD::Impl::on_message(uint64_t bot, const gwdiscord::Message &m,
 		return; /* not a configured channel: nothing to log or send */
 
 	/*
+	 * The forwarder's own posts come back as gateway events in a channel
+	 * that both receives Telegram messages and is a route's source. They
+	 * are copies of Telegram messages archived already: neither archive
+	 * nor forward them (the loop guard below would stop the forward;
+	 * only this stops the archive's second copy and the author rewrite).
+	 * An update without its author (id 0) for such a post would insert
+	 * a row with no author, so updates without one are not archived.
+	 */
+	{
+		std::lock_guard<std::mutex> lk(routes_mtx);
+		if (is_forwarder_echo(m, forwarder_webhooks))
+			return;
+	}
+	const bool archive = !(edited && m.author.id == 0);
+
+	/*
 	 * MESSAGE_UPDATE does not mean "a user edited this". Discord fires it
 	 * for its own metadata mutations too -- a link embed resolving, a
 	 * flags change -- and those carry edited_timestamp: null, since the
@@ -589,7 +611,7 @@ void DiscordD::Impl::on_message(uint64_t bot, const gwdiscord::Message &m,
 	}
 
 	/* Log first, so the archive is complete even if forwarding fails. */
-	try {
+	if (archive) try {
 		db->upsertGuild(m.guild_id, "");
 		db->upsertChannel(m.channel_id, m.guild_id, "", 0);
 		db->upsertUser(m.author.id, m.author.username,

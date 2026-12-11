@@ -57,4 +57,10 @@ unsigned attachment_type(const gwdiscord::Message &m,
 	return t;
 }
 
+bool is_forwarder_echo(const gwdiscord::Message &m,
+		       const std::set<uint64_t> &forwarder_webhooks)
+{
+	return m.from_webhook() && forwarder_webhooks.count(m.webhook_id) != 0;
+}
+
 } /* namespace discordd */
