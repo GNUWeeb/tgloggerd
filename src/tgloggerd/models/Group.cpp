@@ -219,7 +219,8 @@ void DB::syncGroupUsernames(mysql::Transaction &tx, const models::Group &g)
 		"INSERT INTO telegram_group_usernames"
 		" (group_id, username, kind, position, is_collectible)"
 		" VALUES (?, ?, ?, ?, ?) AS new ON DUPLICATE KEY UPDATE"
-		" group_id = new.group_id, kind = new.kind,"
+		" group_id = new.group_id, username = new.username,"
+		" kind = new.kind,"
 		" position = new.position, is_collectible = new.is_collectible";
 	for (auto &n : new_list) {
 		tx.execute(ins, { (int64_t)g.id, n.first, n.second.kind,

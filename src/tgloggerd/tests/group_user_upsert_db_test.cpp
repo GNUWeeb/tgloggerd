@@ -19,6 +19,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cctype>
 #include <string>
 
 using namespace tgloggerd;
@@ -38,6 +39,11 @@ static int g_failures;
 /* Ids no real chat or user has. */
 static const int64_t kGroup = -4242031;
 static const int64_t kGroup2 = -4242032;
+static const int64_t kUser = 4231, kUser2 = 4232;
+/* Usernames no real account holds (Telegram's are at least 4 chars of
+ * [A-Za-z0-9_]; these are 31-32 and start with a digit). */
+static const char *kName = "9upsertTestCaseName_user000001";
+static const char *kGName = "9upsertTestCaseName_group00001";
 
 static std::string env(const char *k, const char *def = "")
 {
@@ -47,6 +53,19 @@ static std::string env(const char *k, const char *def = "")
 
 static void cleanup(mysql::Database &raw)
 {
+	for (int64_t u : { kUser, kUser2 }) {
+		raw.execute("DELETE FROM telegram_user_hist_usernames_events"
+			    " WHERE user_id = ?", { u });
+		raw.execute("DELETE FROM telegram_user_usernames"
+			    " WHERE user_id = ?", { u });
+		raw.execute("DELETE FROM telegram_users WHERE id = ?", { u });
+	}
+	raw.execute("DELETE FROM telegram_user_usernames WHERE username = ?",
+		    { std::string(kName) });
+	raw.execute("DELETE FROM telegram_group_hist_usernames_events"
+		    " WHERE group_id = ?", { kGroup });
+	raw.execute("DELETE FROM telegram_group_usernames WHERE username = ?",
+		    { std::string(kGName) });
 	for (int64_t g : { kGroup, kGroup2 }) {
 		raw.execute("DELETE FROM telegram_group_hist_description"
 			    " WHERE group_id = ?", { g });
@@ -108,6 +127,69 @@ static void descriptions(DB &db, mysql::Database &raw)
 	      "a new group with none known yet gets ''");
 }
 
+static std::string lower(std::string s)
+{
+	for (auto &c : s)
+		c = (char)std::tolower((unsigned char)c);
+	return s;
+}
+
+static models::User user(int64_t id, const std::string &uname)
+{
+	models::User u;
+	u.id = id;
+	u.first_name = "upsert test";
+	u.active_usernames = { uname };
+	return u;
+}
+
+static void usernames(DB &db, mysql::Database &raw)
+{
+	printf("a user's username changing only its capitalisation:\n");
+	const std::string ev =
+		"SELECT COUNT(*) FROM telegram_user_hist_usernames_events"
+		" WHERE user_id = ?";
+	const std::string stored =
+		"SELECT username FROM telegram_user_usernames WHERE user_id = ?";
+	const std::string low = lower(kName);
+	db.upsertUser(user(kUser, kName));
+	const int first = std::stoi(one(raw, ev, kUser));
+	for (int i = 0; i < 3; i++)
+		db.upsertUser(user(kUser, low));
+	CHECK(std::stoi(one(raw, ev, kUser)) - first == 2,
+	      "one removed/added pair, not one per sync");
+	CHECK(one(raw, stored, kUser) == low, "the row takes the new spelling");
+
+	printf("a username moving to another user with other capitals:\n");
+	db.upsertUser(user(kUser, "9upsertTestOther_user000000001"));
+	db.upsertUser(user(kUser2, kName));
+	const int moved = std::stoi(one(raw, ev, kUser2));
+	db.upsertUser(user(kUser2, kName));
+	db.upsertUser(user(kUser2, kName));
+	CHECK(std::stoi(one(raw, ev, kUser2)) == moved,
+	      "its new owner's syncs log nothing more");
+	CHECK(one(raw, stored, kUser2) == kName,
+	      "and the row has the new owner's spelling");
+
+	printf("a group's username changing only its capitalisation:\n");
+	const std::string gev =
+		"SELECT COUNT(*) FROM telegram_group_hist_usernames_events"
+		" WHERE group_id = ?";
+	const std::string gstored =
+		"SELECT username FROM telegram_group_usernames WHERE group_id = ?";
+	models::Group g = group(kGroup, "", false);
+	g.active_usernames = { kGName };
+	db.upsertGroup(g);
+	const int gfirst = std::stoi(one(raw, gev, kGroup));
+	g.active_usernames = { lower(kGName) };
+	for (int i = 0; i < 3; i++)
+		db.upsertGroup(g);
+	CHECK(std::stoi(one(raw, gev, kGroup)) - gfirst == 2,
+	      "one removed/added pair, not one per sync");
+	CHECK(one(raw, gstored, kGroup) == lower(kGName),
+	      "the row takes the new spelling");
+}
+
 int main(void)
 {
 	if (env("TGL_TEST_MYSQL_HOST").empty()) {
@@ -126,6 +208,7 @@ int main(void)
 	cleanup(raw);
 
 	descriptions(db, raw);
+	usernames(db, raw);
 
 	cleanup(raw);
 	if (g_failures) {

@@ -389,12 +389,16 @@ void DB::syncUsernames(mysql::Transaction &tx, const models::User &u)
 	 * Upsert the current usernames. The UNIQUE key on username lets a
 	 * single statement claim a new username, transfer ownership of an
 	 * existing one, and update its kind, position and collectible flag.
+	 * The key ignores case, so the spelling is updated too: a row kept
+	 * at an old capitalisation never matches the diff above, which
+	 * compares bytes, and every sync logged it removed and added again.
 	 */
 	static const char *ins =
 		"INSERT INTO telegram_user_usernames"
 		" (user_id, username, kind, position, is_collectible)"
 		" VALUES (?, ?, ?, ?, ?) AS new ON DUPLICATE KEY UPDATE"
-		" user_id = new.user_id, kind = new.kind,"
+		" user_id = new.user_id, username = new.username,"
+		" kind = new.kind,"
 		" position = new.position, is_collectible = new.is_collectible";
 	for (auto &n : new_list) {
 		tx.execute(ins, { (int64_t)u.id, n.first, n.second.kind,
