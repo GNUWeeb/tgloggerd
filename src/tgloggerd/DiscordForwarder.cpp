@@ -875,9 +875,11 @@ void DiscordForwarder::do_text_forward(ForwardMessage fm,
 				  fm.sender_name);
 	/* Stamp the author with the reversible (cx:user:message) identifier. */
 	s.name = forwarded_author_name(s.name, fm.sender_id, fm.message_id);
-	pr_info(l_, "discord: forwarding chat_id=%lld (%s%s) to %zu webhook(s): %.60s",
-		(long long)fm.chat_id, fm.kind.empty() ? "text" : fm.kind.c_str(),
-		ri.ok ? "+reply" : "", posts.size(), posts.front().second.c_str());
+	pr_info(l_, "discord: forwarding chat_id=%lld msg_id=%lld (%s%s) to"
+		" %zu webhook(s)", (long long)fm.chat_id,
+		(long long)fm.message_id,
+		fm.kind.empty() ? "text" : fm.kind.c_str(),
+		ri.ok ? "+reply" : "", posts.size());
 
 	for (const auto &[url, content] : posts) {
 		/* The replied-message preview goes first (own message), so the reply
