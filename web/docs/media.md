@@ -338,10 +338,12 @@ anything, and since the Go service sends `Access-Control-Allow-Origin:
 *` on every answer of this route (errors included), other sites'
 scripts may read the bytes too (`fetch`, a canvas, a font). The value
 is the literal `*` and never comes with
-`Access-Control-Allow-Credentials`, so a browser sends no cookie with
-such a request: another site cannot use a signed-in viewer's session,
-and a cross-site request is always served as an anonymous one (small
-files only, no audit row). `Access-Control-Expose-Headers` lets the
+`Access-Control-Allow-Credentials`. A cross-site request is served as
+an anonymous one (small files only, no audit row) because the session
+cookie is `SameSite=Lax`: browsers leave it off another site's
+`fetch`, `<img>` and `<video>` requests. And should a request carry
+credentials anyway, `*` keeps its answer from the other site's
+script, so a signed-in viewer's access is never lent to another site. `Access-Control-Expose-Headers` lets the
 script read `Accept-Ranges`, `Content-Disposition`, `Content-Range` and
 `ETag`, for range reads. A preflight (`OPTIONS /files/<token>`, sent
 for a `Range` a browser does not let through unasked) is answered 204,

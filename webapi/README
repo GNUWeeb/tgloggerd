@@ -201,8 +201,9 @@ not open answers 404 like an unknown id. In short:
     fetched (403 "Sign in to load this file" otherwise); without
     WEB_TGLOGGERD_API nothing is (404 "File not stored").
   - Any site's scripts may read them: every answer, errors included,
-    carries Access-Control-Allow-Origin: * (never with credentials, so
-    a cross-site request is always anonymous), and OPTIONS answers a
+    carries Access-Control-Allow-Origin: * (never with credentials; the
+    SameSite=Lax session cookie stays off other sites' requests, so they
+    are served as anonymous ones), and OPTIONS answers a
     preflight; so do the client bundle's files (/app/assets/), and
     nothing else (internal/server/cors.go, web/docs/media.md "Use from
     other sites").

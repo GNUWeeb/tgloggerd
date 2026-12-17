@@ -10,11 +10,14 @@ import "net/http"
 // Cross-site use of the public content: the token-addressed file links
 // (GET /files/{token}) and the client bundle's assets (GET
 // /app/assets/...). Any site's scripts may read them (fetch, a canvas,
-// a font), but never with credentials: the allowed origin is the
-// literal "*", which browsers refuse for a credentialed request, so no
-// site can borrow a signed-in viewer's session to lift the anonymous
-// size limit or to write audit rows in their name. A fixed value also
-// keeps one cached copy right for every site behind a shared cache.
+// a font), but never with credentials. Browsers leave the SameSite=Lax
+// session cookie off another site's requests, so these are served as
+// anonymous ones; and the allowed origin is the literal "*", which a
+// browser does not honour for a credentialed request, so even one that
+// carried a session could not be read by the other site. No site can
+// borrow a signed-in viewer's access (big files, audit rows in their
+// name). A fixed value also keeps one cached copy right for every site
+// behind a shared cache.
 // The JSON API, the pages and the live events send no CORS headers.
 
 // publicCORSExpose lists the headers a cross-site script may read
