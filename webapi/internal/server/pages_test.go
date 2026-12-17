@@ -505,6 +505,18 @@ func TestPageAssets(t *testing.T) {
 			t.Errorf("%s: %d %q", p, g.status, g.body)
 		}
 	}
+	// Any site's scripts may read the bundle's files, never with
+	// credentials; a preflight is answered.
+	if v := g.header.Get("Access-Control-Allow-Origin"); v != "*" {
+		t.Errorf("asset: Access-Control-Allow-Origin = %q, want *", v)
+	}
+	if v := g.header.Get("Access-Control-Allow-Credentials"); v != "" {
+		t.Errorf("asset: Access-Control-Allow-Credentials = %q, want none", v)
+	}
+	if p := optionsReq(e.h, "/app/assets/entry-x.js"); p.status != 204 ||
+		p.h.Get("Access-Control-Allow-Origin") != "*" {
+		t.Errorf("asset preflight: %d %v", p.status, p.h)
+	}
 }
 
 // A page opened with a trailing slash is served as without it, in

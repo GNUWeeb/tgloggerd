@@ -307,7 +307,7 @@ func New(d Deps) http.Handler {
 	}
 	s.registerPages(mux)
 
-	return s.withClient(s.logRequests(withCounts(d.Counts, mux)))
+	return s.withClient(s.logRequests(withCounts(d.Counts, apiCORS(mux))))
 }
 
 // route is one entry of the route table.
@@ -327,9 +327,11 @@ func (s *Server) routes() []route {
 		{"POST /api/logout", s.postLogout},
 		{"GET /api/session", s.RequireSession(s.session, allGates...)},
 		{"GET /files/{token}", s.serveFile},
+		{"OPTIONS /files/{token}", s.publicPreflight},
 		{"GET /api/events", s.events},
 		{"GET /api/page/{path...}", s.getPage},
 		{"GET /app/assets/{file...}", s.serveAsset},
+		{"OPTIONS /app/assets/{file...}", s.publicPreflight},
 		{"POST /api/account/password", s.RequireSession(s.changePassword, scope.PasswordChange)},
 		{"GET /api/accounts", s.RequireSession(s.listAccounts)},
 		{"POST /api/accounts", s.RequireSession(s.createAccount)},

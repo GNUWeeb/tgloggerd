@@ -90,6 +90,32 @@ describe('user page', () => {
 		expect(screen.getByText('Username collectible status changed')).toBeTruthy();
 	});
 
+	it('shows an empty phone as hidden, not cleared, and an empty name as cleared', () => {
+		const p = userPage(contact);
+		const at = '2026-11-10T10:00:00Z';
+		const history = [
+			{ kind: 'phone' as const, at, detail: '' },
+			{ kind: 'name' as const, at, detail: '' },
+		];
+		renderPage(`/users/${contact}/history`, 'superadmin', { props: { ...p, history, history_next: null } });
+		const vals = [...document.querySelectorAll('.a-tl-val')].map((v) => v.textContent);
+		expect(vals).toEqual(['hidden', '(cleared)']);
+		expect(screen.getByText('hidden').getAttribute('title')).toMatch(/contacts and users who share it/);
+	});
+
+	it('says first seen for the oldest name and phone, changed for the rest', () => {
+		const p = userPage(contact);
+		const history = [
+			{ kind: 'name' as const, at: '2026-11-12T10:00:00Z', detail: 'Dewi P.', first: false },
+			{ kind: 'phone' as const, at: '2026-11-11T10:00:00Z', detail: '+62 811 0000 0001', first: true },
+			{ kind: 'name' as const, at: '2026-11-10T10:00:00Z', detail: 'Dewi', first: true },
+			{ kind: 'bio' as const, at: '2026-11-09T10:00:00Z', detail: 'hello', first: true },
+		];
+		renderPage(`/users/${contact}/history`, 'superadmin', { props: { ...p, history, history_next: null } });
+		const titles = [...document.querySelectorAll('.a-tl-title > span')].map((t) => t.textContent);
+		expect(titles).toEqual(['Name changed', 'Phone first seen', 'Name first seen', 'Bio changed']);
+	});
+
 	it('says since when a lookup left the contact removed, and its last error', () => {
 		renderPage(`/users/${pending}`);
 		const b = screen.getByText(/removed this contact and has not added it back yet/).closest('.a-banner')!;
@@ -99,6 +125,18 @@ describe('user page', () => {
 });
 
 describe('group page', () => {
+	it('says first seen for the oldest title, changed for the rest', () => {
+		const id = groupId();
+		const p = fixture<GroupProps>(`/groups/${id}/history`).props;
+		const history = [
+			{ kind: 'title' as const, at: '2026-11-12T10:00:00Z', detail: 'Kernel Hackers ID', first: false },
+			{ kind: 'title' as const, at: '2026-11-10T10:00:00Z', detail: 'Kernel Hackers', first: true },
+		];
+		renderPage(`/groups/${id}/history`, 'superadmin', { props: { ...p, history, history_next: null } });
+		const titles = [...document.querySelectorAll('.a-tl-title > span')].map((t) => t.textContent);
+		expect(titles).toEqual(['Title changed', 'Title first seen']);
+	});
+
 	it('pages the timeline by cursor', async () => {
 		const id = groupId();
 		const p = fixture<GroupProps>(`/groups/${id}/history`).props;
@@ -117,5 +155,19 @@ describe('group page', () => {
 		renderPage(`/groups/${id}`, 'superadmin', { props: { ...p, group } });
 		expect(screen.getByText('Usernames')).toBeTruthy();
 		expect(screen.getByText(/@lkid_old/).textContent).toContain('(off)');
+	});
+});
+
+describe('history first entries in the stand-in', () => {
+	it.each(['users', 'groups'] as const)('marks the oldest entry of each kind of a %s timeline, one per kind', (kind) => {
+		const id = kind === 'users' ? String(contact) : String(groupId());
+		const [st, body] = historyApi(kind, id, new URLSearchParams({ limit: '500' }), 'superadmin');
+		expect(st).toBe(200);
+		const entries = (body as { entries: { kind: string; at: string; first: boolean }[] }).entries;
+		for (const k of new Set(entries.map((e) => e.kind))) {
+			const of = entries.filter((e) => e.kind === k);
+			expect(of.filter((e) => e.first)).toHaveLength(1);
+			expect(of.find((e) => e.first)!.at).toBe(of.map((e) => e.at).sort()[0]);
+		}
 	});
 });

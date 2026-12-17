@@ -78,7 +78,10 @@ start or from the range's first byte for one chunk (`TG_FETCH_CHUNK`).
   anything else is refused with 502 and logged. The web reads both
   settings from the environment it shares with the daemon, so a change
   of `TG_TDLIB_FILES_DIR` must reach the daemon, the web and webapi in
-  the same deploy, or the web refuses the daemon's new paths.
+  the same deploy, or the web refuses the daemon's new paths. In the
+  compose deployment the web services do not see TDLib's database
+  directory or data/users (docker-compose.yml), so partial files are
+  served only when `TG_TDLIB_FILES_DIR` is set outside them.
 
 Who may fetch is decided in one place (`src/media/Fetch.cpp`,
 `mayFetch()`), shared by this route and the chat pages:
@@ -327,6 +330,30 @@ cache, but a browser that keeps showing a file asks for it again at
 least weekly, and that request counts as an access below. A year and
 `immutable`, as before, hid repeat views from the eviction record
 entirely.
+
+## Use from other sites (Go service)
+
+Any site may use a file link: an `<img>` or `<video>` never needed
+anything, and since the Go service sends `Access-Control-Allow-Origin:
+*` on every answer of this route (errors included), other sites'
+scripts may read the bytes too (`fetch`, a canvas, a font). The value
+is the literal `*` and never comes with
+`Access-Control-Allow-Credentials`. A cross-site request is served as
+an anonymous one (small files only, no audit row) because the session
+cookie is `SameSite=Lax`: browsers leave it off another site's
+`fetch`, `<img>` and `<video>` requests. And should a request carry
+credentials anyway, `*` keeps its answer from the other site's
+script, so a signed-in viewer's access is never lent to another site. `Access-Control-Expose-Headers` lets the
+script read `Accept-Ranges`, `Content-Disposition`, `Content-Range` and
+`ETag`, for range reads. A preflight (`OPTIONS /files/<token>`, sent
+for a `Range` a browser does not let through unasked) is answered 204,
+allowing `GET`, `HEAD` and the `Range`, `If-Range`,
+`If-Modified-Since` and `If-None-Match` headers for a day. The client
+bundle's files (`/app/assets/...`) carry the same headers, and the
+JSON API's `GET` and `HEAD` answers carry `Access-Control-Allow-Origin:
+*` too, the public chats' live updates included (webapi/README, "The
+API contract"); no other API method and no page does. The Drogon web
+sends no CORS headers.
 
 ## Access reporting
 

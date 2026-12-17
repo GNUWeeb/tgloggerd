@@ -105,7 +105,11 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
-        options?: never;
+        /**
+         * CORS preflight
+         * @description Answers a browser's CORS preflight for GET on this public route: any origin, without credentials (Access-Control-Allow-Origin is the literal "*"), methods GET, HEAD and OPTIONS, and the request headers Range, If-Range, If-Modified-Since and If-None-Match. The GET answers carry the same Access-Control-Allow-Origin and expose Accept-Ranges, Content-Disposition, Content-Range and ETag.
+         */
+        options: operations["preflightFile"];
         head?: never;
         patch?: never;
         trace?: never;
@@ -205,7 +209,11 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
-        options?: never;
+        /**
+         * CORS preflight
+         * @description Answers a browser's CORS preflight for GET on this public route: any origin, without credentials (Access-Control-Allow-Origin is the literal "*"), methods GET, HEAD and OPTIONS, and the request headers Range, If-Range, If-Modified-Since and If-None-Match. The GET answers carry the same Access-Control-Allow-Origin and expose Accept-Ranges, Content-Disposition, Content-Range and ETag.
+         */
+        options: operations["preflightAsset"];
         head?: never;
         patch?: never;
         trace?: never;
@@ -1975,6 +1983,8 @@ export interface components {
             since: string;
         };
         HistoryEntry: {
+            /** @description The oldest entry of its kind on this timeline (by time, then id): the value first seen, not a change. Set on every page, whichever page holds that entry. */
+            first: boolean;
             /** @enum {string} */
             kind: "name" | "username" | "bio" | "phone" | "photo";
             at: string;
@@ -2046,6 +2056,8 @@ export interface components {
             next: string | null;
         };
         GroupHistoryEntry: {
+            /** @description The oldest entry of its kind on this timeline (by time, then id): the value first seen, not a change. Set on every page, whichever page holds that entry. */
+            first: boolean;
             /** @enum {string} */
             kind: "title" | "description" | "username" | "photo" | "admin";
             at: string;
@@ -4843,6 +4855,27 @@ export interface operations {
             };
         };
     };
+    preflightFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The file token, as minted into the pages and the API. */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The preflight answer, with the CORS headers. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     fetchFile: {
         parameters: {
             query?: never;
@@ -5050,6 +5083,27 @@ export interface operations {
                 content: {
                     "text/plain": string;
                 };
+            };
+        };
+    };
+    preflightAsset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The file's path under assets/. */
+                file: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The preflight answer, with the CORS headers. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

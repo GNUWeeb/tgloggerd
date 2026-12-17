@@ -503,6 +503,30 @@ paths:
               schema:
                 type: string
 
+    options:
+      operationId: preflightFile
+      tags: [files]
+      summary: CORS preflight
+      description: >-
+        Answers a browser's CORS preflight for GET on this public
+        route: any origin, without credentials (Access-Control-Allow-Origin
+        is the literal "*"), methods GET, HEAD and OPTIONS, and the
+        request headers Range, If-Range, If-Modified-Since and
+        If-None-Match. The GET answers carry the same
+        Access-Control-Allow-Origin and expose Accept-Ranges,
+        Content-Disposition, Content-Range and ETag.
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          description: The file token, as minted into the pages and the API.
+          schema:
+            type: string
+      responses:
+        '204':
+          description: The preflight answer, with the CORS headers.
+
   /api/files/{token}/fetch:
     post:
       operationId: fetchFile
@@ -962,6 +986,30 @@ paths:
             text/plain:
               schema:
                 type: string
+
+    options:
+      operationId: preflightAsset
+      tags: [pages]
+      summary: CORS preflight
+      description: >-
+        Answers a browser's CORS preflight for GET on this public
+        route: any origin, without credentials (Access-Control-Allow-Origin
+        is the literal "*"), methods GET, HEAD and OPTIONS, and the
+        request headers Range, If-Range, If-Modified-Since and
+        If-None-Match. The GET answers carry the same
+        Access-Control-Allow-Origin and expose Accept-Ranges,
+        Content-Disposition, Content-Range and ETag.
+      security: []
+      parameters:
+        - name: file
+          in: path
+          required: true
+          description: The file's path under assets/.
+          schema:
+            type: string
+      responses:
+        '204':
+          description: The preflight answer, with the CORS headers.
 
   /api/chats/{scope}/{id}/messages:
     get:
@@ -5736,8 +5784,14 @@ components:
           type: string
     HistoryEntry:
       type: object
-      required: [kind, at]
+      required: [kind, at, first]
       properties:
+        first:
+          type: boolean
+          description: >-
+            The oldest entry of its kind on this timeline (by time, then
+            id): the value first seen, not a change. Set on every page,
+            whichever page holds that entry.
         kind:
           type: string
           enum: [name, username, bio, phone, photo]
@@ -5864,8 +5918,14 @@ components:
           description: The next page's cursor (before=); null at the end.
     GroupHistoryEntry:
       type: object
-      required: [kind, at]
+      required: [kind, at, first]
       properties:
+        first:
+          type: boolean
+          description: >-
+            The oldest entry of its kind on this timeline (by time, then
+            id): the value first seen, not a change. Set on every page,
+            whichever page holds that entry.
         kind:
           type: string
           enum: [title, description, username, photo, admin]
