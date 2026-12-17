@@ -314,6 +314,7 @@ func u64(n *json.Number) (uint64, bool) {
 // serveFile answers GET /files/{token}.
 func (s *Server) serveFile(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	setPublicCORS(w.Header())
 
 	// The token is the encrypted file id; a forged or mistyped one
 	// (which a visitor probing the URL space would produce) does not

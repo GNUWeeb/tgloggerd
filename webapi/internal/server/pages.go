@@ -552,6 +552,7 @@ const assetCacheControl = "public, max-age=31536000, immutable"
 // serveAsset serves the client bundle's files under /app/assets/
 // (web-ssr.md section 6), from the bundle's assets/ directory only.
 func (s *Server) serveAsset(w http.ResponseWriter, r *http.Request) {
+	setPublicCORS(w.Header())
 	name := r.PathValue("file")
 	if s.assetFiles == nil || name == "" {
 		http.NotFound(w, r)

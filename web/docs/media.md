@@ -331,6 +331,26 @@ least weekly, and that request counts as an access below. A year and
 `immutable`, as before, hid repeat views from the eviction record
 entirely.
 
+## Use from other sites (Go service)
+
+Any site may use a file link: an `<img>` or `<video>` never needed
+anything, and since the Go service sends `Access-Control-Allow-Origin:
+*` on every answer of this route (errors included), other sites'
+scripts may read the bytes too (`fetch`, a canvas, a font). The value
+is the literal `*` and never comes with
+`Access-Control-Allow-Credentials`, so a browser sends no cookie with
+such a request: another site cannot use a signed-in viewer's session,
+and a cross-site request is always served as an anonymous one (small
+files only, no audit row). `Access-Control-Expose-Headers` lets the
+script read `Accept-Ranges`, `Content-Disposition`, `Content-Range` and
+`ETag`, for range reads. A preflight (`OPTIONS /files/<token>`, sent
+for a `Range` a browser does not let through unasked) is answered 204,
+allowing `GET`, `HEAD` and the `Range`, `If-Range`,
+`If-Modified-Since` and `If-None-Match` headers for a day. The client
+bundle's files (`/app/assets/...`) carry the same headers. The JSON
+API, the pages and the live events send none. The Drogon web sends no
+CORS headers.
+
 ## Access reporting
 
 The daemon evicts the least recently accessed files, and only it

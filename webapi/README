@@ -200,6 +200,12 @@ not open answers 404 like an unknown id. In short:
   - Without a session only files under TG_MAX_STORE_FILE_SIZE are
     fetched (403 "Sign in to load this file" otherwise); without
     WEB_TGLOGGERD_API nothing is (404 "File not stored").
+  - Any site's scripts may read them: every answer, errors included,
+    carries Access-Control-Allow-Origin: * (never with credentials, so
+    a cross-site request is always anonymous), and OPTIONS answers a
+    preflight; so do the client bundle's files (/app/assets/), and
+    nothing else (internal/server/cors.go, web/docs/media.md "Use from
+    other sites").
   - Files are sent with Cache-Control: public, max-age=604800, and their
     ids are reported to the daemon's POST /v1/files/access once a
     minute (internal/daemon/access.go); a signed-in request writes a

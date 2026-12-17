@@ -744,3 +744,71 @@ func TestMediaAuditSignedIn(t *testing.T) {
 		t.Error("a 404 was audited")
 	}
 }
+
+// optionsReq sends an OPTIONS request to h, as a browser's preflight.
+func optionsReq(h http.Handler, path string) got {
+	r := httptest.NewRequest(http.MethodOptions, path, nil)
+	r.Header.Set("Origin", "https://elsewhere.example")
+	r.Header.Set("Access-Control-Request-Method", "GET")
+	r.Header.Set("Access-Control-Request-Headers", "range")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	res := w.Result()
+	b, _ := io.ReadAll(res.Body)
+	return got{res.StatusCode, res.Header, string(b)}
+}
+
+// expectPublicCORS: an answer any site may read, never with
+// credentials.
+func expectPublicCORS(t *testing.T, what string, g got) {
+	t.Helper()
+	if v := g.h.Get("Access-Control-Allow-Origin"); v != "*" {
+		t.Errorf("%s: Access-Control-Allow-Origin = %q, want *", what, v)
+	}
+	if v := g.h.Get("Access-Control-Allow-Credentials"); v != "" {
+		t.Errorf("%s: Access-Control-Allow-Credentials = %q, want none", what, v)
+	}
+	if v := g.h.Get("Access-Control-Expose-Headers"); !strings.Contains(v, "Content-Range") {
+		t.Errorf("%s: Access-Control-Expose-Headers = %q, want Content-Range in it", what, v)
+	}
+}
+
+// The public file links may be read by any site's scripts, signed in
+// or not, on every answer; the JSON API stays same-site.
+func TestMediaPublicCORS(t *testing.T) {
+	t.Parallel()
+	e := newMediaEnv(t, mediaOpts{})
+	photo := []byte("a photo other sites may read")
+	tok := e.addFile(fileRow{id: 12, data: photo, ext: "jpg", typ: "photo", onDisk: true})
+
+	g := e.get("/files/"+tok, "", "Origin", "https://elsewhere.example")
+	expect(t, g, 200, string(photo))
+	expectPublicCORS(t, "200", g)
+	g = e.get("/files/"+tok, "", "Origin", "https://elsewhere.example", "Range", "bytes=0-3")
+	expect(t, g, 206, string(photo[:4]))
+	expectPublicCORS(t, "206", g)
+	g = e.get("/files/not-a-token", "", "Origin", "https://elsewhere.example")
+	expect(t, g, 404, "")
+	expectPublicCORS(t, "404", g)
+
+	p := optionsReq(e.h, "/files/"+tok)
+	expect(t, p, 204, "")
+	expectPublicCORS(t, "preflight", p)
+	expectHeader(t, p, "Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+	if v := p.h.Get("Access-Control-Allow-Headers"); !strings.Contains(v, "Range") {
+		t.Errorf("preflight: Access-Control-Allow-Headers = %q, want Range in it", v)
+	}
+	if p.h.Get("Access-Control-Max-Age") == "" {
+		t.Error("preflight: no Access-Control-Max-Age")
+	}
+
+	// The JSON API sends no CORS headers, nor answers a preflight.
+	g = e.get("/api/health", "", "Origin", "https://elsewhere.example")
+	if v := g.h.Get("Access-Control-Allow-Origin"); v != "" {
+		t.Errorf("/api/health: Access-Control-Allow-Origin = %q, want none", v)
+	}
+	if p := optionsReq(e.h, "/api/health"); p.status == 204 ||
+		p.h.Get("Access-Control-Allow-Origin") != "" {
+		t.Errorf("/api/health preflight: %d %v", p.status, p.h)
+	}
+}
