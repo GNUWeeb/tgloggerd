@@ -294,7 +294,7 @@ services:
   # enough and no sysctl is needed; single-node discovery skips the
   # production bootstrap checks.
   opensearch:
-    image: opensearchproject/opensearch:3.8.0@sha256:fafe3fc3587088674669235575aa166228c48bdb940294a8cdbbc1da75236a40
+    image: opensearchproject/opensearch:3.10.1@sha256:e4376b22e50c281676aba06a35eefcb28c6481d956ac751c71f2a4551eb4a108
     container_name: tgloggerd-opensearch
     profiles: [search]
     restart: unless-stopped
