@@ -17,7 +17,8 @@ search-engine-backend (built; bios and descriptions are left to
 
 Settled for the first version:
 
-- The image is opensearchproject/opensearch:3.8.0, pinned by digest;
+- The image is opensearchproject/opensearch, pinned by digest (3.8.0
+  at first, 3.10.1 since 2026-12-17);
   single node, a 2 GB heap in a container of about 4 GB, the index
   under data/opensearch.
 - Its security plugin is off: only the webapi service reaches it, on

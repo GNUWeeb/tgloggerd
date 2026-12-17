@@ -54,7 +54,7 @@ services:
   # same image and settings as docker-compose.yml, with a smaller heap;
   # the index lives in the container and is gone with it.
   opensearch:
-    image: opensearchproject/opensearch:3.8.0@sha256:fafe3fc3587088674669235575aa166228c48bdb940294a8cdbbc1da75236a40
+    image: opensearchproject/opensearch:3.10.1@sha256:e4376b22e50c281676aba06a35eefcb28c6481d956ac751c71f2a4551eb4a108
     profiles: [search]
     environment:
       discovery.type: single-node
