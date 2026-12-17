@@ -802,13 +802,14 @@ func TestMediaPublicCORS(t *testing.T) {
 		t.Error("preflight: no Access-Control-Max-Age")
 	}
 
-	// The JSON API sends no CORS headers, nor answers a preflight.
+	// The JSON API's GET answers are readable too, and a GET preflight
+	// is approved (TestAPICORS has the rest).
 	g = e.get("/api/health", "", "Origin", "https://elsewhere.example")
-	if v := g.h.Get("Access-Control-Allow-Origin"); v != "" {
-		t.Errorf("/api/health: Access-Control-Allow-Origin = %q, want none", v)
+	if v := g.h.Get("Access-Control-Allow-Origin"); v != "*" {
+		t.Errorf("/api/health: Access-Control-Allow-Origin = %q, want *", v)
 	}
-	if p := optionsReq(e.h, "/api/health"); p.status == 204 ||
-		p.h.Get("Access-Control-Allow-Origin") != "" {
+	if p := optionsReq(e.h, "/api/health"); p.status != 204 ||
+		p.h.Get("Access-Control-Allow-Origin") != "*" {
 		t.Errorf("/api/health preflight: %d %v", p.status, p.h)
 	}
 }

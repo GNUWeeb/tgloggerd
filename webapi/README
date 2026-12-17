@@ -63,6 +63,20 @@ else escapes the check. The test reads the YAML with a small reader of
 its own (the standard library has none), which accepts only the layout
 the file's header comment describes.
 
+Cross-site use (internal/server/cors.go): any site's scripts may read
+the API's GET and HEAD answers, errors included. They carry
+Access-Control-Allow-Origin: *, never with credentials: the session
+cookie is SameSite=Lax, so browsers leave it off other sites'
+requests, and a browser does not honour "*" for a credentialed one.
+Another site therefore reads only what a signed-out visitor sees,
+such as the public chat of an exposed group and its live updates. A
+preflight is approved for GET and HEAD only (allowing the Last-Event-ID
+header of an EventSource); any other method gets no CORS headers, so
+no site's script reads what a POST, PATCH or DELETE answered. A
+wrapper around the router does this, not routes, so openapi.yaml
+describes no OPTIONS operations under /api/ and the route check above
+does not cover them; TestAPICORS does.
+
 # Authentication
 
 Sessions, CSRF tokens, file tokens, password hashes and the daemon's
@@ -204,9 +218,10 @@ not open answers 404 like an unknown id. In short:
     carries Access-Control-Allow-Origin: * (never with credentials; the
     SameSite=Lax session cookie stays off other sites' requests, so they
     are served as anonymous ones), and OPTIONS answers a
-    preflight; so do the client bundle's files (/app/assets/), and
-    nothing else (internal/server/cors.go, web/docs/media.md "Use from
-    other sites").
+    preflight; so do the client bundle's files (/app/assets/) and the
+    API's GET and HEAD answers (The API contract, "Cross-site use"),
+    and nothing else (internal/server/cors.go, web/docs/media.md "Use
+    from other sites").
   - Files are sent with Cache-Control: public, max-age=604800, and their
     ids are reported to the daemon's POST /v1/files/access once a
     minute (internal/daemon/access.go); a signed-in request writes a

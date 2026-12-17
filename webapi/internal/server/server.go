@@ -307,7 +307,7 @@ func New(d Deps) http.Handler {
 	}
 	s.registerPages(mux)
 
-	return s.withClient(s.logRequests(withCounts(d.Counts, mux)))
+	return s.withClient(s.logRequests(withCounts(d.Counts, apiCORS(mux))))
 }
 
 // route is one entry of the route table.

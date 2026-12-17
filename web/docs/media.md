@@ -349,9 +349,11 @@ script read `Accept-Ranges`, `Content-Disposition`, `Content-Range` and
 for a `Range` a browser does not let through unasked) is answered 204,
 allowing `GET`, `HEAD` and the `Range`, `If-Range`,
 `If-Modified-Since` and `If-None-Match` headers for a day. The client
-bundle's files (`/app/assets/...`) carry the same headers. The JSON
-API, the pages and the live events send none. The Drogon web sends no
-CORS headers.
+bundle's files (`/app/assets/...`) carry the same headers, and the
+JSON API's `GET` and `HEAD` answers carry `Access-Control-Allow-Origin:
+*` too, the public chats' live updates included (webapi/README, "The
+API contract"); no other API method and no page does. The Drogon web
+sends no CORS headers.
 
 ## Access reporting
 
