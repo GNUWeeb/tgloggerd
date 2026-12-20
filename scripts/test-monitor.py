@@ -12,8 +12,10 @@ Usage: scripts/test-monitor.py [-v]
 
 import base64
 import datetime
+import contextlib
 import hashlib
 import http.server
+import io
 import importlib.util
 import json
 import os
@@ -312,6 +314,104 @@ class DrillCheck(unittest.TestCase):
     def test_off_when_setting_empty(self):
         self.assertEqual(self.problems(["garbage"], TGL_MONITOR_DRILL_LOG=""),
                          [])
+
+
+class FakeWebhook(http.server.BaseHTTPRequestHandler):
+    """A Discord incoming webhook: records each post, answers status."""
+    status = 204
+    posts = []
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", "0"))
+        type(self).posts.append((self.path, self.headers.get("Content-Type"),
+                                 json.loads(self.rfile.read(n))))
+        self.send_response(type(self).status)
+        self.end_headers()
+
+    def log_message(self, *a):
+        pass
+
+
+class DiscordSend(unittest.TestCase):
+    """Alerts go to every configured channel: Telegram, Discord, or
+    both; one channel up is enough."""
+
+    def setUp(self):
+        FakeWebhook.status = 204
+        FakeWebhook.posts = []
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0),
+                                                   FakeWebhook)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.addCleanup(self.srv.server_close)
+        self.addCleanup(self.srv.shutdown)
+        self.hook = ("http://127.0.0.1:%d/api/webhooks/1/secret-part"
+                     % self.srv.server_address[1])
+
+    def send(self, text, **raw):
+        cfg = settings(TGL_MONITOR_DISCORD_WEBHOOK=self.hook, **raw)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            ok = monitor.send(cfg, text)
+        return ok, err.getvalue()
+
+    def test_posts_json_without_mentions(self):
+        ok, err = self.send("tgloggerd on host: ALERT mysql down @everyone")
+        self.assertTrue(ok)
+        self.assertEqual(err, "")
+        self.assertEqual(len(FakeWebhook.posts), 1)
+        path, ctype, body = FakeWebhook.posts[0]
+        self.assertEqual(path, "/api/webhooks/1/secret-part")
+        self.assertEqual(ctype, "application/json")
+        self.assertEqual(body["content"],
+                         "tgloggerd on host: ALERT mysql down @everyone")
+        self.assertEqual(body["allowed_mentions"], {"parse": []})
+
+    def test_long_message_in_pieces(self):
+        lines = ["line %04d %s" % (i, "x" * 60) for i in range(80)]
+        ok, _ = self.send("\n".join(lines))
+        self.assertTrue(ok)
+        parts = [b["content"] for _, _, b in FakeWebhook.posts]
+        self.assertGreater(len(parts), 1)
+        for part in parts:
+            self.assertLessEqual(len(part), monitor.DISCORD_MAX)
+        self.assertEqual("\n".join(parts).split("\n"), lines)
+
+    def test_failure_named_without_its_url(self):
+        FakeWebhook.status = 500
+        ok, err = self.send("alert")
+        self.assertFalse(ok)
+        self.assertIn("Discord", err)
+        self.assertNotIn("secret-part", err)
+        self.assertNotIn("127.0.0.1", err)
+
+    def test_one_channel_up_is_enough(self):
+        calls = []
+
+        def telegram_down(cfg, text):
+            calls.append(text)
+            raise OSError("unreachable")
+
+        orig = monitor.send_telegram
+        monitor.send_telegram = telegram_down
+        self.addCleanup(setattr, monitor, "send_telegram", orig)
+        ok, err = self.send("alert", TGL_MONITOR_BOT_TOKEN="t:k",
+                            TGL_MONITOR_CHAT_ID="-1")
+        self.assertTrue(ok)
+        self.assertEqual(calls, ["alert"])
+        self.assertEqual(len(FakeWebhook.posts), 1)
+        self.assertIn("Telegram", err)
+        self.assertNotIn("t:k", err)
+
+        # Both down: not sent, so the run keeps its state and retries.
+        FakeWebhook.status = 500
+        ok, _ = self.send("alert", TGL_MONITOR_BOT_TOKEN="t:k",
+                          TGL_MONITOR_CHAT_ID="-1")
+        self.assertFalse(ok)
+
+    def test_no_channel_is_an_error(self):
+        cfg = settings()
+        with self.assertRaises(SystemExit):
+            monitor.send(cfg, "alert")
 
 
 class IntegrityHook(unittest.TestCase):
