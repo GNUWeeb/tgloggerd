@@ -3,8 +3,8 @@
 The web has several accounts, each with one role
 ([../../docs/design/web-accounts.md](../../docs/design/web-accounts.md)
 section 2). This page describes what is built: the roles, the request
-scope they produce in the Go service (`webapi/`), and how the Drogon
-pages treat them while they still serve.
+scope they produce in the Go service (`webapi/`), and the command that
+creates the first superadmin.
 
 ## Roles
 
@@ -147,7 +147,7 @@ data) is the scope's list of page keys.
 A role change, a disable or a sign-out-everywhere applies to the next
 request: the role is read from the account, not from the cookie, and
 disabling an account or changing its role also bumps its
-session_epoch, which ends its sessions on both services.
+session_epoch, which ends its sessions.
 
 ## Member grants
 
@@ -244,7 +244,7 @@ accounts); every write carries the session's CSRF token.
   so two superadmins disabling each other at once leave one.
 - Accounts are disabled, never deleted. Disabling, a role change, a
   password reset and sign-out-everywhere bump the account's
-  session_epoch, ending its sessions on both services.
+  session_epoch, ending its sessions.
 - Every change is written to `web_audit` with the acting account
   (`web_user_id`) and the account changed (`target_user_id`):
   `account_create`, `account_update` (naming the fields, the role
@@ -328,7 +328,7 @@ An account needs a username and a password:
 ## Changing a password, and the forced change
 
 `POST /api/account/password` (webapi/openapi.yaml) changes the
-account's own password as the Drogon settings page does: the current
+account's own password as the Drogon settings page did: the current
 one must match, the new one must be at least 8 bytes, with no upper
 limit below the body cap, and differ from the current one; it is
 hashed with Argon2id. Every other session of the account ends on both
@@ -369,8 +369,8 @@ resource, so more relations (sharing) can be added later:
   written, the resource is left without an owner and the error is
   logged.
 - A resource without an owner counts as owned by the superadmins:
-  everything made before ownership existed, and whatever the Drogon
-  pages create, which record no owner.
+  everything made before ownership existed, and whatever the retired
+  Drogon pages created, which recorded no owner.
 - Every change writes a `web_audit` row with who made it and, as the
   target, the owner it concerns: `owner_set` (a first owner),
   `owner_transfer` (with the previous and the new owner) and
@@ -405,11 +405,11 @@ its requests are attributed to, stays as it was. Its down migration
 gives the tokens back the owners those rows name. For the other
 resources, once, at the deployment that brings web migration 000008:
 
-1. Restart the web service, which applies the web migrations, and the
-   webapi service, which builds the new binary.
+1. Recreate the webapi service, which applies the web migrations and
+   builds the new binary.
 2. Make sure the account `superadmin` exists and is an active
-   superadmin (create it on the accounts page, or with the Drogon
-   binary's `--seed-admin`).
+   superadmin (create it on the accounts page, or with `webapi
+   seed-admin`, below).
 3. Run, from the deployment directory:
 
        docker compose exec webapi webapi/build/webapi assign-owner superadmin
@@ -418,26 +418,21 @@ It prints, per type, how many resources it assigned (with their ids)
 and how many had an owner already, and `Assigned <n> resources.`; it
 exits 0. It refuses, assigning nothing and exiting 1, an account that
 does not exist, is disabled or is not a superadmin. Running it again
-is harmless: it assigns only resources that still have no owner, such
-as ones the Drogon pages created since, so it can be repeated while
-both services run. Every assignment is a `web_audit` row
+is harmless: it assigns only resources that still have no owner, so it
+can be repeated. Every assignment is a `web_audit` row
 (`owner_set`, detail `<type> <id> assign-owner`).
 
-## The Drogon pages
+## The first superadmin
 
-The Drogon pages know only "admin or not":
-
-- superadmins and admins get today's admin pages;
-- members are refused every page (403), and a member's session counts
-  as none on the public chat pages, because those pages cannot apply
-  grants and would show a member the whole archive;
-- `--seed-admin` creates or resets a superadmin, in one transaction:
-  a reset sets the password, re-enables the account, makes it a
-  superadmin, drops its federations, hidden groups, `hide_private`,
-  `join_chat` and abilities, and bumps its session_epoch, ending its
-  sessions on both services (the operator's own included). It is
-  audited by no account, as `account_create` or `account_update`
-  (detail in the terms above, ending `seed-admin`). MCP tokens are
-  left alone; after a compromise, check `web_audit` for tokens and
-  accounts the intruder created. The password must be at least 8
-  bytes.
+`webapi seed-admin <username>` (webapi/README, "One-off commands";
+web/README.web, "First administrator") creates or resets a superadmin,
+in one transaction: a reset sets the password, re-enables the account,
+makes it a superadmin, drops its federations, hidden groups,
+`hide_private`, `join_chat` and abilities, and bumps its
+session_epoch, ending its sessions (the operator's own included). It
+is audited by no account and from no address, as `account_create` or
+`account_update` (detail in the terms above, ending `seed-admin`). MCP
+tokens are left alone; after a compromise, check `web_audit` for
+tokens and accounts the intruder created. The password must be at
+least 8 bytes; it is read from the terminal, twice and without echo,
+or from the first line of standard input, never from the command line.

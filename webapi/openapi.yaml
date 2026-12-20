@@ -272,7 +272,7 @@ paths:
       summary: Sign out this browser
       description: >-
         Clears the session cookie, ends the session's record, so a copy
-        of the cookie stops working on both web services, and audits a
+        of the cookie stops working, and audits a
         logout when the cookie opens. The account's other sessions stay
         signed in. The CSRF
         token must match the session cookie; a request without a
@@ -1235,8 +1235,7 @@ paths:
         with the rows as arrays aligned to `cols`. The same parameters
         and the same answer as the Drogon web's GET /v1/search/{entity},
         which it ports; it is under /api/ like the rest of this
-        service, while the Drogon pages keep calling their own until
-        they move here.
+        service.
 
 
         Everything is read through the request scope. Private messages
@@ -1460,7 +1459,7 @@ paths:
       summary: Change the password
       description: >-
         Every other session of the account ends (its session_epoch
-        moves on), on both web services. This one is issued a new
+        moves on). This one is issued a new
         session cookie, which changes its CSRF token: the answer
         carries the new one. It also ends a forced change after a
         password set for the account, and is served while that gate is
@@ -2108,8 +2107,8 @@ paths:
       description: >-
         Every live session of the account, this one first, then by last
         use: the sessions page's data (web/docs/settings.md). A session
-        signed in on the Drogon web is listed once it has reached this
-        service. device is a short description of the browser's
+        signed in before the records existed is listed once it has
+        reached this service. device is a short description of the browser's
         User-Agent, ip the address of its last use, place empty (no
         location source yet); started and last are UTC.
       responses:
@@ -2130,7 +2129,7 @@ paths:
       tags: [account]
       summary: Sign out one of the account's other sessions
       description: >-
-        That session ends on both web services. Ending this browser's
+        That session ends. Ending this browser's
         own session signs it out and clears its cookie. An id that is
         not one of the account's live sessions answers 404.
       security:
@@ -2159,7 +2158,7 @@ paths:
       tags: [account]
       summary: Sign out every other session of the account
       description: >-
-        Every other session ends on both web services, listed or not,
+        Every other session ends, listed or not,
         as after a password change. This one stays signed in with a new
         cookie, and its CSRF token changes: send the answered one from
         now on.
@@ -2354,7 +2353,7 @@ paths:
         Changes the fields given: name, email, role, an admin's
         federations (admin_of) and restrictions, a member's grants
         (its federations and the groups granted in them) and abilities.
-        A role change ends the account's sessions on both services, and
+        A role change ends the account's sessions, and
         drops what belonged to the old role: a member made admin leaves
         its federations, and its grants and abilities go; an admin made
         member administers none, loses its restrictions and is filed in
@@ -2484,8 +2483,8 @@ paths:
       tags: [accounts]
       summary: Disable an account
       description: >-
-        Accounts are disabled, never deleted. Its sessions end on both
-        services; it can no longer sign in, and its links stop working.
+        Accounts are disabled, never deleted. Its sessions end; it can
+        no longer sign in, and its links stop working.
         Its forwarding keeps running, and the forwarding lists answer it
         as an owner that is not active ("owner disabled"). The account's
         verified address is told (a security notice). Audited as
@@ -2539,7 +2538,7 @@ paths:
       tags: [accounts]
       summary: Reset an account's password
       description: >-
-        Every session of the account ends on both services. Two answers
+        Every session of the account ends. Two answers
         (decisions/2026-11-18-email-optional.md): when the account has
         a verified address and mail is set up, its password is removed
         and a set-password link (see Email links) goes to the address,
@@ -2622,7 +2621,7 @@ paths:
       tags: [accounts]
       summary: End every session of an account
       description: >-
-        On both services, by moving the account's session_epoch on;
+        By moving the account's session_epoch on;
         the viewer's own sessions too when it is the viewer's account.
         Audited as account_signout_everywhere.
       security:
@@ -4572,7 +4571,7 @@ components:
       description: >-
         The signed session cookie, set by POST /api/login. Valid only
         while it has not expired and its session_epoch is the
-        account's; sessions are shared with the Drogon web.
+        account's.
     csrf:
       type: apiKey
       in: header

@@ -44,12 +44,12 @@ func DBState(db *sql.DB) StateFunc {
 	}
 }
 
-// Verifier decides whether a request is signed in, as verifySession in
-// web/src/auth/AuthFilter.cpp does: the cookie's signature and expiry,
-// then its epoch against web_users.session_epoch, so a password change
-// on either service signs the account out of both, and the session's
-// record in web_sessions, so a session ended by itself (signed out
-// from the sessions page) ends on both as well.
+// Verifier decides whether a request is signed in, as the Drogon web's
+// verifySession did: the cookie's signature and expiry, then its epoch
+// against web_users.session_epoch, so a password change signs the
+// account out everywhere, and the session's record in web_sessions, so
+// a session ended by itself (signed out from the sessions page) ends as
+// well.
 //
 // Unlike the Drogon filter it also refuses a disabled account, and it
 // takes the role and the forced password change from the account, not

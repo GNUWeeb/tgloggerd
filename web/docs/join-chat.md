@@ -12,10 +12,13 @@ API ([../../docs/internal-api.md](../../docs/internal-api.md),
 input itself and accepts only invite links and usernames; the web passes the
 admin's text through, trimmed and capped at 256 bytes.
 
-## Endpoints
+## The Drogon page's endpoints (retired)
 
-Every route is `AuthFilter` + `AdminFilter`: joining acts on the Telegram
-account, visibly to the chat's members and against Telegram's rate limits.
+The retired Drogon web served the page with the form endpoints below; the
+JSON API further down replaced them. The outcomes, sentences and audit rows
+they describe still hold for it. Every route was `AuthFilter` +
+`AdminFilter`: joining acts on the Telegram account, visibly to the chat's
+members and against Telegram's rate limits.
 
 | Method | Path | Does |
 |---|---|---|
@@ -104,7 +107,7 @@ not exist (404). `federation_ids` must be existing federations the
 viewer administers (404 otherwise, before anything is joined); the
 page offers those. Each join writes the same `chat_join` row as above, so
 the page's list (`/join-chat`'s data, the last 20 attempts) reads the
-rows of both services. A superadmin's list holds every account's
+rows the Drogon page wrote as well. A superadmin's list holds every account's
 attempts; an admin's only its own, leaving out the attempts at chats
 hidden from it (`restrict.hide_groups`), which the `chat=` id tells,
 and giving no title where a row does not name its chat.

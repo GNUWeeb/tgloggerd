@@ -5,12 +5,12 @@
 
 // Package config reads the service's settings from the environment.
 //
-// The database settings are the Drogon web's (web/src/Config.hpp), with
-// the same names, defaults and fallbacks, so one .env serves both web
-// services while they run side by side; so are the key, session, login
-// and daemon settings, which must agree for sessions and tokens to work
-// in both. Only the listening address is the service's own (WEBAPI_*),
-// since both listen at the same time.
+// The database, key, session, login and daemon settings are the ones
+// the Drogon web read, with the same names, defaults and fallbacks, so
+// the deployment's env files carried over when the service replaced it;
+// the key and the daemon settings must agree with the daemon's. The
+// listening address is the service's own (WEBAPI_*), as the two once
+// listened side by side.
 package config
 
 import (
@@ -435,7 +435,7 @@ func FromEnv() (*Config, error) {
 	}
 
 	// Without the key nothing can be signed in or served, so a missing
-	// or unusable one stops the service, as it stops the Drogon web.
+	// or unusable one stops the service, as it stopped the Drogon web.
 	if c.AppKey, err = auth.DecodeAppKey(os.Getenv("WEB_APP_KEY")); err != nil {
 		return nil, err
 	}

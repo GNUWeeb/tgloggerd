@@ -138,17 +138,16 @@ session is a row of web_sessions, keyed by the SHA-256 of its cookie
   with ("Firefox on Linux"), `ip` the address of its last use, `place`
   empty (no location source yet), `started` and `last` UTC times. The
   current session comes first, the others by last use.
-- A session signed in on the Go service is listed at once. One signed
-  in on the Drogon web is listed once it reaches the Go service (any
-  page or API request); the last use is recorded there, once a minute
-  at most.
-- Signing one out ends its row: both services refuse its cookie from
-  the next request (the Drogon AuthFilter reads the row in the same
-  query as the epoch). Signing this browser's own session out clears
+- A session is listed from its sign-in. One signed in before the
+  records existed (on the retired Drogon web, say) is listed once it
+  reaches the service (any page or API request); the last use is
+  recorded, once a minute at most.
+- Signing one out ends its row: the service refuses its cookie from
+  the next request (it reads the row in the same query as the
+  epoch). Signing this browser's own session out clears
   its cookie, as a logout does; POST /api/logout ends the row too.
 - "Sign out all others" bumps the account's session epoch, as a
-  password change does, so every other session ends on both services,
-  listed or not. This session gets a new cookie that keeps its start
+  password change does, so every other session ends, listed or not. This session gets a new cookie that keeps its start
   and device, and a new CSRF token, which the answer carries; the
   client must send it from then on.
 - Rows of an older epoch and expired rows are deleted when the account

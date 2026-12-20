@@ -1,19 +1,21 @@
 # tgloggerd web
 
-A server-rendered web interface for browsing the tgloggerd database:
-users, groups, messages, files, admins, and the change history the daemon
-records. It is a separate application from the logger daemon and is
-read-only over the logger's data.
+The web interface for browsing the tgloggerd database: users, groups,
+messages, files, admins, and the change history the daemon records,
+with the administration pages (accounts, federations, forwarding,
+Join chat, MCP). It is read-only over the logger's data, apart from
+the few logger tables the administration pages manage.
 
 # Architecture
 
-The web app is a standalone binary built from this directory. It does NOT
-reuse the daemon's src/mysql/ layer: that layer is blocking JDBC and would
-stall an event loop. Instead the web app is built on Drogon and talks to
-MySQL through Drogon's asynchronous DbClient (coroutines), so a request
-handler never blocks a loop thread.
+The backend is the Go web service in webapi/ (webapi/README), which
+replaced the Drogon application this directory held
+(docs/design/web-go.md). It serves the pages of the React application
+in app/, rendered by the render service (docs/design/web-ssr.md), their
+JSON API under /api/, the files under /files/ and the MCP endpoint
+/mcp. It does NOT reuse the daemon's src/mysql/ layer.
 
-Two databases, two users, two clients enforce a read/write split:
+Two databases, two users, two pools enforce a read/write split:
 
   - "ro"  -> user web_ro with GRANT SELECT ON tgloggerd.*, used for all
             browsing. It cannot modify the logger's data.
@@ -23,56 +25,38 @@ Two databases, two users, two clients enforce a read/write split:
 Keeping the accounts in their own schema makes the read-only boundary a
 database-level invariant, not just application convention.
 
-Output escaping is a data-layer invariant. The template engine (inja) does
-NOT auto-escape, so every attacker-controlled string (message text, names,
-titles, bios, file names, ...) is passed through Render::esc() when the
-data-access layer builds the template context. Templates only ever
-interpolate already-escaped values.
-
 # Layout
 
-    CMakeLists.txt        Standalone project; C++20; builds Drogon.
+    app/                  The React application (app/README).
     migrations/           golang-migrate SQL for the web-only schema.
-    src/
-      main.cpp            Config, sessions, DbClients, listener, --seed-admin.
-      Config.hpp          Environment parsing.
-      auth/               Password hashing, sessions, CSRF, filters, throttle.
-      dao/                Async data access (Browse over "ro"; Accounts,
-                          Audit over "app").
-      views/              Render + esc(); templates/ holds the inja views.
-      controllers/        Auth, Dashboard, Users, Groups, Messages, Media.
-    static/               style.css and other static assets.
-    third_party/          Vendored header-only inja and nlohmann/json.
+    docs/                 How the web behaves, feature by feature
+                          (docs/README.md).
+    mockup/               The design prototype (mockup/README).
 
 # Build and run
 
-The web app is built and run by Docker together with the daemon; see the
-top-level README ("Quick start"). It is the "web" service in
-docker-compose.yml and shares the toolchain image with the daemon. On
-`docker compose up` the container compiles this directory (via `run.sh
-web`, into web/build/), applies the web migrations, and starts the
-server. The port is not published to the host; reach it on the
-container's private tgnet address, http://10.0.88.4:8080, from behind a
-reverse proxy (see below).
-
-MariaDB Connector/C — which Drogon's async MySQL client is built on — is
-vendored as the submodule submodules/mariadb-connector-c and built in-tree
-(cmake/FindMySQL.cmake points Drogon at it). This avoids the system
-libmariadb-dev, which conflicts with the libmysqlclient-dev the daemon
-needs, so both build in one image. `run.sh` initializes this submodule
-(and Drogon) on first start.
+The web is built and run by Docker together with the daemon; see the
+top-level README ("Quick start"). Its backend is the "webapi" service in
+docker-compose.yml, sharing the toolchain image with the daemon: on
+`docker compose up` the container checks the web migrations, compiles
+webapi/ (via `run.sh webapi`, into webapi/build/), applies the web
+migrations and starts the server. The React application is built by
+the one-off render-build service (webapi/README, Pages). The port is
+not published to the host; reach it on the container's private tgnet
+address, http://10.0.88.7:8081, from behind a reverse proxy (see
+below).
 
 # Database and accounts
 
-The web schema (tgloggerd_web) and its two restricted users (web_ro,
-web_app) are created automatically on MySQL's first start, from the env/
-credentials, by docker/mysql/init/10-web-users.sh. There is no manual SQL
-step. The web migrations, which create the web-only tables, are applied by
-the container on every start (web_app owns tgloggerd_web, so it can run
-them; at run time it performs only DML). They follow the rules of
-migrations/README: numbered at merge time, dev's newest plus one, since a
-lower number merged after a higher one is skipped silently; and the same
-recovery when the container restarts because they cannot run.
+The web schema (tgloggerd_web) and its two restricted users (web_ro, web_app)
+are created automatically on MySQL's first start, from the env/ credentials,
+by docker/mysql/init/10-web-users.sh. There is no manual SQL step. The web
+migrations, which create the web-only tables, are applied by the webapi
+container on every start, before the service starts (web_app owns
+tgloggerd_web, so it can run them; at run time it performs only DML). They
+follow the rules of migrations/README: numbered at merge time, dev's newest
+plus one, since a lower number merged after a higher one is skipped silently;
+and the same recovery when the container restarts because they cannot run.
 
 Change the WEB_DB_RO_PASSWORD / WEB_DB_APP_PASSWORD values (env/web-db-ro.env,
 env/web-db-app.env) before the first `docker compose up -d mysql`; they are
@@ -112,117 +96,81 @@ GRANTS FOR 'tgloggerd'@'%'): the image escapes an underscore in it as `\_`.
 
 # First administrator
 
-Create (or reset) the first superadmin — it prompts for the password
-twice:
+Create (or reset) the first superadmin; on a terminal it prompts for the
+password twice, with echo off:
 
-    docker compose exec web web/build/tgloggerd_web --seed-admin admin
+    docker compose exec webapi webapi/build/webapi seed-admin admin
 
-The password must be at least 8 bytes. Re-running --seed-admin for an
+Without a terminal it reads the password from the first line of
+standard input instead, so it can come from a file (never from the
+command line):
+
+    docker compose exec -T webapi webapi/build/webapi seed-admin admin <password-file
+
+The password must be at least 8 bytes. Re-running seed-admin for an
 existing user (the name compares case-insensitively; the command prints
 the stored one) resets its password, re-enables the account and makes
 it a superadmin, dropping what only admins and members have
 (federations, hidden groups, flags, abilities). The reset ends every
-session of the account on both services, the operator's own included,
-and is audited by no account (account_create or account_update,
-detail ending "seed-admin"). MCP tokens are left alone: after a
-compromise, check web_audit for tokens and accounts the intruder
-created. Further accounts are
-created by a superadmin (or, for members, an admin) through the Go
-service's accounts API (web/docs/accounts.md).
+session of the account, the operator's own included, and is audited by
+no account (account_create or account_update, detail ending
+"seed-admin"). MCP tokens are left alone: after a compromise, check
+web_audit for tokens and accounts the intruder created. Further
+accounts are created by a superadmin (or, for members, an admin)
+through the accounts API (web/docs/accounts.md). webapi/README ("One-off
+commands") has the details.
 
 # Environment variables
 
 All configuration is in env/ (env/README; the settings in
 env/settings.env.example, the passwords and WEB_APP_KEY in their own
-files). The web variables:
+files). webapi/README ("Configuration") lists the web's variables. Two
+of them tie it to the daemon:
 
-    WEB_LISTEN_ADDR        Bind address (0.0.0.0 in the container).
-    WEB_LISTEN_PORT        Bind port (default 8080).
-    WEB_THREADS            Event-loop threads (default 4).
-    WEB_DB_HOST/PORT       MySQL server; fall back to TG_DB_HOST/PORT.
-    WEB_DB_RO_NAME         Logger database (default tgloggerd).
-    WEB_DB_RO_USER         Read-only user (default web_ro).
-    WEB_DB_RO_PASSWORD     Read-only user password.
-    WEB_DB_RO_CONNS        Read-only pool size (default 4).
-    WEB_DB_APP_NAME        Web database (default tgloggerd_web).
-    WEB_DB_APP_USER        Read-write user (default web_app).
-    WEB_DB_APP_PASSWORD    Read-write user password.
-    WEB_DB_APP_CONNS       Read-write pool size (default 2).
-    WEB_SESSION_TIMEOUT    Session idle timeout in seconds (default 43200;
-                           0 never expires).
-    WEB_SECURE_COOKIE      1 sets Secure on the session cookie (default 1);
-                           set 0 only for plain-HTTP local testing.
-    WEB_LOGIN_MAX_ATTEMPTS Failed logins per (ip, username) before throttling
-                           (default 5).
-    WEB_LOGIN_WINDOW       Throttle window in seconds (default 900).
-    WEB_TEMPLATE_DIR       inja templates (default web/views/templates).
-    WEB_STATIC_DIR         Static assets served at / (default web/static).
-    WEB_STORAGE_DIR        File store; MUST equal the daemon's TG_STORAGE_DIR.
-    WEB_TGLOGGERD_API      The daemon's internal API, http://host:port
-                           (http://10.0.88.5:8091 in compose; default empty =
-                           off). The web reports the files it serves there
-                           and fetches files the store does not hold through
-                           it; see docs/internal-api.md and
-                           web/docs/media.md. The bearer key is derived from
-                           WEB_APP_KEY, so the daemon must share it. A bad
-                           value turns it off, never stops the web.
-    TG_DATA_DIR            The daemon's data directory, from the shared
-                           env/settings.env: big files fetched from Telegram
-                           are served from <TG_DATA_DIR>/tdlib, and only
-                           from there, when TG_TDLIB_FILES_DIR is empty.
-    TG_TDLIB_FILES_DIR     The daemon's TDLib files directory, from the
-                           shared env/settings.env: when set, big files
-                           fetched from Telegram are served from it, and
-                           only from there. Relative to the repository
-                           root, as for the daemon.
-    TG_MAX_STORE_FILE_SIZE The daemon's per-file store cap, from the shared
-                           env/settings.env: a request without a session may
-                           only fetch files under it.
-    TG_FETCH_TIMEOUT_SECS  The daemon's fetch time limit, from the shared
-                           env/settings.env; the web waits 10 seconds longer.
+  - WEB_STORAGE_DIR must equal the daemon's TG_STORAGE_DIR: /files/<token>
+    is served from the daemon's file store, and files not in it from
+    TDLib's files directory in the same /workspace mount, so the service
+    runs from the same directory as the daemon (both cd to the
+    repository root). See web/docs/media.md.
+  - WEB_TGLOGGERD_API is the daemon's internal API; its bearer key is
+    derived from WEB_APP_KEY, so the daemon must share the key.
 
-The container serves /files/<token> from the daemon's file store (the shared
-data/storage/files tree), so WEB_STORAGE_DIR must equal TG_STORAGE_DIR, and
-files not in it from TDLib's cache in the same /workspace mount, so the web
-must run from the same directory as the daemon (both cd to the repository
-root). See web/docs/media.md. The example serves plain HTTP with WEB_SECURE_COOKIE=0; in production put a
-TLS-terminating reverse proxy in front (see below) and set
+The example serves plain HTTP with WEB_SECURE_COOKIE=0; in production
+put a TLS-terminating reverse proxy in front (see below) and set
 WEB_SECURE_COOKIE=1.
 
 # Deploying behind nginx (TLS)
 
-The app serves plain HTTP and is not published to the host, so the proxy
-reaches it on the container's private tgnet address (10.0.88.4:8080).
-The Go web service that is replacing it (webapi/README) serves /api/ on
-its own address (10.0.88.7:8081), and the proxy sends that prefix there.
-Terminate TLS in the proxy and keep WEB_SECURE_COOKIE=1 so the session
-cookie is only sent over HTTPS. A minimal nginx server block:
+The service serves plain HTTP and is not published to the host, so the
+proxy reaches it on the container's private tgnet address
+(10.0.88.7:8081). Terminate TLS in the proxy and keep
+WEB_SECURE_COOKIE=1 so the session cookie is only sent over HTTPS. A
+minimal nginx server block:
 
     server {
-        listen 443 ssl http2;
+        listen 443 ssl;
+        http2 on;
         server_name tgloggerd.example.org;
 
         ssl_certificate     /etc/letsencrypt/live/example/fullchain.pem;
         ssl_certificate_key /etc/letsencrypt/live/example/privkey.pem;
         add_header Strict-Transport-Security "max-age=63072000" always;
 
-        # The Go web service (webapi/README) serves the JSON API.
-        location /api/ {
-            proxy_pass         http://10.0.88.7:8081;
-            proxy_set_header   Host              $host;
-            proxy_set_header   X-Real-IP         $remote_addr;
-            proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
-            proxy_set_header   X-Forwarded-Proto $scheme;
-        }
-
         location / {
-            proxy_pass         http://10.0.88.4:8080;
+            proxy_pass         http://10.0.88.7:8081;
+            proxy_http_version 1.1;
+            proxy_set_header   Connection        "";
             proxy_set_header   Host              $host;
             proxy_set_header   X-Real-IP         $remote_addr;
             proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
             proxy_set_header   X-Forwarded-Proto $scheme;
         }
     }
+
+webapi/README gives the settings particular paths want: the live event
+stream ("Routing /api/events through nginx"), /files/ for big files
+("Routing /files/ through nginx") and /mcp ("Routing /mcp through
+nginx").
 
     server {
         listen 80;
@@ -232,11 +180,12 @@ cookie is only sent over HTTPS. A minimal nginx server block:
 
 # Security notes
 
-  - Authentication is app-level: argon2id password hashes (libsodium
-    crypto_pwhash_str) and server-side sessions with a Secure, HttpOnly,
-    SameSite=Lax cookie.
-  - Every state-changing POST carries a per-session CSRF token, checked in
-    constant time.
+  - Authentication is app-level: argon2id password hashes (libsodium's
+    crypto_pwhash_str format) and signed session cookies (Secure,
+    HttpOnly, SameSite=Lax), each checked against its account's
+    session_epoch and its session record on every request.
+  - Every state-changing request carries a per-session CSRF token,
+    checked in constant time.
   - Login failures are throttled per (ip, username); login, logout and
     media access are written to web_audit.
   - All SQL uses bound parameters; pagination and cursor values are clamped
@@ -250,8 +199,6 @@ cookie is only sent over HTTPS. A minimal nginx server block:
 
 # Known limitations
 
-  - No global message text search: the message text column is unindexed
-    MEDIUMTEXT, so only bounded, chat-scoped listing is offered.
   - A big file that is not in the store streams one chunk per request
     (TG_FETCH_CHUNK, 16 MiB), each waiting for Telegram; seeking far
     ahead in a long video waits for that range to download first.

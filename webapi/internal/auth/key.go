@@ -4,7 +4,7 @@
  */
 
 // Package auth is the Go service's side of the authentication the
-// Drogon web does in web/src/auth: signed session cookies, CSRF tokens,
+// Drogon web did in web/src/auth: signed session cookies, CSRF tokens,
 // file tokens, password hashes and the login throttle.
 //
 // Every value here is made exactly as the C++ code makes it, so a
@@ -23,7 +23,7 @@ import (
 // Drogon web accepts.
 const MinKeyLen = 16
 
-// MaxKeyLen is the longest key keyed BLAKE2b takes. The Drogon web does
+// MaxKeyLen is the longest key keyed BLAKE2b takes. The Drogon web did
 // not check it and, given a longer key, derives its file token and
 // daemon keys from no key at all; refusing such a key here keeps the
 // two services from disagreeing silently.
@@ -40,7 +40,7 @@ var keyEncodings = []*base64.Encoding{
 	base64.RawURLEncoding.Strict(),
 }
 
-// DecodeAppKey decodes WEB_APP_KEY as the Drogon web does
+// DecodeAppKey decodes WEB_APP_KEY as the Drogon web did
 // (b64decodeAny in web/src/auth/Token.cpp): base64 in any of four
 // spellings, at least MinKeyLen bytes. Unlike Go's decoder, libsodium
 // skips no newlines, so a key with one is refused here too.

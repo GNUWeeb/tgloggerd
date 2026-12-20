@@ -7,9 +7,9 @@ package auth
 
 import "math"
 
-// The session payload's numbers are read with std::stoull, std::stoll
-// and std::stoul in the C++. These read them the same way, so a payload
-// parses to the same session in both services: leading white space and
+// The session payload's numbers were read with std::stoull, std::stoll
+// and std::stoul in the Drogon web's C++. These read them the same way,
+// so a payload it made parses to the same session: leading white space and
 // a sign are allowed, anything after the digits is ignored, no digits
 // or an out-of-range value is an error, and a minus sign on an unsigned
 // number wraps it as strtoull does.

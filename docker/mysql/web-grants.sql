@@ -20,7 +20,7 @@ GRANT INSERT, UPDATE, DELETE ON `@TG_DB_NAME@`.telegram_discord_webhooks TO '@WE
 -- The same for the opposite direction: /routes manages the Discord -> Telegram
 -- forwarding routes and the bot credentials they send through. telegram_bots
 -- holds bot TOKENS, so this grant is the reason that table is never SELECTed
--- for display -- see web/src/dao/Routes.hpp.
+-- for display -- see webapi/internal/logdb/bots.go.
 GRANT INSERT, UPDATE, DELETE ON `@TG_DB_NAME@`.discord_telegram_routes TO '@WEB_DB_RO_USER@'@'@DB_CLIENT_HOST@';
 GRANT INSERT, UPDATE, DELETE ON `@TG_DB_NAME@`.telegram_bots TO '@WEB_DB_RO_USER@'@'@DB_CLIENT_HOST@';
 -- The Discord bots that read the channels of those routes, with their tokens

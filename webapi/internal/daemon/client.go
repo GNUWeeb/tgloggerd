@@ -75,7 +75,7 @@ func Bearer(key []byte) (string, error) {
 }
 
 // parseBase accepts "http(s)://host[:port]" with at most a trailing
-// slash, as the Drogon web does: the API's paths are absolute.
+// slash, as the Drogon web did: the API's paths are absolute.
 func parseBase(u string) (string, bool) {
 	var scheme int
 	switch {

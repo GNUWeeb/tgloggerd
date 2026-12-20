@@ -14,8 +14,8 @@ import (
 const octetStream = "application/octet-stream"
 
 // contentTypes maps a lower-case extension to the Content-Type the
-// Drogon web sends for it (its file type and MIME tables, HttpUtils.cc),
-// so a file is sent with the same type by either service. The standard
+// Drogon web sent for it (its file type and MIME tables, HttpUtils.cc),
+// so a file kept the type it had when the service moved. The standard
 // library's table differs (and depends on the host's mime.types), which
 // would change how browsers handle the same file.
 var contentTypes = map[string]string{

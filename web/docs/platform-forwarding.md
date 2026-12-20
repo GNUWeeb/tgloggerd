@@ -20,8 +20,8 @@ which stamps each forward with a reversible sender/message identifier, is
 documented in
 [telegram-discord-forwarding.md](../../docs/telegram-discord-forwarding.md).
 
-Every endpoint requires an authenticated **admin** — `AuthFilter` then
-`AdminFilter` — because these rows hold credentials.
+Who may use the pages and operations is under *The JSON API* below; these rows
+hold credentials.
 
 Both directions may run at once on the same pair of chats. When they do, each
 daemon declines to re-send what the other delivered, so a message is not echoed
@@ -30,7 +30,7 @@ and `tgloggerd` skips Telegram messages sent by a bot in `telegram_bots`.
 
 ## The JSON API (Go service)
 
-The Go service (`webapi/`) serves the same configuration as JSON
+The Go service (`webapi/`) serves the configuration as JSON
 operations, described in `webapi/openapi.yaml` (tag `forwarding`).
 Bodies are JSON, every write carries the session's CSRF token in
 `X-CSRF-Token`, and errors are `{"error": "<code>", "message": "..."}`.
@@ -87,7 +87,7 @@ configurations with their counts of what was sent, and the bots.
   viewer may not use (404), a duplicate channel and chat, on create
   and on a change of either (409 `duplicate`), and deleting a route
   that has sent messages (409 `in_use`). The chat may be a group, a
-  channel or a private chat, as on the Drogon page.
+  channel or a private chat.
 - A route names its two bots by id, `discord_bot_id` (the Discord bot
   that reads the channel) and `telegram_bot_id` (the Telegram bot that
   sends); no token is typed on a route. The route answers them as
@@ -136,10 +136,9 @@ configurations with their counts of what was sent, and the bots.
   `web_resource_relations`, see *Ownership* in
   [accounts.md](accounts.md). Lists answer the owner with its role and
   whether it is active. A configuration without an owner, made before
-  ownership was recorded or by the Drogon pages, counts as the
-  superadmins' and shows as shared. The Go service writes through the
-  same read-only account and grants as the Drogon pages (see
-  *Grants*).
+  ownership was recorded (or on the retired Drogon pages), counts as
+  the superadmins' and shows as shared. The Go service writes through
+  the read-only account and its grants (see *Grants*).
 - Federations: every configuration is in one federation, answered as
   `federation`. It is chosen at creation among the federations
   holding the chat (the federations whose groups it is in, Default
@@ -155,7 +154,7 @@ configurations with their counts of what was sent, and the bots.
   later. It is stored in the web's database
   (`web_resource_federations`, web migration `000018`), so the daemons
   are unchanged: a configuration without a row, every one made before
-  the table or by the Drogon pages, is in Default, and deleting a
+  the table (or on the retired Drogon pages), is in Default, and deleting a
   federation puts its configurations back in Default. The create
   audit row names a federation other than Default
   (`federation=<id>`). The pages' `federations` are the federations
@@ -249,9 +248,7 @@ Discord bot at it, and prints what it did; the token is never printed.
 A second run changes nothing. discordd switches to the imported bot on
 its next reload by itself; then remove `DISCORD_BOT_TOKEN` from the env files
 and recreate discordd, so the variable is gone from its environment.
-No env example lists it. Routes made on the Drogon page get the
-oldest Discord bot, the imported one, since that page has no Discord
-bot picker.
+No env example lists it.
 
 ## Content-type filters
 
@@ -326,121 +323,6 @@ Changing a filter affects **new** messages only. An edit or delete of a message
 forwarded earlier still reaches its forwarded copy, and a message that was
 filtered out is not sent retroactively when its type is ticked later.
 
-### Parameters
-
-Both save endpoints — `POST /platform-fwd/telegram-discord/save` and
-`POST /platform-fwd/discord-telegram/save` — accept one parameter per type,
-named as in the table above (`fwd_other` on Telegram → Discord only):
-
-| Value | Meaning |
-|---|---|
-| `1` | Forward this type |
-| `0` (or anything else non-empty) | Do not forward it |
-| omitted | **Create:** forward it. **Update:** leave the stored flag unchanged |
-
-The pages always send every type. The "omitted" rule exists so a script written
-before the filters existed keeps working without switching anything off.
-
-These Drogon pages know only migration `000031`'s six types. The later ones
-are set through the JSON API: a Drogon update leaves them as they are, and a
-Drogon create leaves them at their default, forwarding.
-
-Saving with an `id` that no longer exists is refused with a 404
-(`That integration no longer exists. Please reload.` or `That route no longer
-exists. Please reload.`) rather than silently doing nothing.
-
-The rest of this document covers **Discord → Telegram**, which is the newer and
-more involved of the two.
-
-## Secrets: how the bot token is handled
-
-`telegram_bots.token` is a Telegram bot token. Whoever holds it can read and
-send as that bot, in every chat the bot is in. It is therefore treated as
-write-only:
-
-- **It is never SELECTed for display.** `dao::routes::listBots()` and
-  `dao::routes::list()` do not name the `token` column at all.
-- **It never appears in a response, page, or DOM attribute.** A bot is
-  identified by `bot_label`, built from its Telegram **user id** and `@username`
-  — the id half of a token (`<bot_user_id>:<secret>`) is not secret, and we
-  already store it separately once `discordd` logs the bot in.
-- **Editing a route never round-trips the token.** The form's token field is
-  always blank; leaving it blank keeps the currently selected bot. Supplying a
-  token means "use this bot instead", and interns it.
-- **Tokens are interned, not per-route.** `telegram_bots.token` is `UNIQUE`, so
-  re-adding the same bot reuses its row and several routes share one credential.
-
-This deliberately departs from the Telegram → Discord page, which returns `webhook_url` in
-full and prints it into the page. A webhook URL is scoped to one channel and is
-further constrained there by a host allowlist; a bot token is a whole account,
-so the same treatment would not be acceptable.
-
-## Endpoints
-
-| Method | Path | Purpose |
-|---|---|---|
-| GET    | `/platform-fwd/discord-telegram`        | SSR admin page |
-| POST   | `/platform-fwd/discord-telegram/save`   | Create or update a route |
-| POST   | `/platform-fwd/discord-telegram/delete` | Delete a route |
-| GET    | `/platform-fwd/discord-telegram/chats`  | select2 Telegram chat search |
-
-Request bodies are **`application/x-www-form-urlencoded`**, not JSON — matching
-the Telegram → Discord page. Every mutating POST carries `csrf`, whose value the page
-exposes as `data-csrf` on the page root.
-
-### `POST /platform-fwd/discord-telegram/save`
-
-| Param | Required | Meaning |
-|-------|----------|---------|
-| `id` | no | Route id; empty creates a new route |
-| `discord_channel_id` | yes | Discord channel snowflake, digits only |
-| `chat_id` | yes | Telegram chat id (negative for a group/channel) |
-| `telegram_bot_id` | conditionally | Existing `telegram_bots.id` |
-| `bot_token` | conditionally | New bot token; wins over `telegram_bot_id` |
-| `enabled` | no | `1` to enable |
-| `fwd_sticker`, `fwd_text`, `fwd_photo`, `fwd_video`, `fwd_document` | no | Content types to forward — see *Content-type filters* |
-| `csrf` | yes | Session CSRF token |
-
-One of `telegram_bot_id` or `bot_token` must be supplied.
-
-### `POST /platform-fwd/discord-telegram/delete`
-
-`id` and `csrf`. Refused with an explanation when the route has already
-forwarded messages — see *Deleting a used route* below.
-
-### `GET /platform-fwd/discord-telegram/chats`
-
-`q` (search term) and optional `limit` (1–50, default 20). Returns select2's
-shape, reusing `dao::discord::searchChats` so both pages resolve chats
-identically:
-
-```json
-{ "results": [ { "id": -1001347566306, "text": "…", "type": "group", "title": "…" } ] }
-```
-
-## Responses
-
-Success is `{"ok":true}`. Failure is `{"ok":false,"error":"…"}` with a 4xx/5xx
-status. The client shows `error` verbatim, so the strings are written to be read
-by an operator.
-
-Unlike the Telegram → Discord page, the handlers here wrap their database calls in
-`try`/`catch` and return the error envelope on failure. Without that, a missing
-`GRANT` (see below) surfaces as an HTML 500 into a caller that is parsing JSON.
-
-### Validation, and why each check exists
-
-| Error | Cause |
-|---|---|
-| `Enter the Discord channel ID …` | Non-numeric or empty channel id. Pasted by hand, so a typo must be named rather than silently becoming `0`. |
-| `That chat is not in the log yet …` | The chat is not in `telegram_groups`/`telegram_users`, so the logger has never seen it. |
-| `That Discord channel already forwards to that Telegram chat.` | Would violate `uq_dtr_channel_chat`. Checked first so the duplicate reads as a sentence. |
-| `That does not look like a Telegram bot token …` | Token is not `<digits>:<secret>`. Shape only — whether it *works* is discovered when `discordd` logs it in. |
-| `Choose an existing bot, or paste a bot token to add one.` | Neither `telegram_bot_id` nor `bot_token` given. |
-| `That route no longer exists. Please reload.` | Saving with an `id` that was deleted meanwhile (404). |
-| `This route has forwarded N message(s) …` | See below. |
-| `Your session expired. Please reload.` | CSRF check failed (403). |
-
 ## Deleting a used route
 
 `discord_telegram_sent_messages.route_id` references
@@ -488,7 +370,7 @@ refresh.
 
 ## Why no Discord channel picker
 
-The Telegram side has a select2 search because the logger has a populated list
+The Telegram side has a chat search because the logger has a populated list
 of chats. There is no equivalent for Discord: `discordd` only writes
 `discord_channels` for channels that **already** have a route, so a picker would
 be empty exactly when it is needed. The channel is therefore entered as an id

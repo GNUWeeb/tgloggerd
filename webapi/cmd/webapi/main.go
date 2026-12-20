@@ -3,8 +3,9 @@
  * Copyright (C) 2026 Alviro Iskandar Setiawan <alviro.iskandar@gnuweeb.org>
  */
 
-// Command webapi is the Go web service of tgloggerd. It serves the JSON
-// API under /api/ beside the Drogon web (docs/design/web-go.md).
+// Command webapi is the Go web service of tgloggerd: the web's pages,
+// their JSON API under /api/, the files and the MCP endpoint
+// (docs/design/web-go.md).
 //
 // With arguments it runs a one-off command instead and exits:
 //

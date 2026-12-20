@@ -1,14 +1,13 @@
 # Web backend in Go
 
-Status: decided 2026-11-18, in progress: the service skeleton and the
-authentication shared with Drogon (steps 1 and 2 of section 5) are in
-`webapi/` (webapi/README). The items are in the "Web
-backend in Go" section of [../TODO.md](../TODO.md); the decision is
+Status: decided 2026-11-18, done: every step of section 5 is built,
+the Drogon web is retired and `webapi/` (webapi/README) is the web's
+backend. The decision is
 [decisions/2026-11-18-web-go.md](decisions/2026-11-18-web-go.md).
 
 ## 1. Why
 
-The web backend is a Drogon (C++) application. The dashboard is being
+The web backend was a Drogon (C++) application. The dashboard was being
 redesigned as a React application talking to a JSON API, and the
 access-control work of [web-accounts.md](web-accounts.md) (roles,
 federations, visibility enforced in every query) is a large amount of
@@ -44,7 +43,8 @@ TDLib.
 ## 3. Coexistence
 
 The Go service (`tgloggerd-webapi`, its own container on the compose
-network) runs beside the Drogon web during the migration:
+network) ran beside the Drogon web during the migration, until step 6
+of section 5 retired Drogon:
 
 - nginx sends `/api/` (the new JSON API for the React application) to
   the Go service, and everything else to Drogon, until each part moves;
@@ -93,7 +93,9 @@ exposed through MCP); React then takes over in the browser.
    group pages' data, administration (forwarding, Join chat, contact
    lookup, MCP administration), then the MCP endpoint.
 6. Drogon retired once the React application covers every page and
-   nothing routes to it.
+   nothing routes to it (done: the web migrations and the first
+   superadmin's seed-admin command moved to the Go service, and the
+   Drogon sources, service and submodules were removed).
 
 Rule for every port: same URLs and JSON shapes as the Drogon endpoint
 it replaces unless the API is deliberately versioned, and the matching
