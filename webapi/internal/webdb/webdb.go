@@ -4,9 +4,8 @@
  */
 
 // Package webdb reads and writes the web's own schema (tgloggerd_web,
-// the "app" pool): accounts and the audit log. The statements are the
-// Drogon web's (web/src/dao/Accounts.cpp and Audit.cpp), so both
-// services see and leave the same rows.
+// the "app" pool): accounts and the audit log. The statements began as
+// the Drogon web's, so the rows it left read the same.
 package webdb
 
 import (
@@ -189,7 +188,7 @@ func auditDetail(detail string) string {
 
 // SetOwnPassword stores a password the account chose itself: it ends
 // a forced change, and bumps session_epoch in the same statement, so
-// every session issued before ends on both services. It returns the
+// every session issued before ends. It returns the
 // new epoch, for the caller's new cookie.
 func SetOwnPassword(ctx context.Context, db *sql.DB, id uint64, hash string) (uint32, error) {
 	tx, err := db.BeginTx(ctx, nil)

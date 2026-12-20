@@ -1,8 +1,8 @@
 # tgloggerd web — documentation
 
-Developer docs for the tgloggerd web UI (Drogon + MySQL).
+Developer docs for the tgloggerd web UI (React, Go and MySQL).
 
-The web backend is moving to the Go service in `webapi/`
+The web backend is the Go service in `webapi/`
 ([../../docs/design/web-go.md](../../docs/design/web-go.md)). Its JSON
 API under `/api/` and the file URLs `/files/<token>` are
 described in [../../webapi/openapi.yaml](../../webapi/openapi.yaml)
@@ -15,7 +15,7 @@ one in the description.
 
 - [accounts.md](accounts.md) — the roles superadmin, admin and member, the
   request scope they give in the Go service, the accounts API, temporary
-  passwords, and how the Drogon pages treat the roles.
+  passwords, and the command that creates the first superadmin.
 - [email.md](email.md) — account email in the Go service, optional per
   account and per service: verified addresses, set-password and
   verification links, the forgotten-password form, the security notices,

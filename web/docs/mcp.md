@@ -4,16 +4,14 @@ A [Model Context Protocol](https://modelcontextprotocol.io) endpoint that lets a
 model query the Telegram archive. Read-only, bearer-authenticated, and restricted to
 groups an administrator has explicitly exposed.
 
-The protocol engine is [`src/gwmcp`](../../src/gwmcp/README.md), a self-contained library
-with no tgloggerd dependency. This document covers the parts that live in the web app: the
-HTTP transport, authentication, the filter grammar, and the tools.
-
-Two services answer it the same way, byte for byte: the Drogon web, and the Go service
-(`webapi/internal/mcp`, transport in `webapi/internal/server/mcp.go`), whose tests replay a
-set of requests against the Drogon web's captured answers (`webapi/README`, MCP). nginx
-decides which one serves `/mcp`; both read the same tokens, the same allowlist and the same
-settings. One difference: the Go service authorises a token by its owner, the Drogon web
-still by its minter (see [Authentication](#authentication)).
+The Go service serves it (`webapi/internal/mcp`, transport in
+`webapi/internal/server/mcp.go`). It is the port of the retired Drogon web's endpoint, which
+was built on [`src/gwmcp`](../../src/gwmcp/README.md), a self-contained library with no
+tgloggerd dependency, and it answers as that endpoint did, byte for byte: its tests replay a
+set of requests against the Drogon web's captured answers (`webapi/README`, MCP). This
+document covers the HTTP transport, authentication, the filter grammar, and the tools. One
+difference: the Go service authorises a token by its owner, the Drogon web did by its
+minter (see [Authentication](#authentication)).
 
 ## Exposure — the part that matters
 
@@ -40,8 +38,8 @@ Consequences, all verified against the running server:
   conjunction, so it cannot be argued with.
 - An `or` that names a private group beside an allowed one still yields only the allowed
   one's messages.
-- `telegram_private_messages` — direct messages — is not referenced by any file under
-  `web/src/mcp/`, and in `webapi/internal/mcp/` only by `private.go`, which is read only
+- `telegram_private_messages` — direct messages — is referenced in
+  `webapi/internal/mcp/` only by `private.go`, which is read only
   for a private chat in a superadmin's token scope (below). That is a grep-checkable
   invariant, not a convention (the Go package's tests check it).
 
@@ -146,10 +144,10 @@ account that minted it: it works while its owner is active and, for a member, ho
 active superadmin exists. Deactivating an account, or taking `mcp_tokens` from a member,
 stops the tokens it owns on their next request, and a token transferred to an active
 owner keeps working after its minter is deactivated. A refused token gets the same 401 as
-an unknown one. This is the Go service's rule; the Drogon web still refuses a token whose
-minter is deactivated and nothing else, until `/mcp` moves to the Go service.
+an unknown one. This is the Go service's rule; the Drogon web refused a token whose minter
+was deactivated and nothing else.
 
-This route carries no session filters. Every other route redirects to `/login` when the
+This route carries no session filters. A page redirects to `/login` when the
 cookie is missing, which is useless to a machine client — it would receive a 302 where it
 expects JSON. `/mcp` answers a plain **401**.
 
@@ -360,7 +358,7 @@ the `edited` filter and `order_by: edit_date` all read the message's `edit_date`
 a message is `is_edited: false`, while its history lists the earlier versions:
 `previous_version_count` above 0 with `is_edited: false` is that case. The web's chat,
 message page and message lists count it as edited; the MCP answers keep reading
-`edit_date`, as the Drogon and Go servers must answer alike.
+`edit_date`, as the Drogon server did, so the answers did not change with the port.
 
 **`edit_date` on a version means that version's own start**, not the moment it was
 replaced — `0` for the original text of a message that was later edited. It is the
@@ -689,11 +687,9 @@ posted here?" reads every message in the group and de-duplicates — 2.3s over o
 answer's, so it degrades exactly on the busiest groups. Migration `000023` adds the index,
 making the scan covering: 143ms, at about 8% growth in index size.
 
-Tools run on their own event-loop pool (`MCP_THREADS`, default 2), not on an HTTP thread:
-they use the blocking database API, and a slow query must delay only another MCP call. The
-Go service has no such pool to keep free; it lets at most `MCP_THREADS` calls run at once
-and the others wait for a turn, which bounds the read-only connections MCP holds the same
-way.
+At most `MCP_THREADS` tool calls (default 2) run at once and the others wait for a turn,
+which bounds the read-only connections MCP holds. (The Drogon web ran the tools on an
+event-loop pool of that size, to keep its HTTP threads free.)
 
 ## Administration through the JSON API (Go service)
 
@@ -834,7 +830,7 @@ The Go service serves the administration as JSON operations
 
 | Variable | Meaning |
 |---|---|
-| `MCP_THREADS` | Threads for tool execution (default 2, max 16); in the Go service, tool calls run at once. |
+| `MCP_THREADS` | How many tool calls run at once (default 2, max 16). |
 | `MCP_ALLOWED_ORIGINS` | Comma-separated browser origins, or `*`. Unset allows any origin (see `Origin` above); non-browser clients are unaffected. |
 | `WEB_PUBLIC_URL` | Base of the absolute `/files/<token>` links; falls back to `TG_DISCORD_PUBLIC_URL`. |
 | `MCP_LOG_REQUESTS` | `1` logs the shape of each request, never a credential's value. |
@@ -844,7 +840,7 @@ No grants beyond those in `migrations/000022` and `web/migrations/000003` are ne
 ## Trying it
 
 ```bash
-curl -s -X POST http://10.0.88.4:8080/mcp \
+curl -s -X POST http://10.0.88.7:8081/mcp \
   -H 'Authorization: Bearer tgmcp_…' \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \

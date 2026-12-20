@@ -10,7 +10,7 @@
 --
 --   1. the web audit: tgloggerd_web.web_audit rows with action = 'media' and
 --      detail = 'file <id>' (an authenticated view of /files/<token>, written
---      by web/src/controllers/MediaController.cpp). detail is free text, so a
+--      by the web service, webapi/internal/server/media.go). detail is free text, so a
 --      row counts only if it matches exactly; anything else is ignored;
 --   2. the newest message that references the file through file_id, in
 --      telegram_group_messages, telegram_private_messages and their *_edits

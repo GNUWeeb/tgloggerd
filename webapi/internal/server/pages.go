@@ -30,9 +30,10 @@ import (
 // answers the same page data as JSON for navigation in the browser.
 //
 // A route without a loader is a page whose data this service does not
-// produce yet. Its document is not served here (nginx sends the path to
-// the Drogon web), and /api/page answers {"reload": true} for it, so
-// the browser loads it in full from there.
+// produce. Its document is not served here, and /api/page answers
+// {"reload": true} for it, so the browser loads it in full. Every page
+// has a loader now; during the move from the Drogon web this sent the
+// pages not ported yet to it.
 
 // pageRoute is one entry of the page table.
 type pageRoute struct {
@@ -473,7 +474,8 @@ func (s *Server) getPage(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// newRequestID names one render in both services' logs.
+// newRequestID names one render in both services' logs (this one and
+// the render service).
 func newRequestID() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])

@@ -19,7 +19,7 @@ import (
 // The accounts administration's reads and writes of web_users. Who may
 // do what is decided by the caller, from the request scope; these only
 // keep the table consistent (the last active superadmin, the epoch
-// bumps that end sessions on both services).
+// bumps that end sessions).
 
 // Account is a web_users row as the accounts administration shows it.
 type Account struct {
@@ -283,7 +283,7 @@ type AccountChange struct {
 	// again only once it has set a new one from a link.
 	ClearPassword bool
 	// EndSessions bumps session_epoch, ending every session of the
-	// account on both services. A role change, a disable and a new
+	// account. A role change, a disable and a new
 	// password do it as well.
 	EndSessions bool
 	// AdminOf sets the federations an admin administers, Federations

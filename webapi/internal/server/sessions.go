@@ -127,7 +127,7 @@ func (s *Server) accountSessions(ctx context.Context, sess *auth.Session) ([]ses
 }
 
 // endSession answers DELETE /api/account/sessions/{id}: that session
-// ends on both services. Ending this browser's own session signs it
+// ends. Ending this browser's own session signs it
 // out, as a logout does.
 func (s *Server) endSession(w http.ResponseWriter, r *http.Request) {
 	noStore(w)
@@ -161,7 +161,7 @@ func (s *Server) endSession(w http.ResponseWriter, r *http.Request) {
 }
 
 // endOtherSessions answers POST /api/account/sessions/sign-out-others:
-// every other session of the account ends on both services, whether
+// every other session of the account ends, whether
 // this service ever saw it or not, as a password change ends them
 // (the epoch moves on). This session gets a new cookie, keeping its
 // record, and the answer its new CSRF token.

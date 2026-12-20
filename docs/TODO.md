@@ -110,7 +110,7 @@ Storing every kind of Telegram message faithfully:
 
 ## Web backend in Go
 
-The web backend moves from Drogon to Go:
+The web backend moved from Drogon to Go:
 [design/web-go.md](design/web-go.md).
 
 
@@ -119,7 +119,7 @@ The web backend moves from Drogon to Go:
 Accounts, roles and federations:
 [design/web-accounts.md](design/web-accounts.md).
 
-- [`drogon-retire`](todo/drogon-retire.md): Remove the Drogon web once nothing routes to it.
+- [`drogon-retire`](todo/drogon-retire.md): Decide where the web docs live now that Drogon is gone.
 
 ## Operations
 

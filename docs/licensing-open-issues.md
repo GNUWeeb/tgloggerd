@@ -66,7 +66,10 @@ now records the licence reason beside the build one. `CLIENT_ED25519` is
 LGPL-2.0-or-later itself (`plugins/auth/ed25519.c`); it stays off only because
 PARSEC needs it and the build does not use it.
 
-## 3. `ma_dtoa.c` is LGPL-2.0-only and statically linked — latent, low severity
+Moot since the Drogon web was retired: the Drogon web, `web/CMakeLists.txt` and the MariaDB
+Connector/C submodule were removed, so nothing builds the plugin.
+
+## 3. `ma_dtoa.c` is LGPL-2.0-only and statically linked — closed: removed
 
 `submodules/mariadb-connector-c/libmariadb/ma_dtoa.c:3-7` is the **old Library
 GPL, version 2 only** ("GNU Library General Public License ... version 2 of the
@@ -80,6 +83,9 @@ LGPL 2.1, a different document.
 
 Closing it: name it in a third-party notices file when one is written (item 5).
 Not this project's file to fix.
+
+Closed: the Drogon web and the MariaDB Connector/C submodule were
+removed; nothing links the file any more.
 
 ## 4. 97 first-party files carry no SPDX tag — hygiene, deliberately deferred
 
@@ -114,9 +120,8 @@ conveyed, and neither has any machinery today:
   being "distributed with complete corresponding source". So the source offer is
   not merely a GPL obligation here; it is a precondition of the exception.
 
-MariaDB Connector/C is also linked **statically** into `tgloggerd_web`
-(`web/CMakeLists.txt`), which brings LGPL-2.1 section 6's relinking obligation
-with it on binary conveyance. Inert under source-only distribution. **[verified]**
+MariaDB Connector/C, linked statically into the Drogon web, brought LGPL-2.1
+section 6's relinking obligation; both have been removed.
 
 Closing it: before any release, a tarball recipe that vendors submodule source,
 plus a third-party notices file. Explicitly *not* part of the relicense.
@@ -139,7 +144,8 @@ decision rather than a pending task.
 
 ## 7. Vendored stopword data — open question, probably moot
 
-`web/src/mcp/Stopwords.hpp` merges two external word lists:
+`webapi/internal/mcp/stopwords.go` (generated from the Drogon web's
+`Stopwords.hpp`, removed with it) merges two external word lists:
 stopwords-iso/stopwords-id (MIT, Copyright (c) 2016 Gene Diaz) and NLTK's English
 stopword corpus (**NLTK is Apache-2.0** **[verified]** via nltk/nltk
 `LICENSE.txt`). The file is now tagged `GPL-2.0-or-later AND MIT` with attribution
@@ -177,7 +183,8 @@ technical.
   triggers no obligation under this licence. Earlier analysis claimed the images
   ship OpenSSL "alongside the binary"; there is no binary. **[verified]**
 - **Drogon's `orm_lib/COPYING` is MIT**, not a second BSD licence, so the
-  `LICENSE` entry naming Drogon as MIT is complete. **[verified]**
+  `LICENSE` entry naming Drogon as MIT was complete. **[verified]** Drogon has
+  since been removed, and its entry with it.
 - **TDLib's `td/generate/tl-parser/` is third-party GPL** (Vitaly Valtman,
   Vkontakte Ltd) inside an otherwise BSL-1.0 submodule — but it is
   `GPL-2.0-or-**later**` and builds as a standalone code-generation tool, not

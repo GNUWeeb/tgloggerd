@@ -59,7 +59,7 @@ export interface paths {
         put?: never;
         /**
          * Sign out this browser
-         * @description Clears the session cookie, ends the session's record, so a copy of the cookie stops working on both web services, and audits a logout when the cookie opens. The account's other sessions stay signed in. The CSRF token must match the session cookie; a request without a session cookie fails that check.
+         * @description Clears the session cookie, ends the session's record, so a copy of the cookie stops working, and audits a logout when the cookie opens. The account's other sessions stay signed in. The CSRF token must match the session cookie; a request without a session cookie fails that check.
          */
         post: operations["logout"];
         delete?: never;
@@ -275,7 +275,7 @@ export interface paths {
         };
         /**
          * Advanced search over one entity
-         * @description The advanced search of web/docs/search-api.md: a flat chain of conditions over the entity's field registry, sorted and paged, with the rows as arrays aligned to `cols`. The same parameters and the same answer as the Drogon web's GET /v1/search/{entity}, which it ports; it is under /api/ like the rest of this service, while the Drogon pages keep calling their own until they move here.
+         * @description The advanced search of web/docs/search-api.md: a flat chain of conditions over the entity's field registry, sorted and paged, with the rows as arrays aligned to `cols`. The same parameters and the same answer as the Drogon web's GET /v1/search/{entity}, which it ports; it is under /api/ like the rest of this service.
          *
          *     Everything is read through the request scope. Private messages do not exist (404) for a viewer who may not see private chats. The other entities' rows are limited in the query itself, so rows, totals and estimates count only what the viewer may see: a member sees the users of its visible groups by id, name, username, type and photo only (`fields` and `cols` shrink to those), and the files and messages of its visible groups. A total is the storage engine's estimate of a whole table (total_exact false) only for a viewer who sees that whole table, and only when counting it failed. Group messages without conditions are counted by their groups' message counts, exactly, for every viewer.
          *
@@ -341,7 +341,7 @@ export interface paths {
         put?: never;
         /**
          * Change the password
-         * @description Every other session of the account ends (its session_epoch moves on), on both web services. This one is issued a new session cookie, which changes its CSRF token: the answer carries the new one. It also ends a forced change after a password set for the account, and is served while that gate is up. The new password must differ from the current one. Wrong current passwords are throttled per account like sign-ins. The account's verified address is told when mail is set up (a security notice). Audited as password_change or password_change_fail.
+         * @description Every other session of the account ends (its session_epoch moves on). This one is issued a new session cookie, which changes its CSRF token: the answer carries the new one. It also ends a forced change after a password set for the account, and is served while that gate is up. The new password must differ from the current one. Wrong current passwords are throttled per account like sign-ins. The account's verified address is told when mail is set up (a security notice). Audited as password_change or password_change_fail.
          */
         post: operations["changePassword"];
         delete?: never;
@@ -568,7 +568,7 @@ export interface paths {
         };
         /**
          * The account's sessions
-         * @description Every live session of the account, this one first, then by last use: the sessions page's data (web/docs/settings.md). A session signed in on the Drogon web is listed once it has reached this service. device is a short description of the browser's User-Agent, ip the address of its last use, place empty (no location source yet); started and last are UTC.
+         * @description Every live session of the account, this one first, then by last use: the sessions page's data (web/docs/settings.md). A session signed in before the records existed is listed once it has reached this service. device is a short description of the browser's User-Agent, ip the address of its last use, place empty (no location source yet); started and last are UTC.
          */
         get: operations["listSessions"];
         put?: never;
@@ -591,7 +591,7 @@ export interface paths {
         post?: never;
         /**
          * Sign out one of the account's other sessions
-         * @description That session ends on both web services. Ending this browser's own session signs it out and clears its cookie. An id that is not one of the account's live sessions answers 404.
+         * @description That session ends. Ending this browser's own session signs it out and clears its cookie. An id that is not one of the account's live sessions answers 404.
          */
         delete: operations["endSession"];
         options?: never;
@@ -610,7 +610,7 @@ export interface paths {
         put?: never;
         /**
          * Sign out every other session of the account
-         * @description Every other session ends on both web services, listed or not, as after a password change. This one stays signed in with a new cookie, and its CSRF token changes: send the answered one from now on.
+         * @description Every other session ends, listed or not, as after a password change. This one stays signed in with a new cookie, and its CSRF token changes: send the answered one from now on.
          */
         post: operations["endOtherSessions"];
         delete?: never;
@@ -663,7 +663,7 @@ export interface paths {
         head?: never;
         /**
          * Change an account
-         * @description Changes the fields given: name, email, role, an admin's federations (admin_of) and restrictions, a member's grants (its federations and the groups granted in them) and abilities. A role change ends the account's sessions on both services, and drops what belonged to the old role: a member made admin leaves its federations, and its grants and abilities go; an admin made member administers none, loses its restrictions and is filed in Default, with no groups granted, unless grants say otherwise.
+         * @description Changes the fields given: name, email, role, an admin's federations (admin_of) and restrictions, a member's grants (its federations and the groups granted in them) and abilities. A role change ends the account's sessions, and drops what belonged to the old role: a member made admin leaves its federations, and its grants and abilities go; an admin made member administers none, loses its restrictions and is filed in Default, with no groups granted, unless grants say otherwise.
          *
          *     admin_of and restrict are a superadmin's to send (403 otherwise); admin_of is for admins (an empty list for anyone). grants replace the member's federations among those the viewer administers, all of them for a superadmin; the others stay. A grant naming a federation files the member in it, and leaving a federation out unfiles the member there, which drops the groups granted there. group_ids replaces the groups granted in that federation: each must be a group of the federation (its groups; for Default, a group of the archive that no other federation holds) that the viewer sees, else 400 bad_request with field grants. A grant of a federation the member is in already and the viewer does not administer passes, so the accounts page can send the member's whole list, and changes nothing there, its group_ids included; one that files it in a federation the viewer does not administer answers 403. From the member's next request it sees exactly its granted groups, the union over its federations, and the people who appear in them (web-accounts.md section 5). A grant goes when its group leaves the federation (for Default: joins another federation), when the member leaves the federation, and when the account stops being a member. abilities (forward, fetch_files, mcp_tokens) replace a member's abilities; they are for an account that is, or this change makes, a member (400 bad_request otherwise), and an unknown one answers 400 bad_request with field abilities. A superadmin, and an admin managing the member, sets them. restrict.hide_private hides private chats and their messages from an admin at once (every private page, chat, search and count answers 404 or leaves them out); it is for an account that is, or this change makes, an admin (400 bad_request otherwise), and it is cleared when an admin becomes another role. restrict.hide_groups (group ids) replaces the groups hidden from an admin: from its next request they are in no list, search, count or chat search, their pages and APIs answer 404, and messages elsewhere that refer to them (posted as, forwarded from, replying from one) do not name them. A non-empty list is for an admin as hide_private is, a group the archive does not have answers 400 bad_request with field hide_groups, and the list is cleared when an admin becomes another role. Exposed groups stay public. restrict.join_chat grants an admin Join chat (off by default): from its next request the join_chat page and menu entry are its, and previewJoin and joinChat answer it; without it they answer 404. It is for an admin as hide_private is, and it is cleared when an admin becomes another role. Superadmins always may join chats, and an admin cannot grant it, as it sends no restrict at all.
          *
@@ -683,7 +683,7 @@ export interface paths {
         put?: never;
         /**
          * Disable an account
-         * @description Accounts are disabled, never deleted. Its sessions end on both services; it can no longer sign in, and its links stop working. Its forwarding keeps running, and the forwarding lists answer it as an owner that is not active ("owner disabled"). The account's verified address is told (a security notice). Audited as account_disable; disabling a disabled account changes nothing and tells nothing.
+         * @description Accounts are disabled, never deleted. Its sessions end; it can no longer sign in, and its links stop working. Its forwarding keeps running, and the forwarding lists answer it as an owner that is not active ("owner disabled"). The account's verified address is told (a security notice). Audited as account_disable; disabling a disabled account changes nothing and tells nothing.
          */
         post: operations["disableAccount"];
         delete?: never;
@@ -723,7 +723,7 @@ export interface paths {
         put?: never;
         /**
          * Reset an account's password
-         * @description Every session of the account ends on both services. Two answers (decisions/2026-11-18-email-optional.md): when the account has a verified address and mail is set up, its password is removed and a set-password link (see Email links) goes to the address, valid for WEBAPI_INVITE_LINK_TTL, and the account signs in again once it has set a new one ({"link_sent": true}); otherwise the account gets a random temporary password, answered once here and never stored or logged in plain text, which it must change at its next sign-in ({"link_sent": false, "temporary_password": "..."}). Audited as account_password_reset, without the password.
+         * @description Every session of the account ends. Two answers (decisions/2026-11-18-email-optional.md): when the account has a verified address and mail is set up, its password is removed and a set-password link (see Email links) goes to the address, valid for WEBAPI_INVITE_LINK_TTL, and the account signs in again once it has set a new one ({"link_sent": true}); otherwise the account gets a random temporary password, answered once here and never stored or logged in plain text, which it must change at its next sign-in ({"link_sent": false, "temporary_password": "..."}). Audited as account_password_reset, without the password.
          */
         post: operations["resetAccountPassword"];
         delete?: never;
@@ -763,7 +763,7 @@ export interface paths {
         put?: never;
         /**
          * End every session of an account
-         * @description On both services, by moving the account's session_epoch on; the viewer's own sessions too when it is the viewer's account. Audited as account_signout_everywhere.
+         * @description By moving the account's session_epoch on; the viewer's own sessions too when it is the viewer's account. Audited as account_signout_everywhere.
          */
         post: operations["signOutAccountEverywhere"];
         delete?: never;

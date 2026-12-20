@@ -6,8 +6,8 @@
 package mcp
 
 // Corpus noise, as opposed to the grammatical stopwords in
-// stopwords.go: the Drogon web's NoiseWords.hpp, word for word, so both
-// services filter the same words.
+// stopwords.go: the retired Drogon web's NoiseWords.hpp, word for word,
+// plus goNoiseExtra.
 //
 // The vendored Indonesian and English stopword lists are built from
 // formal prose, and formal prose is not what a Telegram group produces.

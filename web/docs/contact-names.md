@@ -48,9 +48,9 @@ name sort puts them first. The contact name is never shown to them.
 
 MCP answers never carry a name that may be a label: `first_name`,
 `last_name` and `sender_name` read `''` for such a user, and a filter by
-`first_name` or `last_name` matches `''` (Go and Drogon alike). The
+`first_name` or `last_name` matches `''`, as the Drogon server did. The
 username and the id still identify the user. A private chat on a
-superadmin's token (Go only) keeps the peer's stored name.
+superadmin's token keeps the peer's stored name.
 
 The name history (`telegram_user_hist_name`) is not filtered: before the
 migration, contact renames went into it too. It is shown only to viewers
@@ -63,6 +63,9 @@ reads the own name Telegram then reports, and adds the contact back exactly
 as it was; the full cycle, journal and limits are in
 [../../docs/internal-api.md](../../docs/internal-api.md)
 (`POST /v1/users/{id}/lookup-name`).
+
+The retired Drogon web served it as the routes below; the JSON API further
+down replaced them, with the same checks, audit rows and daemon client.
 
 | Route | Filters | Does |
 |---|---|---|
@@ -79,7 +82,7 @@ as it was; the full cycle, journal and limits are in
   confirmation page say so.
 - The web reaches the daemon at `WEB_TGLOGGERD_API` (in the deployment
   `http://10.0.88.5:8091`) with the bearer key derived from `WEB_APP_KEY`
-  through the shared client (`src/daemon/Api.cpp`, `lookupRealName`).
+  through the daemon client (`webapi/internal/daemon`).
   Empty: the page explains that the action is not available. The request
   waits up to 120 seconds.
 
