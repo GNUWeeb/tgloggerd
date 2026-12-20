@@ -1,13 +1,13 @@
 # syntax=docker/dockerfile:1
 #
-# Toolchain image for tgloggerd (the daemon) and its web interface.
+# Toolchain image for tgloggerd (the daemon), discordd and the web service.
 #
 # This image carries ONLY the compiler toolchain and the build/runtime
 # dependencies -- it does not contain any of the project's own source. The
 # source tree and the build/ directories are bind-mounted at run time (see
 # docker-compose.yml) and compiled by run.sh on container start, so editing
-# the source never requires rebuilding this image. Both the daemon and the
-# web app run from this same image.
+# the source never requires rebuilding this image. The daemon, discordd and
+# the Go web service (webapi) run from this same image.
 #
 # Ubuntu 26.04 is the base for its OpenSSL 3.5, the current long-term-support
 # series; 3.0, which Ubuntu 24.04 ships, is out of upstream support.
@@ -24,21 +24,18 @@ ENV DEBIAN_FRONTEND=noninteractive
 # declare 3.5 or later are unaffected.
 ENV CMAKE_POLICY_VERSION_MINIMUM=3.5
 
-# Toolchain + dependencies for BOTH components:
+# Toolchain + dependencies for the C++ components:
 #
 #   daemon: TDLib (gperf, OpenSSL, zlib) and MySQL Connector/C++'s legacy JDBC
 #           API, which wraps the Oracle client -- libmysqlclient-dev. Do NOT
 #           add libmariadb-dev: it replaces the Oracle headers and breaks the
-#           connector build (see README).
-#   web:    Drogon plus the vendored MariaDB Connector/C (libsodium, jsoncpp,
-#           uuid, brotli), sharing zlib and OpenSSL with the daemon. It also
-#           links gwmcp, whose public API names nlohmann/json; the packaged
-#           version (3.11.3) matches the copy web/ vendors, so the type crosses
-#           that library boundary unconverted.
-#   discordd: gwdiscord speaks the Discord Gateway over a WebSocket, which the
-#           system libcurl cannot do -- Ubuntu builds it without websocket
-#           support. Boost.Beast provides it; only headers are needed, since
-#           Beast and Asio are header-only, so nothing links a Boost binary.
+#           connector build (see README). libsodium for the file links it
+#           mints, nlohmann/json, libcurl for the Discord forwarder.
+#   discordd: gwdiscord parses JSON with jsoncpp and speaks the Discord
+#           Gateway over a WebSocket, which the system libcurl cannot do --
+#           Ubuntu builds it without websocket support. Boost.Beast provides
+#           it; only headers are needed, since Beast and Asio are
+#           header-only, so nothing links a Boost binary.
 #
 # git is needed because run.sh initializes the vendored submodules on first
 # start; wget fetches golang-migrate below.
@@ -73,7 +70,7 @@ RUN set -eux; \
 		"libmysqlclient-dev=${MYSQL_CLIENT_VERSION}" \
 		"libmysqlclient24=${MYSQL_CLIENT_VERSION}" \
 		"mysql-common=${MYSQL_CLIENT_VERSION}" \
-		libsodium-dev libjsoncpp-dev uuid-dev libbrotli-dev \
+		libsodium-dev libjsoncpp-dev \
 		libboost-dev nlohmann-json3-dev; \
 	test "$(dpkg-query -W -f '${Version}' libmysqlclient24)" = "${MYSQL_CLIENT_VERSION}"; \
 	rm -rf /var/lib/apt/lists/*

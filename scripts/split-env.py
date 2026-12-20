@@ -54,7 +54,6 @@ COMPOSE = ["TG_UID", "TG_GID", "RENDER_WORKERS"]
 SERVICES = {
     "mysql": ["settings", "mysql-root", "mysql-init", "web-db-ro", "web-db-app"],
     "tgloggerd": ["settings", "logger-db", "app-key", "telegram-api"],
-    "web": ["settings", "web-db-ro", "web-db-app", "app-key"],
     "discordd": ["settings", "logger-db", "telegram-api"],
     "webapi": ["settings", "web-db-ro", "web-db-app", "app-key", "smtp"],
 }
@@ -68,9 +67,9 @@ INTRO = {
     "mysql-root": "The MySQL root password: the mysql service only.",
     "mysql-init": "The daemon's database and user, created by the mysql image on its\n# first start (and only then).",
     "logger-db": "The daemon's database password: tgloggerd and discordd.",
-    "web-db-ro": "The web's read-only database password: web, webapi, and mysql's\n# first-initialization hook.",
-    "web-db-app": "The web's own database password: web, webapi, and mysql's\n# first-initialization hook.",
-    "app-key": "The key that signs sessions and file links: tgloggerd, web, webapi.",
+    "web-db-ro": "The web's read-only database password: webapi, and mysql's\n# first-initialization hook.",
+    "web-db-app": "The web's own database password: webapi, and mysql's\n# first-initialization hook.",
+    "app-key": "The key that signs sessions and file links: tgloggerd, webapi.",
     "telegram-api": "The Telegram API credentials: tgloggerd and discordd.",
     "smtp": "The SMTP login for mail sent by webapi: webapi only.",
 }

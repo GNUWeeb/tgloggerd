@@ -11,9 +11,9 @@ every process it starts.
     mysql-init.env     MYSQL_DATABASE, MYSQL_USER,      mysql
                        MYSQL_PASSWORD
     logger-db.env      TG_DB_PASSWORD                   tgloggerd, discordd
-    web-db-ro.env      WEB_DB_RO_PASSWORD               web, webapi, mysql
-    web-db-app.env     WEB_DB_APP_PASSWORD              web, webapi, mysql
-    app-key.env        WEB_APP_KEY                      tgloggerd, web, webapi
+    web-db-ro.env      WEB_DB_RO_PASSWORD               webapi, mysql
+    web-db-app.env     WEB_DB_APP_PASSWORD              webapi, mysql
+    app-key.env        WEB_APP_KEY                      tgloggerd, webapi
     telegram-api.env   TG_API_ID, TG_API_HASH           tgloggerd, discordd
     smtp.env           WEBAPI_SMTP_USER,                webapi
                        WEBAPI_SMTP_PASSWORD
