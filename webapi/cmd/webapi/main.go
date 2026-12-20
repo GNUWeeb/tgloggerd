@@ -47,8 +47,9 @@ import (
 )
 
 // shutdownTimeout bounds how long requests in flight may run after
-// SIGTERM. It stays under the 10 seconds docker stop waits before it
-// kills the container.
+// SIGTERM. It stays under the 10 seconds docker stop waits by default
+// before it kills the container; the compose service allows longer,
+// for a web migration run.sh runs before the service starts.
 const shutdownTimeout = 8 * time.Second
 
 // openPool opens one database pool. sql.Open connects lazily, so the

@@ -5,7 +5,8 @@ This directory holds the logger's schema migrations, web/migrations/
 the web's own (web/README.web). Both are golang-migrate SQL files,
 NNNNNN_name.up.sql and NNNNNN_name.down.sql, applied by run.sh through
 the migration runner (webapi/cmd/dbmigrate) at every start of the
-daemon's container (this directory) and the web's (web/migrations/).
+daemon's container (this directory) and the webapi service's
+(web/migrations/).
 golang-migrate records one number per database, the newest version
 applied, in schema_migrations, with a dirty flag set while a file runs.
 
@@ -147,7 +148,7 @@ not stop or restart the container until "Starting" follows.
 Recovery
 --------
 
-Symptoms: `docker ps` shows the tgloggerd (or tgloggerd-web) container
+Symptoms: `docker ps` shows the tgloggerd (or tgloggerd-webapi) container
 as `Restarting`, and its log (`docker logs tgloggerd`) ends with
 
     error: Dirty database version N. Fix and force version.
@@ -156,7 +157,8 @@ as `Restarting`, and its log (`docker logs tgloggerd`) ends with
 
 followed by a pointer to this section. The container exits before its
 build, so Docker retries it about once a minute. The daemon logs
-nothing while it is down; webapi and discordd keep running.
+nothing while it is down; webapi and discordd keep running. While
+webapi is down for its own migrations, the web interface is down too.
 
 1. Stop the service, so that it stops restarting and the one-off
    container below can take its network address:
@@ -169,9 +171,10 @@ nothing while it is down; webapi and discordd keep running.
 
        docker compose run --rm --no-deps tgloggerd migrate daemon check
 
-   For the web's migrations: `docker compose stop web`, then
-   `docker compose run --rm --no-deps web migrate web check`, and
-   `web` in place of `tgloggerd` below.
+   For the web's migrations: `docker compose stop webapi`, then
+   `docker compose run --rm --no-deps webapi migrate web check`, and
+   `webapi` in place of `tgloggerd` (and `web` in place of `daemon`)
+   below.
 
 3. Repair, by case (below), then record the version:
 

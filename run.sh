@@ -19,7 +19,8 @@
 #           messages and forwards them to Telegram. Shares build/ with
 #           the daemon so TDLib is compiled only once.
 #   webapi  Build and run the Go web service (webapi/, webapi/build/), which
-#           serves the JSON API under /api/ beside the web interface.
+#           serves the web interface and its JSON API, after applying the
+#           web migrations (web/migrations).
 #   migrate Repair the daemon's or the web's migration state by hand, with
 #           nothing else built or started: check it, apply the pending
 #           migrations, or force the recorded version. For a container
@@ -470,21 +471,13 @@ web)
 	: "${WEB_DB_APP_USER:?}" "${WEB_DB_APP_PASSWORD:?}" "${WEB_DB_APP_NAME:?}"
 	unset MYSQL_ROOT_PASSWORD MYSQL_PASSWORD TG_DB_PASSWORD DISCORD_BOT_TOKEN
 
-	# As in the daemon: the migration checks before the build. web_app
-	# owns tgloggerd_web, so it can run the web migrations; at run time
-	# it performs only DML.
-	build_dbmigrate
-	wait_for_mysql "$WEB_DB_HOST" "$WEB_DB_PORT"
-	web_db=("$WEB_DB_APP_USER" "$WEB_DB_APP_PASSWORD" "$WEB_DB_HOST" "$WEB_DB_PORT" "$WEB_DB_APP_NAME")
-	check_migrations web "${web_db[@]}" web/migrations
-
+	# The webapi service applies the web migrations; two containers
+	# running them would race for the lock.
 	ensure_submodules submodules/drogon submodules/mariadb-connector-c
 
 	log "Building tgloggerd_web (this compiles Drogon on the first run and is slow)"
 	prepare_build_dir web/build
 	run_stoppable build_cmd "cmake -S web -B web/build -DCMAKE_BUILD_TYPE=Release && cmake --build web/build -j${NPROC}"
-
-	apply_migrations web "${web_db[@]}" web/migrations
 
 	log "Starting tgloggerd_web"
 	exec web/build/tgloggerd_web
@@ -519,9 +512,22 @@ discord)
 	;;
 
 webapi)
-	# WEB_APP_KEY stays: the service is taking over the web's features, and
-	# the web signs its sessions with that key.
+	: "${WEB_DB_HOST:?WEB_DB_HOST is not set}" "${WEB_DB_PORT:?WEB_DB_PORT is not set}"
+	: "${WEB_DB_APP_USER:?}" "${WEB_DB_APP_PASSWORD:?}" "${WEB_DB_APP_NAME:?}"
+	# WEB_APP_KEY stays: the service signs its sessions and file links
+	# with it.
 	unset MYSQL_ROOT_PASSWORD MYSQL_PASSWORD TG_DB_PASSWORD DISCORD_BOT_TOKEN
+
+	# This service owns the web schema (tgloggerd_web) and applies its
+	# migrations, as the daemon applies the logger's: checked before
+	# the build, so a start that cannot migrate fails within seconds,
+	# and applied after it, so the service never starts on a schema
+	# older than it needs. web_app owns tgloggerd_web, so it can run
+	# them; the service itself performs only DML.
+	build_dbmigrate
+	wait_for_mysql "$WEB_DB_HOST" "$WEB_DB_PORT"
+	web_db=("$WEB_DB_APP_USER" "$WEB_DB_APP_PASSWORD" "$WEB_DB_HOST" "$WEB_DB_PORT" "$WEB_DB_APP_NAME")
+	check_migrations web "${web_db[@]}" web/migrations
 
 	# Only vendor/ is used: GOPROXY=off makes a missing module an error
 	# instead of a download. The build cache lives in the bind-mounted
@@ -529,11 +535,10 @@ webapi)
 	export GOFLAGS=-mod=vendor GOPROXY=off GOCACHE="${PWD}/webapi/build/cache"
 
 	log "Building webapi"
-	build_cmd "cd webapi && go build -o build/webapi ./cmd/webapi"
+	run_stoppable build_cmd "cd webapi && go build -o build/webapi ./cmd/webapi"
 
-	# No migrations: the web service owns the web schema and the daemon
-	# the logger's. The pools connect lazily, so MySQL need not be up
-	# yet; /api/health reports it until it is.
+	apply_migrations web "${web_db[@]}" web/migrations
+
 	log "Starting webapi"
 	exec webapi/build/webapi
 	;;
@@ -543,7 +548,7 @@ migrate)
 	# service's environment, while the service itself is stopped
 	# (migrations/README, "Recovery"):
 	#   docker compose run --rm --no-deps tgloggerd migrate daemon check
-	#   docker compose run --rm --no-deps web migrate web force 19
+	#   docker compose run --rm --no-deps webapi migrate web force 19
 	# Nothing is built but the migration runner; when even that fails to
 	# build, the one from an earlier start is used.
 	target="${2:-}" cmd="${3:-}"
@@ -567,7 +572,8 @@ migrate)
 		exit 2
 		;;
 	esac
-	unset MYSQL_ROOT_PASSWORD MYSQL_PASSWORD WEB_DB_RO_PASSWORD DISCORD_BOT_TOKEN
+	unset MYSQL_ROOT_PASSWORD MYSQL_PASSWORD WEB_DB_RO_PASSWORD DISCORD_BOT_TOKEN \
+		WEBAPI_SMTP_USER WEBAPI_SMTP_PASSWORD
 
 	if ! build_dbmigrate; then
 		[ -x "$DBMIGRATE_BIN" ] || exit 1

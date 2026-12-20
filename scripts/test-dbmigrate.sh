@@ -27,7 +27,10 @@
 #      retried until the lock is free; one whose later statement times
 #      out is not, and stays dirty;
 #   j. SIGTERM lets the running file finish, records it clean and
-#      applies no more.
+#      applies no more;
+#   k. run.sh's webapi mode, in the project image, applies the web
+#      migrations before it starts the service, and refuses to start it
+#      on a dirty web version.
 #
 # The server and every tool run on an internal Docker network of their
 # own (nothing published, nothing reaches the outside) under names of
@@ -58,7 +61,7 @@ MIG_PW='m@g/r:t%41 x'
 BAD_PW='wr0ng@pw/x:y%z'
 
 cleanup() {
-	docker rm -f -v "$DB" "$NAME-stop" >/dev/null 2>&1 || true
+	docker rm -f -v "$DB" "$NAME-stop" "$NAME-webapi" >/dev/null 2>&1 || true
 	docker network rm "$NET" >/dev/null 2>&1 || true
 	rm -rf "${WORK:?}"
 }
@@ -479,3 +482,56 @@ expect "$rc" 0 "up stopped with SIGTERM" "$(cat "$WORK/stopped.out")"
 [ "$(sql -e 'SELECT version, dirty FROM stopped.schema_migrations')" = "1	0" ] ||
 	fail "SIGTERM: not stopped clean after the running file: $(cat "$WORK/stopped.out")"
 pass "SIGTERM: the running file finished clean, the next not started"
+
+echo "== k. run.sh webapi applies the web migrations"
+# The parts of the checkout the mode uses, in a writable copy: run.sh
+# builds the runner and the service into webapi/build/. The Go build
+# cache is the one above.
+TREE="$WORK/tree"
+mkdir -p "$TREE/web" "$TREE/webapi/build/cache"
+cp -a "$ROOT/run.sh" "$TREE/"
+cp -a "$ROOT/web/migrations" "$TREE/web/"
+for f in go.mod go.sum cmd internal vendor; do
+	cp -a "$ROOT/webapi/$f" "$TREE/webapi/"
+done
+sql -e 'CREATE DATABASE webapi_web'
+printf '%s\n' "WEB_DB_HOST=$DB" "WEB_DB_PORT=3306" "WEB_DB_APP_USER=mig" \
+	"WEB_DB_APP_PASSWORD=$MIG_PW" "WEB_DB_APP_NAME=webapi_web" >"$WORK/webapi.env"
+
+# run_webapi: runs `run.sh webapi` until it starts the service (status
+# 0) or exits without starting it (status 1). The web version is read
+# as the service starts; what the service then does is not tested
+# here, and its container is removed.
+run_webapi() {
+	local i
+	docker rm -f -v "$NAME-webapi" >/dev/null 2>&1 || true
+	docker run -d --name "$NAME-webapi" --network "$NET" --user "$U" \
+		--env-file "$WORK/webapi.env" -v "$TREE":/workspace \
+		-v "$CACHE/build":/workspace/webapi/build/cache "$CLI_IMAGE" webapi >/dev/null
+	for i in $(seq 1 900); do
+		if docker logs "$NAME-webapi" 2>&1 | grep -q 'Starting webapi'; then
+			WEBAPI_VERSION=$(sql -e 'SELECT version, dirty FROM webapi_web.schema_migrations' 2>&1 || true)
+			docker logs "$NAME-webapi" >"$WORK/webapi.log" 2>&1
+			docker rm -f -v "$NAME-webapi" >/dev/null
+			return 0
+		fi
+		if [ "$(docker inspect -f '{{.State.Running}}' "$NAME-webapi")" != true ]; then
+			docker logs "$NAME-webapi" >"$WORK/webapi.log" 2>&1
+			grep -q 'Starting webapi' "$WORK/webapi.log" && fail "run.sh webapi started the service as it exited"
+			docker rm -f -v "$NAME-webapi" >/dev/null
+			return 1
+		fi
+		sleep 1
+	done
+	fail "run.sh webapi neither started the service nor exited in 15 minutes"
+}
+
+run_webapi || fail "run.sh webapi did not start on a fresh web database: $(cat "$WORK/webapi.log")"
+[ "$WEBAPI_VERSION" = "$WEB_LAST	0" ] ||
+	fail "run.sh webapi started the service on web version '$WEBAPI_VERSION', wanted $WEB_LAST: $(cat "$WORK/webapi.log")"
+pass "run.sh webapi: web migrations applied (version $WEB_LAST) before the service started"
+sql -e 'UPDATE webapi_web.schema_migrations SET dirty = 1'
+run_webapi && fail "run.sh webapi started the service on a dirty web version"
+grep -q 'Dirty database version' "$WORK/webapi.log" ||
+	fail "run.sh webapi on a dirty web version said: $(cat "$WORK/webapi.log")"
+pass "run.sh webapi: a dirty web version stops it before the service"

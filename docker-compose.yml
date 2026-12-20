@@ -179,8 +179,6 @@ services:
     restart: unless-stopped
     depends_on: [mysql]
     command: [web]
-    # As for the daemon: room for the running web migration to finish.
-    stop_grace_period: 10m
     env_file:
       - env/settings.env
       - env/web-db-ro.env
@@ -235,15 +233,17 @@ services:
       tgnet:
         ipv4_address: 10.0.88.6
 
-  # The Go web service: the JSON API under /api/, beside the web service it
-  # is replacing feature by feature (webapi/README). It reads the same
-  # WEB_DB_* settings and applies no migrations.
+  # The Go web service: the web interface and its JSON API (webapi/README).
+  # It owns the web's database and applies its migrations (web/migrations)
+  # at every start, before the service starts.
   webapi:
     <<: *build
     container_name: tgloggerd-webapi
     restart: unless-stopped
     depends_on: [mysql]
     command: [webapi]
+    # As for the daemon: room for the running web migration to finish.
+    stop_grace_period: 10m
     env_file:
       - env/settings.env
       - env/web-db-ro.env
