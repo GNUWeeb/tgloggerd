@@ -10,10 +10,13 @@
 //
 //	webapi assign-owner <username>
 //	webapi import-discord-bot <username>
+//	webapi seed-admin <username>
 //
 // give every resource without an owner to that account (assign.go),
-// and store the Discord bot of DISCORD_BOT_TOKEN, owned by that
-// account, for the routes that name none (importbot.go).
+// store the Discord bot of DISCORD_BOT_TOKEN, owned by that account,
+// for the routes that name none (importbot.go), and create or reset
+// that account as an active superadmin, with a password read from
+// standard input (seedadmin.go).
 package main
 
 import (
@@ -395,11 +398,13 @@ const commandTimeout = 5 * time.Minute
 func command(args []string) int {
 	usage := func() int {
 		fmt.Fprintln(os.Stderr, "usage: webapi assign-owner <username>\n"+
-			"       webapi import-discord-bot <username>")
+			"       webapi import-discord-bot <username>\n"+
+			"       webapi seed-admin <username>")
 		return 2
 	}
 	name := args[0]
-	if name != "assign-owner" && name != "import-discord-bot" || len(args) != 2 || args[1] == "" {
+	if name != "assign-owner" && name != "import-discord-bot" && name != "seed-admin" ||
+		len(args) != 2 || args[1] == "" {
 		return usage()
 	}
 	cfg, err := config.FromEnv()
@@ -408,6 +413,9 @@ func command(args []string) int {
 		return 2
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	if name == "seed-admin" {
+		return seedAdminCommand(log, cfg, args[1])
+	}
 	ro, err := openPool(log, cfg.RO)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, name+":", err)

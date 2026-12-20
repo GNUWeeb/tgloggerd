@@ -1406,6 +1406,29 @@ holds the variable until it is removed from the env files:
 
     docker compose exec webapi webapi/build/webapi import-discord-bot superadmin
 
+    webapi seed-admin <username>
+
+creates that account as an active superadmin, or resets the account
+of that name (compared case-insensitively; the output names the stored
+one) to one: it sets the password (Argon2id, at least 8 bytes),
+re-enables the account, makes it a superadmin, drops what only admins
+and members have (federations, hidden groups, hide_private, join_chat,
+abilities) and bumps session_epoch, ending every session of the
+account, the operator's own included. One transaction, audited by no
+account and from no address, as account_create or account_update with
+a detail ending "seed-admin". MCP tokens are left alone. It is for
+the first administrator, and for an operator locked out of every
+superadmin; further accounts are made through the accounts API. It
+needs only the app pool.
+
+The password is never an argument and never printed. On a terminal it
+is asked for twice, with echo off; otherwise the first line of
+standard input is the password (its line end is not part of it), so it
+can come from a file:
+
+    docker compose exec webapi webapi/build/webapi seed-admin admin
+    docker compose exec -T webapi webapi/build/webapi seed-admin admin <password-file
+
 # Tests
 
 Every feature ships with its tests, and the tests run in parallel. One
