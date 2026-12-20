@@ -91,10 +91,7 @@ terms, and a binary distribution must carry them.
     TDLib (submodules/td)                BSL-1.0
     MySQL Connector/C++                  GPL-2.0 WITH Universal-FOSS-Exception-1.0
     libmysqlclient (via the above)       GPL-2.0 WITH Universal-FOSS-Exception-1.0
-    Drogon (submodules/drogon)           MIT
-    trantor (within drogon)              BSD-3-Clause
     JsonCpp                              MIT
-    MariaDB Connector/C                  LGPL-2.1-or-later
     OpenSSL 3.x                          Apache-2.0
     libsodium                            ISC
     libcurl                              curl (MIT-like)
