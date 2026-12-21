@@ -691,6 +691,40 @@ At most `MCP_THREADS` tool calls (default 2) run at once and the others wait for
 which bounds the read-only connections MCP holds. (The Drogon web ran the tools on an
 event-loop pool of that size, to keep its HTTP threads free.)
 
+## Read record
+
+Every `tools/call` that gets an answer leaves one row in the web's
+`web_mcp_reads` (web migration 000021,
+[decision](../../docs/design/decisions/2026-12-21-mcp-read-log.md)),
+so whoever manages a token can see what the program holding it read:
+
+| Column | What it holds |
+|---|---|
+| `called_at` | When the call started running (after its wait for a turn). |
+| `token_id` | The token. |
+| `owner_id` | The token's owner at the call; null without an owner record. |
+| `client` | Where the call came from, as the request log names it. |
+| `tool` | The tool asked for; an unknown tool's name as sent (64 characters at most), empty without one. |
+| `chat_ids` | The call's `group_id` and `group_ids`, each once, at most 100. |
+| `items` | The answer's `count` when it has one; 1 for a single object; 0 on an error. |
+| `outcome` | `ok`, `tool_error` (an `isError` result) or `rpc_error` (a JSON-RPC error). |
+| `duration_ms` | How long the call ran. |
+
+- Not recorded: notifications (a `tools/call` without an id is one),
+  `initialize`, `ping`, `tools/list`, and requests refused before a
+  call (a bad or revoked token, a refused `Origin`).
+- Never recorded: message text, filter values, error messages (they
+  quote the filter), any other argument, the token or a header. A
+  chat named only inside a filter is not in `chat_ids`.
+- The record is written in batches, once a second, after the answers
+  went out: no call waits for it, and a record that cannot be
+  written is lost without changing any answer. A stop by SIGTERM
+  writes what is queued once the last call is answered; a crash loses
+  about the last second of records, and a full queue (4096 records)
+  drops new ones, counted in a warning.
+- Records older than `MCP_READ_LOG_DAYS` days (default 90) are deleted
+  at start and every hour; 0 keeps them all.
+
 ## Administration through the JSON API (Go service)
 
 The Go service serves the administration as JSON operations
@@ -834,6 +868,7 @@ The Go service serves the administration as JSON operations
 | `MCP_ALLOWED_ORIGINS` | Comma-separated browser origins, or `*`. Unset allows any origin (see `Origin` above); non-browser clients are unaffected. |
 | `WEB_PUBLIC_URL` | Base of the absolute `/files/<token>` links; falls back to `TG_DISCORD_PUBLIC_URL`. |
 | `MCP_LOG_REQUESTS` | `1` logs the shape of each request, never a credential's value. |
+| `MCP_READ_LOG_DAYS` | Days the [read record](#read-record) keeps a call (default 90); 0 keeps every call. |
 
 No grants beyond those in `migrations/000022` and `web/migrations/000003` are needed.
 

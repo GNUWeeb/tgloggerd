@@ -73,6 +73,9 @@ type Deps struct {
 	Defaults settings.Defaults
 	// MCP is the /mcp endpoint's settings.
 	MCP MCPConfig
+	// MCPReads is the MCP read record's writer (mcpreads.go); nil
+	// records nothing.
+	MCPReads *MCPReadLog
 	// Mail sends the account links and notices; nil turns mail off,
 	// which is allowed: nothing is sent then (email.go). MailCfg is the
 	// site's URL for the links and their lifetimes; zero lifetimes are
@@ -166,6 +169,8 @@ type Server struct {
 	mcp      *mcp.Server
 	mcpCfg   MCPConfig
 	mcpSlots chan struct{}
+	// mcpReads queues the read record (Deps.MCPReads).
+	mcpReads *MCPReadLog
 	// mail, mailCfg, forgotLimiter and forgotAcct: see Deps.
 	mail          *mail.Mailer
 	mailCfg       MailConfig
@@ -247,6 +252,7 @@ func New(d Deps) http.Handler {
 		s.pages = defaultPages()
 	}
 	s.mcpCfg = d.MCP
+	s.mcpReads = d.MCPReads
 	s.mcpSlots = make(chan struct{}, max(d.MCP.Threads, 1))
 	s.mcp = mcp.NewTelegramServer(d.RO, s.mcpFileURL, func() int64 { return s.logger.id() })
 	if d.state != nil {

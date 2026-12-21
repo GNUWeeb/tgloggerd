@@ -1184,6 +1184,17 @@ over HTTP is a few lines of the standard library.
     credential came, never its value; Origin, MCP-Protocol-Version,
     User-Agent) as an "mcp-trace" line. The request log line never has
     the query string, so a ?key= does not reach the log.
+  - The read record: every tools/call that gets an answer queues one
+    web_mcp_reads row (web migration 000021): the token, its owner,
+    the client, the tool, the chat ids of group_id and group_ids, the
+    rows or items returned and whether it failed, never message text,
+    a filter value or the token (web/docs/mcp.md "Read record").
+    internal/mcp/callrecord.go fills it in from callTool alone;
+    MCPReadLog (internal/server/mcpreads.go) writes the queue once a
+    second in batches, flushes it after the server's shutdown, and
+    deletes records older than MCP_READ_LOG_DAYS every hour. A crash
+    loses what is queued; a full queue drops records, counted in a
+    warning; no answer waits for or depends on the write.
 
 ## Routing /mcp through nginx
 
@@ -1210,7 +1221,8 @@ The query string, ?key= included, is passed on as it is. "location =
 are. The default log format records the request line, query string
 included; a format without $request, $request_uri and $args can keep
 access_log on. WEB_PUBLIC_URL (or TG_DISCORD_PUBLIC_URL), MCP_THREADS,
-MCP_ALLOWED_ORIGINS and MCP_LOG_REQUESTS come from env/settings.env.
+MCP_ALLOWED_ORIGINS, MCP_LOG_REQUESTS and MCP_READ_LOG_DAYS come from
+env/settings.env.
 
 scripts/mcp_acceptance.py checks what the tools cost a client (calls
 and bytes) for typical workloads against a live endpoint.
@@ -1552,6 +1564,8 @@ and the MCP settings:
                                  comma-separated, or *; empty allows
                                  any (a token is required anyway)
     MCP_LOG_REQUESTS             "1" logs the shape of /mcp requests
+    MCP_READ_LOG_DAYS            days the MCP read record keeps a call,
+                                 default 90; 0 keeps every call
 
 and its own:
 

@@ -142,6 +142,10 @@ type Config struct {
 	// MCPLogRequests is MCP_LOG_REQUESTS == "1": log the shape of the
 	// requests to /mcp.
 	MCPLogRequests bool
+	// MCPReadLogDays is MCP_READ_LOG_DAYS: how many days the MCP read
+	// record (web_mcp_reads) keeps a call, default 90; 0 keeps every
+	// call.
+	MCPReadLogDays int
 	// Mail is the SMTP relay (WEBAPI_SMTP_*), nil when
 	// WEBAPI_SMTP_HOST is unset: no mail is sent (email is optional).
 	// The links in mail point to PublicURL.
@@ -532,6 +536,12 @@ func FromEnv() (*Config, error) {
 	c.MCPThreads = min(max(c.MCPThreads, 1), 16)
 	c.MCPAllowedOrigins = env("MCP_ALLOWED_ORIGINS", "")
 	c.MCPLogRequests = env("MCP_LOG_REQUESTS", "0") == "1"
+	if c.MCPReadLogDays, err = integer("MCP_READ_LOG_DAYS", "90"); err != nil {
+		return nil, err
+	}
+	if c.MCPReadLogDays < 0 {
+		return nil, fmt.Errorf("MCP_READ_LOG_DAYS: %d is below 0", c.MCPReadLogDays)
+	}
 
 	if err := mailFromEnv(&c); err != nil {
 		return nil, err

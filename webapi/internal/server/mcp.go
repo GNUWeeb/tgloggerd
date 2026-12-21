@@ -10,8 +10,10 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"tgloggerd/webapi/internal/mcp"
+	"tgloggerd/webapi/internal/webdb"
 )
 
 // The MCP endpoint, /mcp: the Streamable HTTP transport of
@@ -216,8 +218,15 @@ func (s *Server) postMCP(w http.ResponseWriter, r *http.Request) {
 	case <-r.Context().Done():
 		return
 	}
-	reply, ok := s.mcp.HandleRaw(mcp.WithReach(r.Context(), reach), body)
+	var rec mcp.CallRecord
+	start := time.Now()
+	reply, ok := s.mcp.HandleRaw(mcp.WithCallRecord(mcp.WithReach(r.Context(), reach), &rec), body)
 	<-s.mcpSlots
+	if rec.Called {
+		s.mcpReads.add(webdb.MCPRead{CalledAt: start, TokenID: owner.TokenID, OwnerID: owner.OwnerID,
+			Client: clientIP(r), Tool: rec.Tool, ChatIDs: rec.ChatIDs, Items: rec.Items,
+			Outcome: string(rec.Outcome), Duration: time.Since(start)})
+	}
 
 	s.log.Debug("mcp call", "token", owner.TokenID, "account", owner.Username)
 	if !ok {
