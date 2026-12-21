@@ -125,7 +125,6 @@ Accounts, roles and federations:
 
 The MCP server for machine readers: [../web/docs/mcp.md](../web/docs/mcp.md).
 
-- [`mcp-socket`](todo/mcp-socket.md): Serve /mcp alone on an optional Unix socket.
 
 ## Operations
 

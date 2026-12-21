@@ -49,6 +49,10 @@ type MCPConfig struct {
 	// LogRequests is MCP_LOG_REQUESTS: log the shape of each request
 	// (never a credential's value) and its status.
 	LogRequests bool
+	// Socket is WEBAPI_MCP_SOCKET, the Unix socket /mcp is also served
+	// on (mcpsocket.go); "" for none. Its requests' client is
+	// "unix:" and this path.
+	Socket string
 }
 
 // mcpMaxBody bounds a request body, as Drogon's default

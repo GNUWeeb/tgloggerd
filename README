@@ -112,6 +112,16 @@ everything in one `.env` splits it once with `scripts/split-env.py`.
 Changes a running deployment needs to know about when it upgrades,
 newest first.
 
+- The webapi service can also serve /mcp, and nothing else, on a Unix
+  socket in a host directory (WEBAPI_MCP_SOCKET), for an MCP client
+  on the same host under another Docker daemon. It is off unless
+  turned on; nothing changes otherwise. To turn it on: create the
+  directory, owned by the uid the webapi container runs as (TG_UID),
+  its group one shared with the client, mode 2750; set
+  TG_MCP_SOCKET_DIR to it in .env and add
+  docker-compose.mcp-socket.yml (COMPOSE_FILE in .env, or -f); then
+  recreate the webapi service (webapi/README, "MCP over a Unix
+  socket").
 - Web migration 000022 adds a policy to each MCP token
   (web_mcp_tokens: allowed_tools, no_file_urls, hide_deleted), whose
   defaults keep every token answering as before. The webapi service

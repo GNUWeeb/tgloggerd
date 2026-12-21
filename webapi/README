@@ -1250,6 +1250,61 @@ env/settings.env.
 scripts/mcp_acceptance.py checks what the tools cost a client (calls
 and bytes) for typical workloads against a live endpoint.
 
+## MCP over a Unix socket
+
+A reader on the same host under another Docker daemon cannot join
+tgnet; it can share a host directory. WEBAPI_MCP_SOCKET makes the
+service also serve /mcp on a Unix socket at that path
+(internal/server/mcpsocket.go, decisions/2026-12-22-mcp-socket.md):
+
+  - Only POST /mcp and the 405s of GET and DELETE /mcp; every other
+    path is 404. The socket's router holds those three routes alone
+    (not the service's router behind a filter), so a route added later
+    does not appear on it. The handlers are the TCP ones on the same
+    Server: the same token check, scope, policy, MCP_THREADS slots and
+    read record.
+  - The client of its requests, in the request log ("client" and
+    "remote") and in the read record, is "unix:" and the socket's
+    path. X-Forwarded-For is never read on it, whatever
+    WEBAPI_TRUSTED_PROXIES says.
+  - The socket is made with mode 0660 whatever the umask, and given
+    WEBAPI_MCP_SOCKET_GROUP when set (a numeric gid the service must be
+    in), else it keeps its directory's group. A socket left at the path
+    by a service that is gone is replaced at start; a live socket, a
+    file, a directory or a link there stops the start, untouched. The
+    socket is removed at stop (SIGTERM shuts both listeners down, then
+    the read record is flushed).
+
+The operator's steps, once, on the host:
+
+  1. Pick a group for the reader to share, and put the reader's user
+     in it (the reader's container then runs with that group, e.g.
+     compose group_add with its numeric id). This needs the reader's
+     Docker daemon to map group ids as they are: under a rootless or
+     userns-remapped daemon the container's group is another host
+     group, and connecting fails with EACCES.
+  2. Create the directory: owned by the uid the webapi container runs
+     as (TG_UID), its group the shared one, mode 2750. The
+     set-group-ID bit gives the socket that group; nobody else can
+     reach it.
+
+         install -d -o <tg-uid> -g <shared-group> -m 2750 <dir>
+
+  3. In .env: TG_MCP_SOCKET_DIR=<dir>, and
+     COMPOSE_FILE=docker-compose.yml:docker-compose.mcp-socket.yml (or
+     pass both files with -f to every docker compose command).
+  4. Recreate the service (a restart keeps the old mounts):
+     docker compose up -d webapi. The log shows "listening" with
+     mcp_socket.
+  5. The reader mounts <dir> and posts to /mcp over <dir>/mcp.sock
+     with its token, e.g. curl --unix-socket <dir>/mcp.sock
+     http://localhost/mcp.
+
+docker-compose.mcp-socket.yml sets WEBAPI_MCP_SOCKET to
+/run/tgloggerd-mcp/mcp.sock and bind-mounts TG_MCP_SOCKET_DIR there,
+with create_host_path off: a missing directory is an error, not a new
+one owned by root. Without the file the stack is unchanged.
+
 # Account email
 
     POST /api/account/email          change the address (verification link)
@@ -1589,6 +1644,12 @@ and the MCP settings:
     MCP_LOG_REQUESTS             "1" logs the shape of /mcp requests
     MCP_READ_LOG_DAYS            days the MCP read record keeps a call,
                                  default 90; 0 keeps every call
+    WEBAPI_MCP_SOCKET            an absolute path at which /mcp, and
+                                 nothing else, is also served on a Unix
+                                 socket (MCP over a Unix socket); empty:
+                                 TCP only
+    WEBAPI_MCP_SOCKET_GROUP      the socket's numeric group id; empty
+                                 keeps its directory's
 
 and its own:
 

@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -146,6 +147,13 @@ type Config struct {
 	// record (web_mcp_reads) keeps a call, default 90; 0 keeps every
 	// call.
 	MCPReadLogDays int
+	// MCPSocket is WEBAPI_MCP_SOCKET: an absolute path at which /mcp,
+	// and nothing else, is also served on a Unix socket; "" serves it
+	// on TCP only. MCPSocketGroup is WEBAPI_MCP_SOCKET_GROUP, the
+	// numeric group id the socket is given, -1 to keep the one it
+	// gets from its directory.
+	MCPSocket      string
+	MCPSocketGroup int
 	// Mail is the SMTP relay (WEBAPI_SMTP_*), nil when
 	// WEBAPI_SMTP_HOST is unset: no mail is sent (email is optional).
 	// The links in mail point to PublicURL.
@@ -542,6 +550,10 @@ func FromEnv() (*Config, error) {
 	if c.MCPReadLogDays < 0 {
 		return nil, fmt.Errorf("MCP_READ_LOG_DAYS: %d is below 0", c.MCPReadLogDays)
 	}
+	if c.MCPSocket, c.MCPSocketGroup, err = mcpSocket(os.Getenv("WEBAPI_MCP_SOCKET"),
+		os.Getenv("WEBAPI_MCP_SOCKET_GROUP")); err != nil {
+		return nil, err
+	}
 
 	if err := mailFromEnv(&c); err != nil {
 		return nil, err
@@ -551,6 +563,36 @@ func FromEnv() (*Config, error) {
 	}
 
 	return &c, nil
+}
+
+// maxSocketPath is the longest path a Unix socket can be bound to on
+// Linux: sun_path's 108 bytes less the terminating NUL.
+const maxSocketPath = 107
+
+// mcpSocket checks WEBAPI_MCP_SOCKET and WEBAPI_MCP_SOCKET_GROUP: an
+// absolute path short enough to bind, or "" for none; a numeric group
+// id, or "" (-1) for the directory's. A group without a socket is a
+// mistake, not something to ignore.
+func mcpSocket(path, group string) (string, int, error) {
+	gid := -1
+	if group != "" {
+		n, err := strconv.Atoi(group)
+		if err != nil || n < 0 {
+			return "", 0, fmt.Errorf("WEBAPI_MCP_SOCKET_GROUP: %q is not a numeric group id", group)
+		}
+		gid = n
+	}
+	switch {
+	case path == "" && gid >= 0:
+		return "", 0, fmt.Errorf("WEBAPI_MCP_SOCKET_GROUP is set without WEBAPI_MCP_SOCKET")
+	case path == "":
+		return "", -1, nil
+	case !filepath.IsAbs(path):
+		return "", 0, fmt.Errorf("WEBAPI_MCP_SOCKET: %q is not an absolute path", path)
+	case len(path) > maxSocketPath:
+		return "", 0, fmt.Errorf("WEBAPI_MCP_SOCKET: %q is longer than %d bytes", path, maxSocketPath)
+	}
+	return filepath.Clean(path), gid, nil
 }
 
 // mailFromEnv reads the SMTP relay and the links' settings
