@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The Members tab's search: a box above the list, kept in the URL as
 // ?q=, whose results come with the page data and page with Load more.

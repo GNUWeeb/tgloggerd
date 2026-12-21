@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A "Loading..." pill at the top centre of the window while a page or
 // a requested piece of data takes longer than DELAY_MS to arrive. Fast
 // loads never show it, so it does not flicker; it goes as soon as

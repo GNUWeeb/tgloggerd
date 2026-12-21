@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Back to the schema of 000034: the routes lose their Discord bot, the
 -- Telegram bots their name and status, and the Discord bots table goes with
 -- its tokens. discordd before this migration reads its one bot from

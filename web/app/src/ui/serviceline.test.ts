@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Which service texts are a whole sentence, so go without an actor.
 import { describe, expect, it } from 'vitest';
 import { capitalise, isSentence } from './serviceline.ts';

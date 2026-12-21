@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A file as the files list draws it: the grid's card, the list's name
 // cell and the preview dialog. The files page (/files) and a group's
 // Files tab share them.

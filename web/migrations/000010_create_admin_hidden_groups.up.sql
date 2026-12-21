@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- An admin restriction (docs/design/web-accounts.md section 4,
 -- docs/todo/web-admin-restrictions.md): a superadmin can hide groups
 -- from an admin. The request scope reads them with the account's role on

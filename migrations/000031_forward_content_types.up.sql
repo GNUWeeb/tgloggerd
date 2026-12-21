@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Per-route content-type filters for both forwarding directions.
 --
 -- Each route gains one flag per kind of content it may carry; a part of a

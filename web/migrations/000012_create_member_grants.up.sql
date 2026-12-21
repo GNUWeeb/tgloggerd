@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Member grants (docs/design/web-accounts.md section 5,
 -- docs/todo/web-member-access.md): a member sees only the groups
 -- granted to it, a subset of the groups of the federations it is filed

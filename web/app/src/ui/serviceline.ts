@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // How a service line reads: most of the daemon's texts
 // (describe_service_message in src/tgloggerd/MessageExtract.cpp) are a
 // verb phrase that follows the actor ("pinned a message"), but a few

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Dummy videos with stills the daemon generated from their bytes (the
 -- generated stills tests, internal/server/generatedstills_test.go),
 -- loaded after "sample" (its users are the senders). A generated still

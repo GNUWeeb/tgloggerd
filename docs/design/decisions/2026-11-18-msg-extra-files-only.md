@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Decision log: 2026-11-18, The message files table holds only the other files
 
 Decided by the TDLib session on 2026-11-18, for

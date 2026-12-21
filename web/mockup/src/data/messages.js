@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Messages: one generator per chat gives a time-ordered stream (used by
 // the chat views); the message search lists are built from a few streams.
 import { mulberry32, NOW, DAY, iso, queryRows } from './seed.js';

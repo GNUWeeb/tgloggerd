@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The server-rendered message page of a gift: no block element inside
 // a <p> or another element that holds only phrasing content. A browser
 // parsing such HTML closes the <p> before the block, so the page it

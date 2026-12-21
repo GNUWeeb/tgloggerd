@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Administration > Accounts: roles, admin restrictions, member grants
 // per federation, and each account's audit trail (web-accounts.md).
 import { useState } from 'react';

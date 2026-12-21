@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Human names for the archive's message kinds: the content types and the
 // service types the daemon writes, for the chat, the message page, the
 // message lists and their filters.

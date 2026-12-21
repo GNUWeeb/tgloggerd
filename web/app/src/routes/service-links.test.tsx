@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The people a service line names link to their pages, in the chat and
 // on the message page, from the parts the API spells the text in; one

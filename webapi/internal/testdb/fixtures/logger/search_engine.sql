@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- More dummy data for the search engine's tests (internal/searchengine),
 -- loaded after "sample": messages for phrase, proximity, fuzzy and
 -- prefix searches, spread over groups a restricted viewer may not see.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Applies pageLive() to the current page: refetches it in place or
 // raises the "new activity" notice the shell shows, polls while the
 // stream is down, and follows session events. Signed out, only the

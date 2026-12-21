@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Index (chat_id, edit_date) and (chat_id, deleted_at) on the message tables.
 --
 -- Migration 000024 made "one group, one time window" cheap for the SEND time.

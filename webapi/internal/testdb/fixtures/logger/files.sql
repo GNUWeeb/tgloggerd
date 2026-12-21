@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Dummy files for the tests of fetching unstored files from the chat
 -- API and the files list (internal/server/files_test.go), loaded after
 -- "sample" (its users are the senders). Invented; nothing here comes

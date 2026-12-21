@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 import { useEffect, useState } from 'react';
 import { useQuery } from '../router.jsx';
 

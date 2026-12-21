@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Test of scripts/audit_store.py's size checks: a tiny store in a temporary
 # directory and a rows file, then the summary counts and the lists.
 #   - a good blob, matching its row;

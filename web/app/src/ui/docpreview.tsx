@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A document previewed by its extension (web/docs/media.md,
 // "Documents"): its download link, a PDF's "Open" link and the text
 // view. Go decides how a document renders (MediaRender); this draws it.

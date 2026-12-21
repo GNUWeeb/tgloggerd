@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The route list's summary of a forwarding route's content types.
 import { describe, expect, it } from 'vitest';
 import { summaryOf } from './fwdtypes.ts';

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Widget messages (docs/design/message-types.md section 4.2), for the
 -- WidgetDetail the chat and the message page send. Loaded after
 -- "sample", whose user is the sender. Invented; nothing here comes from

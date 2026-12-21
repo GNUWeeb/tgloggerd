@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // One preference at a time (PATCH /api/account/preferences): the top
 // bar's theme and sidebar buttons keep the account's choice, which the
 // server then renders in every page. Signed out, the theme stays in

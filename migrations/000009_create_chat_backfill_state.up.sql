@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Progress state for the background message backfiller: one row per chat it
 -- has registered. The backfiller walks each chat's history newest -> oldest;
 -- cursor_msg_id is the oldest TdLib LOCAL message id fetched so far

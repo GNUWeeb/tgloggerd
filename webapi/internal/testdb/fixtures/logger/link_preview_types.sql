@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Dummy link previews of the types named since "unsupported" and the
 -- media kept since for the older ones (docs/design/message-types.md
 -- sections 4.8 and 4.3), for the link preview card's tests; loaded after

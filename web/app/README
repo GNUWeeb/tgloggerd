@@ -90,3 +90,5 @@ processes, default 2.
 
 scripts/test-render-service.sh tests all of this on a copy of the
 tree, in a compose project of its own.
+
+SPDX-License-Identifier: GPL-2.0-or-later

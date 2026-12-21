@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // One page scroll lock shared by every overlay (dialogs, viewers). The
 // first lock saves the body's own overflow and hides it; only the last
 // release puts the saved value back, so overlays opened inside each

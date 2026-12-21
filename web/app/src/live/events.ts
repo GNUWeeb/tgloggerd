@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Events of GET /api/events (web-live.md section 3). They name what
 // changed, never the content; the page refetches through the API.
 import type { S } from '../api/schema.ts';

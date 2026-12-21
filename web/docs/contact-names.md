@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Contact names and "Look up real name"
 
 Telegram shows the logging account a contact's name as the account saved

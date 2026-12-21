@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The search engine on the users and groups lists: the options it names
 // for the entity (never facets), the backend note in the list's words,

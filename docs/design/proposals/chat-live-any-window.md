@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Proposal: live chat events for every chat window
 
 Status: proposal, for the project owner to decide. It is the review

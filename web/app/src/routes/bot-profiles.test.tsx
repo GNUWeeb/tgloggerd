@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // A Telegram bot the archive has as a user links to its user page, on
 // the Bots page and in a Discord to Telegram route; a bot without a

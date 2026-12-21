@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A minimal History API router. Every screen has a real path (no #
 // fragments), which is what the production app needs for server rendering.
 import { createContext, useContext, useEffect, useState, useCallback } from 'react';

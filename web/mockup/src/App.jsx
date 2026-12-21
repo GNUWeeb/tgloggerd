@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 import { RouterProvider, useRouter } from './router.jsx';
 import Users from './pages/Users.jsx';
 import User from './pages/User.jsx';

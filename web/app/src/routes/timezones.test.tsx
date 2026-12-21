@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The same message, shown to accounts in different timezones and
 // formats: each sees it at its own local time, on the chat and on the

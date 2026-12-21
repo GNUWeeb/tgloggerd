@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Storage cache: a capped file store in front of Telegram
 
 Status: designed 2026-11-18, not implemented. The items that implement

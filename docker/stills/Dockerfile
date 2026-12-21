@@ -1,4 +1,5 @@
 # syntax=docker/dockerfile:1
+# SPDX-License-Identifier: GPL-2.0-or-later
 #
 # The stills service (docker-compose.yml, service stills): takes a still
 # frame from a stored video for the daemon, with Debian's ffmpeg, behind

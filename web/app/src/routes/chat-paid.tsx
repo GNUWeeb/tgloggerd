@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A paid media message's items, drawn as an album is: a paid-for photo
 // opens the viewer and a video plays, with the chat's own media boxes.
 // An item the logging account did not pay for has only its size and

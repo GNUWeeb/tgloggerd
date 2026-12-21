@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Discord -> Telegram filters for the message kinds gwdiscord now tells
 -- apart, beside those of migrations 000031 and 000048:
 --

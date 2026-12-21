@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Message kinds in the chat
 
 How the Go service (webapi/) shows the kinds of messages the logger

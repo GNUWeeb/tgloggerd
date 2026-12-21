@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Account settings
 
 Every account has its own settings (docs/design/web-accounts.md

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- More dummy data for the search tests, loaded after "sample": a user
 -- whose name needs HTML escaping, a forwarded message in the group
 -- that had none, and the forward origins of the forwarded messages.

@@ -81,3 +81,5 @@ service so it starts with its new environment:
     docker compose up -d --force-recreate
 
 Delete .env.before-split once the services run.
+
+SPDX-License-Identifier: GPL-2.0-or-later

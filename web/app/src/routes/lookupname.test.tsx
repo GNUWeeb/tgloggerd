@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // "Look up real name" on a contact's user page.
 import { beforeEach, describe, expect, it } from 'vitest';

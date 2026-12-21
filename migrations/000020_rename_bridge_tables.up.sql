@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Name cross-platform bridge tables after BOTH platforms they connect.
 --
 -- The project is growing a second bridge direction (Discord -> Telegram, see

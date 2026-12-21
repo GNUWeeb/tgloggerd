@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 import { expect, it, vi } from 'vitest';
 import { fakeApi, setup } from './page.tsx';

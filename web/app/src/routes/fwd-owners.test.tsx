@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // Per-account forwarding: a new route's federation, asked for once its
 // chat is picked and only when the chat has more than one to go into;

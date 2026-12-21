@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // A member's access on the accounts page: groups granted per federation,
 // chosen from that federation's own groups, and its abilities.

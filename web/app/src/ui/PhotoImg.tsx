@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A photo that may load slowly or not at all: a photo whose bytes are
 // no longer stored is fetched from Telegram on the fly, which can take a
 // while or fail. A neutral box stands in while it loads and a placeholder

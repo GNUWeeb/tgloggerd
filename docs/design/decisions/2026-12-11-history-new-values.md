@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Decision log: 2026-12-11, A name, title or phone history row holds the new value
 
 Decided on 2026-12-11, after the database review's finding on the

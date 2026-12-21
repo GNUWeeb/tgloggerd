@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // Message kinds by their human labels, not the archive's stored names:
 // the message page's pill and rows, the message lists' Type column and

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Custom emoji and message effects (docs/design/message-types.md
 -- sections 4.11 and 4.12), for CustomEmoji and MessageEffect. Loaded
 -- after "sample", whose Dewi sends the messages. Invented; nothing here

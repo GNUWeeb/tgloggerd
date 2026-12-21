@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // Each message kind in the chat, from the stand-in's samples
 // (standin/kinds.ts): what the bubble shows of it, and what a member

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // A message's own page for the kinds: the same card as in the chat, the
 // interaction it was last seen with, and its service action.

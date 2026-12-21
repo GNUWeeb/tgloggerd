@@ -1783,3 +1783,5 @@ version as the image, with GOFLAGS unset (-mod=vendor would stop go get).
 The go directive in go.mod is the oldest Go the code and its modules
 need, not the image's version; raising the image's toolchain does not
 change it.
+
+SPDX-License-Identifier: GPL-2.0-or-later

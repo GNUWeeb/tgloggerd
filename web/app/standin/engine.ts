@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The stand-in's search engine (web/docs/search-api.md, "Search
 // engine"): off by default, so the lists behave as without one; POST
 // /api/_standin/engine {"state": "available" | "behind" | "off"}

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The route registry: route ids (shared with the Go service's route
 // table) mapped to their page component and head. Pages arrive here as
 // they are ported from the mockup.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A message's link preview, shared by the chat and the message page.
 import type { CSSProperties } from 'react';
 import { ExternalLink, MessageSquare, Play } from 'lucide-react';

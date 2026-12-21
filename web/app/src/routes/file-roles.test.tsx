@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // A file's role in its message on /files: a link preview's picture, a
 // video's cover and the like say so with a tag in the row, the card and

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Full-text indexes for free-text search: user bios, group descriptions, and
 -- private/group message text. InnoDB FULLTEXT (default parser, whitespace
 -- tokenized, innodb_ft_min_token_size words). The first FULLTEXT index on a

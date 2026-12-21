@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Back to the schema of 000033. Rows of the new kinds become 'unknown',
 -- which is what they were stored as before; the new columns are dropped
 -- with what they hold. The message tables lose their FULLTEXT index for the

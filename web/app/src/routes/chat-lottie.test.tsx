@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // An animated (.tgs) sticker in the chat, with the player stubbed.
 import { afterEach, describe, expect, it, vi } from 'vitest';

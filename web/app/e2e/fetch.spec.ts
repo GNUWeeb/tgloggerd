@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // "Fetch from Telegram": a big unstored file has only its fetch path;
 // the button fetches it (the stand-in streams it: state partial) and
 // the file then opens by the URL answered.

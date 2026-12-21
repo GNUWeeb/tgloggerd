@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // An exposed group's Files and Polls tabs are public: a signed-out
 // visitor sees them in the public frame, from a tab row on the public

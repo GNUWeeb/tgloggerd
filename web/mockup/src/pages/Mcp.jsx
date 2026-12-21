@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 import { useState } from 'react';
 import { ArrowRight, Plus, Copy, Globe, KeyRound, TriangleAlert, Trash2, Check, ShieldAlert } from 'lucide-react';
 import { Link } from '../router.jsx';

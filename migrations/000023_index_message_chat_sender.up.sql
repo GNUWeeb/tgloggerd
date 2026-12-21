@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Index (chat_id, sender_user_id) on the message tables.
 --
 -- "Which users have ever posted in this group?" is a natural question and an

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // GET /api/dashboard/series as the Go service answers it: the messages
 // counted per period (minute to year) over a range, in the viewer's
 // timezone. Start and end are snapped to the periods holding them (an

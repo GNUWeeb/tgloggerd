@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // "Search everything": Ctrl-K or the top-bar button, pages and chats,
 // keys to move and open, Esc to close.

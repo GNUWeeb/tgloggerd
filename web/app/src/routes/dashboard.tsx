@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 import { useEffect, useRef, useState } from 'react';
 import { Users, UsersRound, MessagesSquare, MessageCircle, FileText, Activity, HardDrive, ArrowLeftRight, Trash2 } from 'lucide-react';
 import Shell from '../ui/Shell.tsx';

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Loaded before every test file (vitest setupFiles). Tests fake fetch
 // with vi.stubGlobal, and vi.unstubAllGlobals() puts back whatever was
 // there before: without this, the environment's real fetch. A request a

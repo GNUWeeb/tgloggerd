@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Back to admin and viewer. Lossy: superadmin and admin both become
 -- admin, so an admin gets every right again; member becomes viewer.
 ALTER TABLE web_audit

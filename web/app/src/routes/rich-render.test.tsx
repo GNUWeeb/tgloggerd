@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // A rich message in the chat: its page blocks, cut to the first few
 // with "Show all", instead of its text; an earlier version's page in

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Bearer tokens for the MCP endpoint (/mcp).
 --
 -- The web UI authenticates with a signed session cookie, which an MCP client

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // A forwarding route's content types: presets, groups with a tri-state
 // box, an empty set refused, each direction's own options, and a type

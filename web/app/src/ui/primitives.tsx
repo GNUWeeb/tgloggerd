@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 import type { ReactNode, ComponentType, ButtonHTMLAttributes } from 'react';
 import { Link } from '../nav.tsx';
 

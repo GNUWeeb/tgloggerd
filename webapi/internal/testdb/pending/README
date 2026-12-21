@@ -4,3 +4,5 @@ writing, as pending/<schema>/*.sql, applied after the migrations
 missing, so it does nothing once the migration is in; it is removed
 then. This file keeps the embedded directory present while none is
 pending.
+
+SPDX-License-Identifier: GPL-2.0-or-later

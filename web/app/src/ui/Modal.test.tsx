@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // A dialog locks the page's scrolling once while open and unlocks it
 // on close, however often its onClose changes and whatever viewer

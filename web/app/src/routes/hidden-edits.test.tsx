@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // A message whose edits the server hid: it has earlier versions but no
 // edit time (edited_at null). The chat and the message page show it as

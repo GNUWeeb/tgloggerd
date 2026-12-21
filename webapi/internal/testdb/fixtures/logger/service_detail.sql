@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Service messages with a stored detail beyond their line
 -- (docs/design/message-types.md section 4.2.3), for ServiceInfo.detail.
 -- Loaded after "sample", whose users send them and whose groups are

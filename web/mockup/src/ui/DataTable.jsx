@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Search + filter chips, a sortable table that turns into a list on
 // phones, and a pager. Shared by every advanced-search page.
 import { useState } from 'react';

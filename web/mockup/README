@@ -35,3 +35,5 @@ Layout:
   src/pages/   one module per page
   src/styles/  stylesheets
   scripts/     screenshot scripts run by ./dev
+
+SPDX-License-Identifier: GPL-2.0-or-later

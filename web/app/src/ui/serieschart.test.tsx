@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The series chart's last period while it is still running (the end is
 // Now): drawn as unfinished, so its partial count does not read as a

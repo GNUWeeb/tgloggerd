@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Server rendering, hydration and navigation without reloads.
 import { test, expect } from './fixtures.ts';
 

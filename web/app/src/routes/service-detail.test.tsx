@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // A service message's stored detail on its line in the chat and on its
 // message page: the new photo, the pinned message quoted, a video

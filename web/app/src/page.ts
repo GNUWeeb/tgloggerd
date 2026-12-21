@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The page data and render protocol shapes shared by the render service,
 // the browser and (as JSON) the Go service. Specification:
 // docs/design/web-ssr.md sections 4 and 5.

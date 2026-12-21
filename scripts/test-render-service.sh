@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 #
 # End-to-end test of the render service as docker-compose.yml deploys it:
 # builds web/app with the render-build service, starts the render and

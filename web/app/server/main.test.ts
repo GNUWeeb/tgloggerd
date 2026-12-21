@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Runs the render service process (main.ts) and its health check
 // (health.ts) as the container does, with a stand-in render entry on a
 // socket of the test's own.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // What an earlier version of a message held besides its text (its
 // MessageDetail), drawn small for the edit lists of the chat and the
 // message page: a live location's position, a checklist's tasks, any

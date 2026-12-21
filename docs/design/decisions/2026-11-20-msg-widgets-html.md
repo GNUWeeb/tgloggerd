@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Decision log: 2026-11-20, A widget's HTML is never rendered
 
 Decided by the project owner on 2026-11-20, for the msg-widgets item

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The pages email links lead to (web-accounts.md section 8), and the
 // forgotten-password form. They need no session: a link may be opened
 // in another browser. Link tokens travel after '#', so they reach

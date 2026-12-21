@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- The scope of each MCP token (docs/todo/mcp-token-scope.md,
 -- decisions/2026-11-20-mcp-token-scope.md): the federations, groups
 -- and private chats a token may read. A token without rows reads every

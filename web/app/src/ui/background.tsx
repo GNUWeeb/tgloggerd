@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A chat background as a small swatch on its service line and its
 // message page (docs/todo/msg-chat-backgrounds.md): the wallpaper or
 // pattern image over its fill, a fill's colours alone, or a chat

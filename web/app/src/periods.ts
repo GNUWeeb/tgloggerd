@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The dashboard chart's periods (minute to year) on the viewer's
 // clock: where a period starts and ends in a timezone, the longest range
 // each may span, and how a period's start reads. The stand-in buckets

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // A message with no sender is the logging account's: "You" to a
 // signed-in viewer, its own name to a signed-out visitor (who is not

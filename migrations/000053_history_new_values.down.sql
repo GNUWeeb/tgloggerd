@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Restore "a history row holds the value being replaced".
 --
 -- The inverse of the up migration. Under the old rule row 1 held the

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The frame of the pages a signed-out visitor can open (an exposed
 // group's chat and its page): the site's name, the theme button and a
 // way to sign in, with no menu.

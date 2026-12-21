@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 import { useEffect, useState } from 'react';
 import { LogIn, TriangleAlert } from 'lucide-react';
 import { ThemeButton } from '../ui/Shell.tsx';

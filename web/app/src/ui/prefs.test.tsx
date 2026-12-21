@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The top bar's theme and sidebar buttons keep their choice: as the
 // account's preference when signed in, the theme in the browser when

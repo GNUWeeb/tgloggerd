@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Integrations > MCP: the exposure allowlist and the access tokens
 // (web/docs/mcp.md). An exposed group is readable over MCP, public on
 // the web (its chat readable without signing in), or both.

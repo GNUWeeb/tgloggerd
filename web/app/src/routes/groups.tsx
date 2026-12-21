@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 import { Globe } from 'lucide-react';
 import Shell from '../ui/Shell.tsx';
 import { Avatar, PageHead, Pill } from '../ui/primitives.tsx';

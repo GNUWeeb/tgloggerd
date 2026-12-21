@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Stills generated from a stored video (docs/todo/video-thumbnails.md,
 -- "Frames"; decision 2026-11-21-video-stills-format): a video, an
 -- animation, a video note or a video sticker that has neither a cover nor

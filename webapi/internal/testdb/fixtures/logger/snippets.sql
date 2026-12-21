@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Dummy messages without text of every kind that has a summary, and a
 -- reply to each, for the summaries that stand in for a message without
 -- text in reply quotes, the message lists and the dashboard

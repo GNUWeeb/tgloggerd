@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Shared helpers for the synthetic data. Everything is generated from fixed
 // seeds; none of it comes from the real database.
 

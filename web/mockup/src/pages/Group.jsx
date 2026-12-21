@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 import { useState } from 'react';
 import {
 	MessageCircle, ExternalLink, Type, AtSign, Quote, Image, ShieldCheck, Hash,

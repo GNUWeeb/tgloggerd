@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Restore "edit_date is the date of the version that replaced this one".
 --
 -- The inverse of the up migration is the same shift in the other direction: a

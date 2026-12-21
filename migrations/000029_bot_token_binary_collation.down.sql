@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Restore the inherited collation. If two stored tokens differ only by case,
 -- this ALTER fails on the UNIQUE key rather than silently merging them --
 -- which is the correct failure: those rows were only distinguishable because

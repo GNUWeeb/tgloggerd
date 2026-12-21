@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Account email
 
 A web account may have an email address, used for set-password links,

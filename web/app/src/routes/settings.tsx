@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Settings: the signed-in account (email, password, security notices),
 // its preferences, and its sessions. Every account has these pages.
 import { useState, type FormEvent, type ReactNode } from 'react';

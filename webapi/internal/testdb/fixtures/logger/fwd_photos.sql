@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Dummy photos for the forwarding pages, the pinned groups and the bots
 -- (fwdphotos_test.go), loaded after "sample", "forwarding" and "bots".
 -- Invented for tests.

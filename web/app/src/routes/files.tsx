@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { LayoutGrid, List } from 'lucide-react';
 import Shell from '../ui/Shell.tsx';

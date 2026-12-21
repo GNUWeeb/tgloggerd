@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Advanced Search API
 
 A read-only JSON API for querying the logged entities with multi-condition

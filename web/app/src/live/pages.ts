@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // What each page listens to, and what an event does to it
 // (web-live-client.md section 4), until the entity cache exists:
 // - 'refresh' refetches the page's data in place (values change where

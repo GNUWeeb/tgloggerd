@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A service message's text with the people and chats it names linked:
 // "added Dewi Kusuma and 2 other members" links Dewi Kusuma to her user
 // page. The API sends the text as parts, each name pointing at its

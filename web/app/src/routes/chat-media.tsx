@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A chat message's media: photos, videos, animations, stickers, voice
 // notes, audio and documents, each stored, fetchable from Telegram, or
 // kept as metadata only (web/docs/media.md, "Chat pages"). A media

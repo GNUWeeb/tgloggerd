@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Open a page, click through buttons or tabs by their accessible name,
 // and screenshot the result (dialogs, menus, tabs).
 //

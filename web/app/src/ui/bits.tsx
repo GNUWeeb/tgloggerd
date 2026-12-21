@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 import { BadgeCheck } from 'lucide-react';
 import { Link } from '../nav.tsx';
 import { Avatar, Pill, type Tone } from './primitives.tsx';

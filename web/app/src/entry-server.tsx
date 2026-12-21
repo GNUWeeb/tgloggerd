@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The render entry the render service loads: page data in, markup and
 // head out (web-ssr.md 4.2 and 4.3).
 import { renderToString } from 'react-dom/server';

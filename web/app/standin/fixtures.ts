@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Fixture page data for the stand-in, built from the mockup's synthetic
 // data (web/mockup/src/data). Loaded through Vite, so it can import the
 // mockup's modules. Development only: the Go service is the real source.

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Give back the empty first-sight phone rows.
 --
 -- A user had one when they have no phone row at all, or when their

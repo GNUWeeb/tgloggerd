@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Dummy videos that are no message's own file but play a role in one
 -- (a rich message's block, an animated chat photo, a link preview's
 -- medium), for the pictures the files list gives them (the role

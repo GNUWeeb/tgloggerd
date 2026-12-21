@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Sign-in and sign-out against the Go service (webapi/README,
 // "Authentication"). Signing in carries the pre-login token from GET
 // /api/login in X-CSRF-Token (the loginCsrf scheme); every other change

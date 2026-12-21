@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Run the web's checks with nothing but Docker on the host:
 #
 #   - the Go service (webapi/): gofmt, go vet, and go test with -race

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- The stickers behind custom emoji (docs/design/message-types.md section
 -- 4.11). Messages keep only a custom emoji's id -- in text entities,
 -- reactions, forum topic icons, a sticker's custom_emoji_id -- and the web

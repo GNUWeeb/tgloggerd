@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A group's Telegram members: the member list (GET
 // /api/groups/{id}/members, and the group_members page) and a
 // superadmin's switch that hides a channel's list (PATCH

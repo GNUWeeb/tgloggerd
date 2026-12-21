@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Form parts for the settings and administration pages.
 import { useEffect, useState, type ReactNode } from 'react';
 import { track } from './busy.ts';

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Restore the VARCHAR(2048) columns. Values longer than 2048 characters were
 -- exactly what the up migration exists to keep, so under strict sql_mode this
 -- ALTER fails if any are present; truncate them first, explicitly, rather

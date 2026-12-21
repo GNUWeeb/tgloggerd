@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Administration > Federations (web-accounts.md section 3): named sets
 // of groups that decide what each admin manages. Superadmins edit them;
 // an admin sees the federations it administers, read only.

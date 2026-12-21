@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A group's Telegram members: the count in the chat's head, the list
 // on the group page's Members tab (asked for there only, never by the
 // chat), and a superadmin hiding a channel's list.

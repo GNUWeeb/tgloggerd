@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Dummy photo lists whose current photo the history lacks, with photos
 -- the store no longer holds (photolists_test.go), loaded after
 -- "sample". Invented for tests.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Builds the client bundle (dist/client) and the render entry
 // (dist/server) with one build id, and records that id in
 // dist/client/build.json for the Go service (docs/design/web-ssr.md

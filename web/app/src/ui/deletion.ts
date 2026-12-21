@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // How a deletion reads, in the chat, on the message page, in the
 // message lists and on the dashboard. A deletion found on recheck was
 // not seen as it happened: the daemon rechecked a stretch of the chat

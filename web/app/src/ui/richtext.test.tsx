@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The text entity renderer: every type, nesting and overlaps, UTF-16
 // offsets around emoji, unsafe link schemes and malformed entities.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Numbers and dates, in the viewer's timezone and format. "now" comes
 // from the server, so the first browser render matches the server's.
 import type { Viewer } from './page.ts';

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // An MCP token's scope on the tokens page: the federations, groups and
 // (superadmins only) private chats it reads; none reads every exposed
 // group (decisions/2026-11-20-mcp-token-scope.md). The list's summary

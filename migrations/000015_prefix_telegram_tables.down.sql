@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Revert the telegram_ prefixing (see the .up migration).
 ALTER TABLE telegram_chat_backfill_state          RENAME TO chat_backfill_state;
 ALTER TABLE telegram_files                         RENAME TO files;

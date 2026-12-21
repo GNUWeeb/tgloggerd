@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The chat's service lines read as sentences: the logging account's own
 // actions as "You ...", and a notice no one did without an actor.

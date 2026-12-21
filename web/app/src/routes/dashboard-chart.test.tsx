@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The dashboard's message chart: its period and range controls, the
 // clamp to the period's limit, the account's remembered choice, the

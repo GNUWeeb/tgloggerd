@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The browser entry: read the page data Go embedded, then hydrate the
 // server's markup, or render from scratch when the render service was
 // down and Go sent the shell (data-ssr="0"); web-ssr.md sections 5 and 7.

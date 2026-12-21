@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The dashboard's chart of one series, messages per period, drawn by hand
 // in SVG: bars with 2px gaps and 4px rounded tops on the baseline, a 2px
 // line, the line filled at low opacity (area), or a line of the sum so

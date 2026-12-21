@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Loads someone is waiting for: page navigations, and data an area of
 // the page asked for on request (a search, "load more", a photo, older
 // messages). Each is tracked while it runs; the loading pill shows once

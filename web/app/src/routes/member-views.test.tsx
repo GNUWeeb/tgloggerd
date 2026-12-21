@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // What a member sees of the archive: its granted groups only, and empty
 // pages, not errors, while nothing is granted to it.

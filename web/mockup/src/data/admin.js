@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Integration settings: forwarding routes and MCP. Synthetic.
 import { groups } from './groups.js';
 import { users } from './users.js';

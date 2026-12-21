@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Who owns what (docs/design/web-accounts.md section 6): one generic
 -- table of relations between an account and a resource, so further
 -- relations (sharing as editor or viewer) need no new table and no

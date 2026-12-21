@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Runs the database integrity checks (scripts/integrity-check.sql)
 # against a running deployment and reports what changed since the last

@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # TODO
 
 Open work for tgloggerd. Each item is one row in this file plus one
@@ -127,5 +129,4 @@ The MCP server for machine readers: [../web/docs/mcp.md](../web/docs/mcp.md).
 
 ## Operations
 
-- [`spdx-tags`](todo/spdx-tags.md): Give every first-party file an SPDX licence tag (deferred by the owner).
 

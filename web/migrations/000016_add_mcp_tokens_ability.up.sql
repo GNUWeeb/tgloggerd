@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- The member ability mcp_tokens (docs/todo/mcp-token-ownership.md,
 -- decisions/2026-11-20-mcp-tokens-to-superadmin.md): a member given it
 -- mints and manages its own MCP tokens. Off by default, like the

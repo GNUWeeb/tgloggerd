@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Drops the photo videos' links; their telegram_files rows stay.
 ALTER TABLE telegram_user_hist_profile_photo
 	DROP FOREIGN KEY fk_user_hist_profile_photo_video,

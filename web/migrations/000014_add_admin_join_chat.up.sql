@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- The last admin restriction (docs/design/web-accounts.md section 4):
 -- a superadmin can grant an admin Join chat, which acts on the shared
 -- Telegram account. The request scope reads it with the account's role

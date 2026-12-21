@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // What a shared contact's vCard holds beyond its name: the numbers, the
 // e-mail addresses and the organisation. Telegram passes on whatever
 // the sender's phone wrote (vCard 2.1, 3.0 or 4.0), so this reads all

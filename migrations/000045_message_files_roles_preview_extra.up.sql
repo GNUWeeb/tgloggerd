@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Places for what the lossy message kinds lose today
 -- (docs/design/message-types.md sections 4.3 and 4.8):
 --

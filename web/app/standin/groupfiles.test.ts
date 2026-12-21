@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The stand-in's group files and polls tabs, as the Go service is to
 // answer them: newest message first, 50 to a page, paged by ?before=,
 // only the kinds a group has, and 404 where the viewer has no group.

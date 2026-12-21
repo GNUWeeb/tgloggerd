@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A group's Telegram members as the Go service would give them (the
 // group-members contract): the cached member count, the member list
 // (GET /api/groups/{id}/members and the group_members page) and the

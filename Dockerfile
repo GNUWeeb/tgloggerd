@@ -1,4 +1,5 @@
 # syntax=docker/dockerfile:1
+# SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Toolchain image for tgloggerd (the daemon), discordd and the web service.
 #

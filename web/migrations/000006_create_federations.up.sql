@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Federations (docs/design/web-accounts.md section 3): named sets of
 -- Telegram groups, defined by superadmins, with admins and members
 -- assigned. They limit what an admin manages, not what it sees.

@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Logging in again when TDLib lost its session
 
 The daemon logs Telegram through one TDLib session. While that session

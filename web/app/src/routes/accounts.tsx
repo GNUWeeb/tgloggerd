@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Administration > Accounts (web-accounts.md sections 2-5 and 8): who can
 // sign in, each account's role, an admin's federations and restrictions,
 // a member's grants per federation and abilities, and its audit trail.

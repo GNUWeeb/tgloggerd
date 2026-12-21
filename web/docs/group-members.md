@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Group members
 
 The Go service shows a group's real member count, as Telegram gives it,

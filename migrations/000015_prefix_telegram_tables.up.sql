@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Namespace every Telegram-platform table with a `telegram_` prefix, mirroring
 -- the existing `discord_` prefix. As the project integrates multiple messaging
 -- platforms, a per-platform prefix keeps each platform's tables grouped and
