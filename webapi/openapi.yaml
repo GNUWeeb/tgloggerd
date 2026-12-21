@@ -3835,6 +3835,13 @@ paths:
         empty, it reads every exposed group). It is checked as
         renameMcpToken checks it and, when not empty, audited as
         mcp_token_scope as well.
+
+
+        policy limits what the token may do (McpTokenPolicyWrite; left
+        out, every tool, file URLs and deleted messages, as every token
+        before the policy). It is checked as renameMcpToken checks it,
+        before anything is written, and when it is not the default,
+        audited as mcp_token_policy as well.
       security:
         - session: []
           csrf: []
@@ -3853,6 +3860,8 @@ paths:
                   format: int64
                 scope:
                   $ref: '#/components/schemas/McpScopeWrite'
+                policy:
+                  $ref: '#/components/schemas/McpTokenPolicyWrite'
       responses:
         '201':
           description: Created.
@@ -3889,12 +3898,12 @@ paths:
     patch:
       operationId: renameMcpToken
       tags: [mcp]
-      summary: Rename an MCP bearer token, or set its scope
+      summary: Rename an MCP bearer token, or set its scope or policy
       description: >-
         For whoever manages the token (see revokeMcpToken); a token the
         viewer does not manage is 404 like an unknown one. The body
-        carries name, scope or both; with neither it is 400
-        bad_request. The name is trimmed and cut to 64 characters and
+        carries any of name, scope and policy; with none of them it is
+        400 bad_request. Each is checked before any is written. The name is trimmed and cut to 64 characters and
         must not end up empty (400 bad_request). A revoked token can be
         renamed too. An unchanged name answers 204 and audits nothing; a
         change is audited as mcp_token_rename, with the old and the new
@@ -3916,6 +3925,17 @@ paths:
         change is audited as mcp_token_scope, with the entries
         written. The scope is applied from the token's next request
         on.
+
+
+        policy replaces the token's policy as a whole
+        (McpTokenPolicyWrite; a field left out is its default, so {} is
+        the default policy again). A tool that /mcp does not have
+        (McpTokensProps.tool_options) is 400 bad_request, and nothing
+        is changed. An unchanged policy audits nothing; a change is
+        audited as mcp_token_policy (token <id>: "no file URLs" and
+        "hide deleted" when set, then tools <names> or every tool, so a
+        row cut to its length loses tool names, never a switch). The
+        policy is applied from the token's next request on.
       security:
         - session: []
           csrf: []
@@ -3932,9 +3952,11 @@ paths:
                   type: string
                 scope:
                   $ref: '#/components/schemas/McpScopeWrite'
+                policy:
+                  $ref: '#/components/schemas/McpTokenPolicyWrite'
       responses:
         '204':
-          description: Renamed, or its scope set.
+          description: Renamed, or its scope or policy set.
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -11296,13 +11318,18 @@ components:
         readable over MCP (mcp_readable) the viewer can see, and private, true for a superadmin (who may
         give a private chat to a token a superadmin owns, or one
         without an owner record).
-      required: [tokens, owners, can_transfer, scope_options]
+
+
+        A token's policy is what it may do (McpTokenPolicy).
+        tool_options is every tool a policy may allow, in the order of
+        tools/list.
+      required: [tokens, owners, can_transfer, scope_options, tool_options]
       properties:
         tokens:
           type: array
           items:
             type: object
-            required: [id, name, owner, minted_by, created, last_used, revoked, scope]
+            required: [id, name, owner, minted_by, created, last_used, revoked, scope, policy]
             properties:
               id:
                 type: integer
@@ -11313,6 +11340,8 @@ components:
                 type: array
                 items:
                   $ref: '#/components/schemas/McpScopeEntry'
+              policy:
+                $ref: '#/components/schemas/McpTokenPolicy'
               owner:
                 $ref: '#/components/schemas/FwdPerson'
               minted_by:
@@ -11353,6 +11382,49 @@ components:
                 $ref: '#/components/schemas/FedRef'
             private:
               type: boolean
+        tool_options:
+          type: array
+          items:
+            type: string
+    McpTokenPolicy:
+      type: object
+      description: >-
+        What a token may do (web/docs/mcp.md "Token policy",
+        decisions/2026-12-21-mcp-token-policy.md). tools is the tools it
+        may call, by name, each once in the order of tools/list; empty
+        for every tool. Any other tool is, for this token, a tool that
+        does not exist: tools/list leaves it out and a call answers as
+        an unknown tool. no_file_urls leaves every fetchable URL out of
+        its answers (file links, photo links, a link preview's address
+        and image), keeping the metadata. hide_deleted leaves deleted
+        messages out of every message tool, with their edit history and
+        deletion details. A field left out when writing is its default:
+        empty, false, false, which is a token's behaviour without a
+        policy.
+      required: [tools, no_file_urls, hide_deleted]
+      properties:
+        tools:
+          type: array
+          items:
+            type: string
+        no_file_urls:
+          type: boolean
+        hide_deleted:
+          type: boolean
+    McpTokenPolicyWrite:
+      type: object
+      description: >-
+        A token's policy as written (McpTokenPolicy); a field left out
+        is its default.
+      properties:
+        tools:
+          type: array
+          items:
+            type: string
+        no_file_urls:
+          type: boolean
+        hide_deleted:
+          type: boolean
     McpRead:
       type: object
       description: >-

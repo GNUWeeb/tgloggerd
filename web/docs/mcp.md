@@ -787,8 +787,10 @@ The Go service serves the administration as JSON operations
     DELETE /api/mcp/groups/{group_id}
     PATCH  /api/mcp/groups/{group_id}    {"note": "...", "mcp_readable": b, "web_public": b},
                                          any of them; 204
-    POST   /api/mcp/tokens               {"name": "...", "owner_id": n, "scope": [...]}; 201 {id, token}
-    PATCH  /api/mcp/tokens/{id}          {"name": "...", "scope": [...]}, either or both; 204
+    POST   /api/mcp/tokens               {"name": "...", "owner_id": n, "scope": [...],
+                                          "policy": {...}}; 201 {id, token}
+    PATCH  /api/mcp/tokens/{id}          {"name": "...", "scope": [...], "policy": {...}},
+                                         any of them; 204
     POST   /api/mcp/tokens/{id}/revoke
     POST   /api/mcp/tokens/{id}/transfer {"owner_id": n}; 204
     GET    /api/mcp/tokens/{id}/reads    ?before=<record id>&limit=1..200; the read record
@@ -878,6 +880,18 @@ The Go service serves the administration as JSON operations
   [decision](../../docs/design/decisions/2026-11-22-mcp-scope-federation-options.md)),
   the groups readable over MCP the viewer sees, and `private`, true
   for a superadmin.
+- Policy ([Token policy](#token-policy-go-service)): `policy` is
+  `{"tools": [names], "no_file_urls": b, "hide_deleted": b}`, written
+  when minting or by PATCH, which replaces it as a whole; a field left
+  out is its default (no tools for every tool, false, false), so `{}`
+  is the default policy again. A tool `/mcp` does not have is 400
+  `bad_request` and nothing is written, the token's name and scope
+  given with it included; each tool is kept once, in the order of
+  `tools/list`. Whoever manages the token sets its policy; a PATCH with
+  only a policy needs no name. The tokens list gives each token's
+  `policy` in the same shape (`tools` empty for every tool), and
+  `tool_options` is every tool a policy may allow, in the order of
+  `tools/list`.
 - Read record ([Read record](#read-record)): `GET
   /api/mcp/tokens/{id}/reads` gives a token's records to whoever
   manages the token, by the tokens list's rule (404 to anyone else, as
@@ -925,12 +939,15 @@ The Go service serves the administration as JSON operations
   id>` when minted for another account), `mcp_token_rename`,
   `mcp_token_revoke`, `mcp_token_transfer` (`from <id> to <id>`, 0 for
   no owner record), `mcp_token_scope` (`token <id>: <entries>`, or
-  `all exposed groups`), beside the ownership rows `owner_set` and
+  `all exposed groups`), `mcp_token_policy` (`token <id>: `, then `no file URLs; `
+  and `hide deleted; ` when set, then `tools <names>` or `every tool`,
+  so a row cut to 255 characters loses tool names, never a switch; at
+  minting only when it is not the default), beside the ownership rows `owner_set` and
   `owner_transfer` (with the group or the token's id and name, never
   the token; `mcp_note` and `mcp_token_rename` with `old -> new`, each
   cut to its share of the 255 characters when both do not fit). An
-  unchanged note, name or scope, and a transfer to the owner a token
-  has, write no row.
+  unchanged note, name, scope or policy, and a transfer to the owner a
+  token has, write no row.
 - An exposed group is owned by the account that exposed it, a token
   by the account it was minted for (`web_resource_relations`, see
   *Ownership* in [accounts.md](accounts.md)); withdrawing a group

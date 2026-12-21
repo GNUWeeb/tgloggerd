@@ -175,7 +175,8 @@ A member's grants are stored per federation in
   `fetch_files` a member gets no link to an unstored file, and a link
   it holds answers 404 "File not stored" without reaching the daemon.
   `mcp_tokens` lets it mint and manage its own MCP tokens on the MCP
-  page and read their read records (mcp.md, Administration); taking
+  page, with their scope and policy, and read their read records
+  (mcp.md, Administration); taking
   it away leaves its tokens working until whoever manages them
   revokes them. Superadmins and admins hold all three by role.
 - File links (`/files/<token>`) stay capabilities that work without a

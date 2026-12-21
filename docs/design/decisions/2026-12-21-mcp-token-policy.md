@@ -101,3 +101,26 @@ every tool.
 The down migration drops the three columns, which gives every token
 every tool, URLs and deleted messages again. Revoke a token whose
 policy matters before rolling back.
+
+## Setting it
+
+- POST `/api/mcp/tokens` and PATCH `/api/mcp/tokens/{id}` take
+  `policy`, `{"tools": [...], "no_file_urls": b, "hide_deleted": b}`,
+  replaced as a whole like the scope; a field left out is its default,
+  so `{}` is the default policy. Whoever manages the token sets it (the
+  tokens list's rule), a member holding `mcp_tokens` for its own tokens
+  included. So a member may lift a policy an admin set on its token:
+  the policy bounds the program holding the token, which cannot change
+  it (that takes a web session, not the token), not the member, whose
+  token still reads only what the member sees on the web. Whether an
+  admin's policy should bind the member too is left open.
+- A tool `/mcp` does not have is 400 `bad_request`, checked before
+  anything of the request is written; each tool is kept once, in the
+  order of `tools/list`.
+- The tokens list shows each token's `policy` and offers `tool_options`,
+  every tool in the order of `tools/list`.
+- A change is audited as `mcp_token_policy` (`token <id>: no file
+  URLs; hide deleted; tools a, b`, `every tool` for none), the switches
+  first so that a row cut to the column's 255 characters loses tool
+  names, never a switch; at minting only when the policy is not the
+  default; an unchanged policy writes no row.

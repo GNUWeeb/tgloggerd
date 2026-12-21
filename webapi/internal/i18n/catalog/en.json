@@ -138,6 +138,7 @@
 	"mcp.name_required": "A token needs a name of 1 to 64 characters, so it can be told apart and revoked.",
 	"mcp.no_exposure": "An exposed group is readable over MCP, public on the web, or both. To take both away, withdraw the group.",
 	"mcp.note_required": "Give note, the new note of 0 to 255 characters (an empty one clears it), or mcp_readable or web_public, true or false.",
+	"mcp.policy_bad_tool": "{tool} is not a tool of the MCP endpoint; a token's policy allows tools by their names in tools/list.",
 	"mcp.scope_bad_entry": "The scope entry {kind} {id} names nothing that can be read: a federation by its id, a group you can see by its (negative) chat id, or a private chat by the user's id.",
 	"mcp.scope_private_owner": "A private chat can only be given to a token a superadmin owns.",
 	"mcp.scope_private_superadmins": "Only superadmins give a token a private chat.",

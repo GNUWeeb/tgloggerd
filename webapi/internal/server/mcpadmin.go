@@ -396,11 +396,16 @@ func (s *Server) createMcpToken(w http.ResponseWriter, r *http.Request) {
 		Name    *string      `json:"name"`
 		OwnerID *uint64      `json:"owner_id"`
 		Scope   []mcpScopeIn `json:"scope"`
+		Policy  *mcpPolicyIn `json:"policy"`
 	}
 	if !decodeBody(w, r, &in) {
 		return
 	}
 	name, ok := s.tokenName(w, r, v, in.Name)
+	if !ok {
+		return
+	}
+	policy, ok := s.tokenPolicy(w, r, v, in.Policy)
 	if !ok {
 		return
 	}
@@ -420,7 +425,8 @@ func (s *Server) createMcpToken(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "mint token", err)
 		return
 	}
-	id, err := webdb.CreateMCPToken(r.Context(), s.app, v.ID, owner, name, sum, tscope, webdb.By(v.ID, clientIP(r)))
+	id, err := webdb.CreateMCPToken(r.Context(), s.app, v.ID, owner, name, sum, tscope, policy,
+		webdb.By(v.ID, clientIP(r)))
 	if err != nil {
 		s.internalError(w, "store token", err)
 		return
@@ -433,7 +439,67 @@ func (s *Server) createMcpToken(w http.ResponseWriter, r *http.Request) {
 	if len(tscope) > 0 {
 		s.auditAdmin(r, v.ID, "mcp_token_scope", scopeDetail(id, tscope))
 	}
+	if !policy.IsZero() {
+		s.auditAdmin(r, v.ID, "mcp_token_policy", policyDetail(id, policy))
+	}
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "token": tok})
+}
+
+// mcpPolicyIn is a token's policy as a body gives it
+// (decisions/2026-12-21-mcp-token-policy.md); a field left out is its
+// default.
+type mcpPolicyIn struct {
+	Tools       []string `json:"tools"`
+	NoFileURLs  bool     `json:"no_file_urls"`
+	HideDeleted bool     `json:"hide_deleted"`
+}
+
+// mcpPolicyJSON is a token's policy in the tokens list
+// (McpTokenPolicy); tools is empty for every tool.
+type mcpPolicyJSON struct {
+	Tools       []string `json:"tools"`
+	NoFileURLs  bool     `json:"no_file_urls"`
+	HideDeleted bool     `json:"hide_deleted"`
+}
+
+func policyJSON(p webdb.MCPTokenPolicy) mcpPolicyJSON {
+	tools := p.Tools
+	if tools == nil {
+		tools = []string{}
+	}
+	return mcpPolicyJSON{Tools: tools, NoFileURLs: p.NoFileURLs, HideDeleted: p.HideDeleted}
+}
+
+// tokenPolicy checks a policy from a request body: every tool it names
+// must be one /mcp has. The tools are kept once each, in the order of
+// tools/list. nil is the default policy. It answers 400 itself
+// otherwise.
+func (s *Server) tokenPolicy(w http.ResponseWriter, r *http.Request, v scope.Viewer,
+	in *mcpPolicyIn) (webdb.MCPTokenPolicy, bool) {
+	var p webdb.MCPTokenPolicy
+	if in == nil {
+		return p, true
+	}
+	names := s.mcp.ToolNames()
+	for _, t := range in.Tools {
+		if !slices.Contains(names, t) {
+			s.refuse(w, r, v, http.StatusBadRequest, "bad_request", "mcp.policy_bad_tool",
+				"tool", clip(t, mcp.ToolNameMax))
+			return p, false
+		}
+	}
+	for _, n := range names {
+		if slices.Contains(in.Tools, n) {
+			p.Tools = append(p.Tools, n)
+		}
+	}
+	p.NoFileURLs, p.HideDeleted = in.NoFileURLs, in.HideDeleted
+	return p, true
+}
+
+// policyDetail is the audit detail of a token's policy as written.
+func policyDetail(id uint64, p webdb.MCPTokenPolicy) string {
+	return clip("token "+strconv.FormatUint(id, 10)+": "+webdb.MCPPolicyText(p), webdb.MaxAuditDetail)
 }
 
 // scopeDetail is the audit detail of a token's scope as written.
@@ -442,8 +508,9 @@ func scopeDetail(id uint64, es []webdb.MCPScopeEntry) string {
 }
 
 // renameMcpToken answers PATCH /api/mcp/tokens/{id}: a new name, a new
-// scope, or both, each checked before either is written. An unchanged
-// name or scope answers 204 and audits nothing.
+// scope, a new policy, or any of them, each checked before any is
+// written. An unchanged name, scope or policy answers 204 and audits
+// nothing.
 func (s *Server) renameMcpToken(w http.ResponseWriter, r *http.Request) {
 	sc, v, ok := s.adminWrite(w, r, scope.MCPTokens)
 	if !ok {
@@ -454,11 +521,18 @@ func (s *Server) renameMcpToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Name  *string       `json:"name"`
-		Scope *[]mcpScopeIn `json:"scope"`
+		Name   *string       `json:"name"`
+		Scope  *[]mcpScopeIn `json:"scope"`
+		Policy *mcpPolicyIn  `json:"policy"`
 	}
 	if !decodeBody(w, r, &in) {
 		return
+	}
+	var policy webdb.MCPTokenPolicy
+	if in.Policy != nil {
+		if policy, ok = s.tokenPolicy(w, r, v, in.Policy); !ok {
+			return
+		}
 	}
 	var tscope []webdb.MCPScopeEntry
 	if in.Scope != nil {
@@ -472,9 +546,23 @@ func (s *Server) renameMcpToken(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var name string
-	if in.Name != nil || in.Scope == nil {
+	if in.Name != nil || in.Scope == nil && in.Policy == nil {
 		if name, ok = s.tokenName(w, r, v, in.Name); !ok {
 			return
+		}
+	}
+	if in.Policy != nil {
+		changed, err := webdb.SetMCPTokenPolicy(r.Context(), s.app, t.ID, policy)
+		if errors.Is(err, webdb.ErrNoToken) {
+			notFound(w)
+			return
+		}
+		if err != nil {
+			s.internalError(w, "token policy", err)
+			return
+		}
+		if changed {
+			s.auditAdmin(r, v.ID, "mcp_token_policy", policyDetail(t.ID, policy))
 		}
 	}
 	if in.Scope != nil {
@@ -490,10 +578,10 @@ func (s *Server) renameMcpToken(w http.ResponseWriter, r *http.Request) {
 		if changed {
 			s.auditAdmin(r, v.ID, "mcp_token_scope", scopeDetail(t.ID, tscope))
 		}
-		if in.Name == nil {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
+	}
+	if in.Name == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
 	}
 	old, err := webdb.RenameMCPToken(r.Context(), s.app, t.ID, name)
 	if errors.Is(err, webdb.ErrNoToken) {
@@ -691,6 +779,8 @@ type mcpTokenJSON struct {
 	// Scope is what the token reads, empty for every exposed group
 	// (decisions/2026-11-20-mcp-token-scope.md).
 	Scope []mcpScopeJSON `json:"scope"`
+	// Policy is what it may do (decisions/2026-12-21-mcp-token-policy.md).
+	Policy mcpPolicyJSON `json:"policy"`
 }
 
 type mcpTokensProps struct {
@@ -698,6 +788,9 @@ type mcpTokensProps struct {
 	Owners       []fwdPerson     `json:"owners"`
 	CanTransfer  bool            `json:"can_transfer"`
 	ScopeOptions mcpScopeOptions `json:"scope_options"`
+	// ToolOptions is every tool a policy may allow, in the order of
+	// tools/list.
+	ToolOptions []string `json:"tool_options"`
 }
 
 // managedTokens is the tokens the viewer manages, newest first, and
@@ -742,7 +835,7 @@ func loadMcpTokens(ctx context.Context, pr *pageRequest) (any, error) {
 		return shared
 	}
 	p := mcpTokensProps{Tokens: []mcpTokenJSON{}, Owners: []fwdPerson{},
-		CanTransfer: pr.scope.TransfersMCPTokens()}
+		CanTransfer: pr.scope.TransfersMCPTokens(), ToolOptions: s.mcp.ToolNames()}
 	if p.ScopeOptions, err = s.scopeOptions(ctx, pr.scope, v); err != nil {
 		return nil, err
 	}
@@ -765,7 +858,7 @@ func loadMcpTokens(ctx context.Context, pr *pageRequest) (any, error) {
 		p.Tokens = append(p.Tokens, mcpTokenJSON{ID: t.ID, Name: t.Name, Owner: person(t.OwnerID),
 			MintedBy: person(t.MinterID), Created: t.Created.Format(time.RFC3339),
 			LastUsed: timePtr(t.LastUsed), Revoked: timePtr(t.Revoked),
-			Scope: sv.entries(scopes[t.ID], privateOK, owner)})
+			Scope: sv.entries(scopes[t.ID], privateOK, owner), Policy: policyJSON(t.Policy)})
 	}
 	for _, a := range tokenOwners(pr.scope, accts) {
 		p.Owners = append(p.Owners, personOf(a))

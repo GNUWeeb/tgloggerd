@@ -456,3 +456,65 @@ func TestMCPPolicyHideDeleted(t *testing.T) {
 		t.Errorf("history of a live message: %v", h)
 	}
 }
+
+// The reader of the security requirements: a member's token with only
+// mcp_tokens, scoped to one federation whose group is readable over MCP
+// and not public on the web, limited to search and list_groups, with
+// no file URLs and deleted messages hidden. It reads that group's live
+// messages without a URL; the user tools, the edit history and the
+// deleted text are out of its reach, and a signed-out visitor is asked
+// to sign in for the group.
+func TestMCPPolicyReader(t *testing.T) {
+	t.Parallel()
+	e := newMCPEnv(t, MCPConfig{})
+	e.lgExec("UPDATE telegram_public_groups SET web_public = 0 WHERE group_id = ?", mcpG1)
+	e.memberToken()
+	e.webExec("INSERT INTO web_federations (id, name) VALUES (50, 'Reader')")
+	e.webExec("INSERT INTO web_federation_groups (federation_id, group_id) VALUES (50, ?)", mcpG1)
+	e.webExec("INSERT IGNORE INTO web_federation_members (federation_id, web_user_id) VALUES (50, 5)")
+	e.webExec("INSERT INTO web_member_grant_groups (federation_id, web_user_id, group_id) "+
+		"VALUES (50, 5, ?)", mcpG1)
+	e.setScope("federation", 50)
+	e.setPolicy([]string{"telegram_search_messages", "telegram_list_groups"}, true, true)
+
+	if got := e.listedGroups(); !slices.Equal(got, []int64{mcpG1}) {
+		t.Errorf("list_groups %v", got)
+	}
+	// The page of history the reader asks for.
+	r := e.call("telegram_search_messages", map[string]any{"group_id": mcpG1, "limit": 50,
+		"order_by": "date", "order": "desc", "truncate_text": 2000,
+		"filter": map[string]any{"and": []any{
+			map[string]any{"field": "deleted", "op": "=", "value": false},
+			map[string]any{"field": "date", "op": "<", "value": 1794702000},
+		}},
+		"fields": []any{"message_id", "date", "sender_user_id", "sender_name", "sender_username",
+			"text", "reply_to_message_id", "media"}})
+	ms := sc(r)["messages"].([]any)
+	if len(ms) != 12 {
+		t.Errorf("%d messages, want G1's 12 live ones", len(ms))
+	}
+	if k := urlKeys("search", r); len(k) != 0 {
+		t.Errorf("URLs %v", k)
+	}
+	if b, _ := json.Marshal(r); strings.Contains(string(b), "oops wrong group") {
+		t.Error("the deleted text is in the answer")
+	}
+	for _, tool := range []string{"telegram_get_user", "telegram_get_users", "telegram_get_user_history",
+		"telegram_get_message_history", "telegram_get_messages", "telegram_list_group_senders"} {
+		a := e.rpc(3, "tools/call", map[string]any{"name": tool, "arguments": map[string]any{
+			"group_id": mcpG1, "user_id": 9300000001, "message_id": 105 << 20}})
+		if !strings.Contains(a, `"message":"Unknown tool: `+tool+`"`) {
+			t.Errorf("%s: %s", tool, a)
+		}
+	}
+	if n := e.count("telegram_search_messages", map[string]any{"group_id": mcpG1,
+		"filter": map[string]any{"field": "deleted", "op": "=", "value": true}}); n != float64(0) {
+		t.Errorf("deleted = true found %v", n)
+	}
+	for _, p := range []string{fmt.Sprintf("/api/page/groups/%d/chat", mcpG1),
+		fmt.Sprintf("/api/chats/group/%d/messages", mcpG1)} {
+		if st := signedOut(t, e.h, p); st != http.StatusUnauthorized {
+			t.Errorf("%s signed out: %d", p, st)
+		}
+	}
+}

@@ -74,7 +74,7 @@ func TestMCPTokenScope(t *testing.T) {
 
 	// Minting writes the scope with the token.
 	id, err := CreateMCPToken(ctx, db.DB, 1, 1, "scoped", make([]byte, 32),
-		[]MCPScopeEntry{{ScopeGroup, -1}, {ScopeGroup, -1}}, By(1, ""))
+		[]MCPScopeEntry{{ScopeGroup, -1}, {ScopeGroup, -1}}, MCPTokenPolicy{}, By(1, ""))
 	if err != nil {
 		t.Fatal(err)
 	}

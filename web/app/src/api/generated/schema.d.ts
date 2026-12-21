@@ -1214,6 +1214,8 @@ export interface paths {
          * @description For viewers holding mcp_tokens: superadmins, admins, and members given it; anyone else gets 404. The token (tgmcp_ and 64 hex digits) is in this answer only; it is stored as its SHA-256 and in no log or audit row. The name, 1 to 64 characters after trimming, tells tokens apart. owner_id names the account that will own it, one of McpTokensProps.owners (the viewer when left out): a superadmin mints for any active account that may hold tokens, an admin for itself or an active member it manages that holds mcp_tokens, a member only for itself; any other owner_id is 400 bad_request. The token is always minted by the viewer, which stays the account its requests are attributed to (minted_by): disabling that account disables the token. Audited as mcp_token_create, with the name, and owner_set.
          *
          *     scope narrows what the token reads (McpScopeWrite; left out or empty, it reads every exposed group). It is checked as renameMcpToken checks it and, when not empty, audited as mcp_token_scope as well.
+         *
+         *     policy limits what the token may do (McpTokenPolicyWrite; left out, every tool, file URLs and deleted messages, as every token before the policy). It is checked as renameMcpToken checks it, before anything is written, and when it is not the default, audited as mcp_token_policy as well.
          */
         post: operations["createMcpToken"];
         delete?: never;
@@ -1236,10 +1238,12 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Rename an MCP bearer token, or set its scope
-         * @description For whoever manages the token (see revokeMcpToken); a token the viewer does not manage is 404 like an unknown one. The body carries name, scope or both; with neither it is 400 bad_request. The name is trimmed and cut to 64 characters and must not end up empty (400 bad_request). A revoked token can be renamed too. An unchanged name answers 204 and audits nothing; a change is audited as mcp_token_rename, with the old and the new name.
+         * Rename an MCP bearer token, or set its scope or policy
+         * @description For whoever manages the token (see revokeMcpToken); a token the viewer does not manage is 404 like an unknown one. The body carries any of name, scope and policy; with none of them it is 400 bad_request. Each is checked before any is written. The name is trimmed and cut to 64 characters and must not end up empty (400 bad_request). A revoked token can be renamed too. An unchanged name answers 204 and audits nothing; a change is audited as mcp_token_rename, with the old and the new name.
          *
          *     scope replaces the token's scope as a whole (McpScopeWrite; an empty list makes it read every exposed group again). An entry of an unknown kind, with an id of the wrong sign, naming a federation that does not exist, a group the viewer cannot see (unless the token already holds that entry: it is kept as it is, so a form sending the whole scope back saves) or an unknown user, or more than 200 entries, is 400 bad_request, and nothing is changed. A private entry is written only by a superadmin, on a token owned by a superadmin or without an owner record; anyone else is 403 forbidden, so an admin editing a token that still holds an inactive private entry drops it to save. An unchanged scope audits nothing; a change is audited as mcp_token_scope, with the entries written. The scope is applied from the token's next request on.
+         *
+         *     policy replaces the token's policy as a whole (McpTokenPolicyWrite; a field left out is its default, so {} is the default policy again). A tool that /mcp does not have (McpTokensProps.tool_options) is 400 bad_request, and nothing is changed. An unchanged policy audits nothing; a change is audited as mcp_token_policy (token <id>: "no file URLs" and "hide deleted" when set, then tools <names> or every tool, so a row cut to its length loses tool names, never a switch). The policy is applied from the token's next request on.
          */
         patch: operations["renameMcpToken"];
         trace?: never;
@@ -4356,6 +4360,8 @@ export interface components {
          *     A token's owner is the owning account, with its role and whether it is active; a token without an owner record counts as the superadmins' and is answered as shared (owner id 0, named "Shared", active). minted_by is the account that minted it, which its requests are attributed to: when that account is disabled the token stops working, whoever owns it.
          *
          *     A token's scope is what it reads (McpScopeEntry), empty for every group readable over MCP. scope_options is what the token form may offer: the federations the viewer can see, the groups readable over MCP (mcp_readable) the viewer can see, and private, true for a superadmin (who may give a private chat to a token a superadmin owns, or one without an owner record).
+         *
+         *     A token's policy is what it may do (McpTokenPolicy). tool_options is every tool a policy may allow, in the order of tools/list.
          */
         McpTokensProps: {
             tokens: {
@@ -4363,6 +4369,7 @@ export interface components {
                 id: number;
                 name: string;
                 scope: components["schemas"]["McpScopeEntry"][];
+                policy: components["schemas"]["McpTokenPolicy"];
                 owner: components["schemas"]["FwdPerson"];
                 minted_by: components["schemas"]["FwdPerson"];
                 created: string;
@@ -4378,6 +4385,19 @@ export interface components {
                 groups: components["schemas"]["FedRef"][];
                 private: boolean;
             };
+            tool_options: string[];
+        };
+        /** @description What a token may do (web/docs/mcp.md "Token policy", decisions/2026-12-21-mcp-token-policy.md). tools is the tools it may call, by name, each once in the order of tools/list; empty for every tool. Any other tool is, for this token, a tool that does not exist: tools/list leaves it out and a call answers as an unknown tool. no_file_urls leaves every fetchable URL out of its answers (file links, photo links, a link preview's address and image), keeping the metadata. hide_deleted leaves deleted messages out of every message tool, with their edit history and deletion details. A field left out when writing is its default: empty, false, false, which is a token's behaviour without a policy. */
+        McpTokenPolicy: {
+            tools: string[];
+            no_file_urls: boolean;
+            hide_deleted: boolean;
+        };
+        /** @description A token's policy as written (McpTokenPolicy); a field left out is its default. */
+        McpTokenPolicyWrite: {
+            tools?: string[];
+            no_file_urls?: boolean;
+            hide_deleted?: boolean;
         };
         /**
          * @description One tools/call of the token (web/docs/mcp.md "Read record"): what it named and got, never message text, filter values or the token. called_at is when the call started running; owner_id the token's owner at the call, null for a token without an owner record (the superadmins'); client where the call came from, as the request log names it; tool the tool asked for, an unknown tool's name as sent (at most 64 characters), empty when the call named none; chat_ids the call's group_id and group_ids, each once, at most 100; items the answer's count when it has one, 1 for a single object, 0 on an error; outcome ok, tool_error (an isError result) or rpc_error (a JSON-RPC error, such as an unknown tool), and error whether it is not ok.
@@ -7149,6 +7169,7 @@ export interface operations {
                     /** Format: int64 */
                     owner_id?: number;
                     scope?: components["schemas"]["McpScopeWrite"];
+                    policy?: components["schemas"]["McpTokenPolicyWrite"];
                 };
             };
         };
@@ -7194,11 +7215,12 @@ export interface operations {
                 "application/json": {
                     name?: string;
                     scope?: components["schemas"]["McpScopeWrite"];
+                    policy?: components["schemas"]["McpTokenPolicyWrite"];
                 };
             };
         };
         responses: {
-            /** @description Renamed, or its scope set. */
+            /** @description Renamed, or its scope or policy set. */
             204: {
                 headers: {
                     [name: string]: unknown;
