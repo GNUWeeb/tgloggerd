@@ -1067,7 +1067,7 @@ describe each, with what differs from the Drogon pages.
     /api/bots[/{id}|/{id}/transfer]                 their bots
     POST /api/join-chat/preview, /api/join-chat/join
     POST /api/users/{id}/lookup-name
-    /api/mcp/groups[/{group_id}], /api/mcp/tokens[/{id}|/{id}/revoke|/{id}/transfer]
+    /api/mcp/groups[/{group_id}], /api/mcp/tokens[/{id}|/{id}/revoke|/{id}/transfer|/{id}/reads]
 
   - Each needs an ability of the request scope (Scope.Can): forward,
     join_chat, lookup_name, mcp (mcp_tokens for the tokens, each also
@@ -1195,6 +1195,10 @@ over HTTP is a few lines of the standard library.
     deletes records older than MCP_READ_LOG_DAYS every hour. A crash
     loses what is queued; a full queue drops records, counted in a
     warning; no answer waits for or depends on the write.
+    GET /api/mcp/tokens/{id}/reads pages a token's records, newest
+    first, for whoever manages the token (managedToken, the tokens
+    list's rule); a chat the viewer may not see (Scope.SeesChat) is
+    left out and counted, with what that call got (readJSON).
 
 ## Routing /mcp through nginx
 

@@ -15,6 +15,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"tgloggerd/webapi/internal/auth"
 )
 
 // The MCP read record (decisions/2026-12-21-mcp-read-log.md), on the
@@ -186,5 +189,167 @@ func TestMCPReadRecordOff(t *testing.T) {
 	var n int
 	if err := e.web.QueryRow("SELECT COUNT(*) FROM web_mcp_reads").Scan(&n); err != nil || n != 0 {
 		t.Fatalf("%d records, %v", n, err)
+	}
+}
+
+// getAs sends GET path as account uid of role ("" for no session) and
+// decodes the answer.
+func (e *mcpEnv) getAs(uid uint64, role, path string) (int, map[string]any, string) {
+	e.t.Helper()
+	signer := auth.NewSigner(testKey)
+	ck := &auth.Cookies{Signer: signer, Timeout: 3600, Secure: true}
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	if role != "" {
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookie,
+			Value: signer.EncodeSession(ck.NewSession(uid, role, role, 0))})
+	}
+	rec := httptest.NewRecorder()
+	e.h.ServeHTTP(rec, req)
+	var out map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	return rec.Code, out, rec.Body.String()
+}
+
+// The record through the API: a token's records, newest first and
+// paged, for whoever manages the token by the tokens list's rule.
+// Token 1 is given to researcher (5), a member filed in Default, which
+// gw_admin (3) administers; mod_kernel (6) is another member there.
+func TestMCPReadRecordAPI(t *testing.T) {
+	t.Parallel()
+	e, rl := readsEnv(t)
+	e.memberToken(mcpG2)
+	e.webExec("INSERT INTO web_member_abilities (web_user_id, ability) VALUES (6, 'mcp_tokens')")
+	for i, b := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"telegram_list_groups"}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"telegram_get_group",` +
+			`"arguments":{"group_id":-1002000000002}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"telegram_get_user"}}`,
+	} {
+		if rec := e.post(b); rec.Code != http.StatusOK {
+			t.Fatalf("call %d: %d %s", i, rec.Code, rec.Body)
+		}
+	}
+	if err := rl.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	type read struct {
+		ID       uint64  `json:"id"`
+		CalledAt string  `json:"called_at"`
+		OwnerID  *uint64 `json:"owner_id"`
+		Client   string  `json:"client"`
+		Tool     string  `json:"tool"`
+		ChatIDs  []int64 `json:"chat_ids"`
+		Hidden   int     `json:"hidden_chats"`
+		Items    *int    `json:"items"`
+		Outcome  *string `json:"outcome"`
+		Error    *bool   `json:"error"`
+		Duration *int64  `json:"duration_ms"`
+	}
+	type page struct {
+		TokenID uint64  `json:"token_id"`
+		Reads   []read  `json:"reads"`
+		Next    *uint64 `json:"next_before"`
+	}
+	get := func(uid uint64, role, q string) page {
+		t.Helper()
+		st, _, body := e.getAs(uid, role, "/api/mcp/tokens/1/reads"+q)
+		if st != http.StatusOK {
+			t.Fatalf("%s%s: %d %s", role, q, st, body)
+		}
+		if strings.Contains(body, mcpLive[len("tgmcp_"):]) {
+			t.Fatalf("the answer holds the token: %s", body)
+		}
+		var p page
+		if err := json.Unmarshal([]byte(body), &p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	describe := func(rs []read) string {
+		var out []string
+		for _, r := range rs {
+			owner := "none"
+			if r.OwnerID != nil {
+				owner = fmt.Sprint(*r.OwnerID)
+			}
+			got := "hidden"
+			if r.Items != nil && r.Outcome != nil && r.Error != nil && r.Duration != nil {
+				got = fmt.Sprintf("%d %s %v", *r.Items, *r.Outcome, *r.Error)
+			}
+			out = append(out, fmt.Sprintf("%s %s %s %v+%d %s", owner, r.Client, r.Tool,
+				r.ChatIDs, r.Hidden, got))
+		}
+		return strings.Join(out, "; ")
+	}
+
+	// The owner, the admin managing it and a superadmin see it all.
+	const want = "5 192.0.2.7 telegram_get_user []+0 0 tool_error true; " +
+		"5 192.0.2.7 telegram_get_group [-1002000000002]+0 1 ok false; " +
+		"5 192.0.2.7 telegram_list_groups []+0 1 ok false"
+	for _, v := range []struct {
+		uid  uint64
+		role string
+	}{{5, "member"}, {3, "admin"}, {1, "superadmin"}} {
+		p := get(v.uid, v.role, "")
+		if p.TokenID != 1 || describe(p.Reads) != want || p.Next != nil {
+			t.Errorf("%s: %d %s next %v\nwant %s", v.role, p.TokenID, describe(p.Reads), p.Next, want)
+		}
+		for _, r := range p.Reads {
+			if _, err := time.Parse(time.RFC3339, r.CalledAt); err != nil {
+				t.Errorf("called_at %q: %v", r.CalledAt, err)
+			}
+		}
+	}
+
+	// An admin managing the token that may not see a chat it named
+	// (sec_lead, 4, with Rust Belajar hidden) gets the record without
+	// that chat and without what the call got; the rest as they are.
+	e.webExec("INSERT INTO web_admin_hidden_groups (web_user_id, group_id) VALUES (4, ?)", mcpG2)
+	if got := describe(get(4, "admin", "").Reads); got != strings.Replace(want,
+		"[-1002000000002]+0 1 ok false", "[]+1 hidden", 1) {
+		t.Errorf("an admin with the group hidden: %s", got)
+	}
+	if got := describe(get(3, "admin", "").Reads); got != want {
+		t.Errorf("an admin seeing the group: %s", got)
+	}
+
+	// Paged by record id.
+	p1 := get(5, "member", "?limit=2")
+	if len(p1.Reads) != 2 || p1.Next == nil || *p1.Next != p1.Reads[1].ID {
+		t.Fatalf("first page %s next %v", describe(p1.Reads), p1.Next)
+	}
+	p2 := get(5, "member", fmt.Sprintf("?limit=2&before=%d", *p1.Next))
+	if describe(p2.Reads) != "5 192.0.2.7 telegram_list_groups []+0 1 ok false" || p2.Next != nil {
+		t.Fatalf("second page %s next %v", describe(p2.Reads), p2.Next)
+	}
+
+	// Anyone else: 404 as for an unknown token; bad parameters 400; no
+	// session 401.
+	for _, c := range []struct {
+		uid    uint64
+		role   string
+		path   string
+		status int
+	}{
+		{6, "member", "/api/mcp/tokens/1/reads", 404}, // holds mcp_tokens, does not manage it
+		{7, "member", "/api/mcp/tokens/1/reads", 401}, // disabled
+		{1, "superadmin", "/api/mcp/tokens/999/reads", 404},
+		{1, "superadmin", "/api/mcp/tokens/x/reads", 404},
+		{5, "member", "/api/mcp/tokens/1/reads?limit=0", 400},
+		{5, "member", "/api/mcp/tokens/1/reads?limit=201", 400},
+		{5, "member", "/api/mcp/tokens/1/reads?before=0", 400},
+		{5, "member", "/api/mcp/tokens/1/reads?before=x", 400},
+		{0, "", "/api/mcp/tokens/1/reads", 401},
+	} {
+		if st, _, body := e.getAs(c.uid, c.role, c.path); st != c.status {
+			t.Errorf("%s %s: %d %s, want %d", c.role, c.path, st, body, c.status)
+		}
+	}
+
+	// Without mcp_tokens the member's tokens are 404 to it too.
+	e.webExec("DELETE FROM web_member_abilities WHERE web_user_id = 5")
+	if st, _, _ := e.getAs(5, "member", "/api/mcp/tokens/1/reads"); st != 404 {
+		t.Errorf("a member without mcp_tokens: %d", st)
 	}
 }

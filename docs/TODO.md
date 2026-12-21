@@ -126,7 +126,6 @@ Accounts, roles and federations:
 The MCP server for machine readers: [../web/docs/mcp.md](../web/docs/mcp.md).
 
 - [`mcp-exposure-split`](todo/mcp-exposure-split.md): Split "readable over MCP" from "public on the web" for each exposed group.
-- [`mcp-read-log`](todo/mcp-read-log.md): Record each MCP tool call without its content.
 - [`mcp-token-policy`](todo/mcp-token-policy.md): Give each MCP token a tool allowlist and switches for file URLs and deleted messages.
 - [`mcp-reader-fields`](todo/mcp-reader-fields.md): Add sender_is_bot to message rows and a freshness date to the group list.
 - [`mcp-socket`](todo/mcp-socket.md): Serve /mcp alone on an optional Unix socket.

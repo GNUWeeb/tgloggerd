@@ -739,6 +739,7 @@ The Go service serves the administration as JSON operations
     PATCH  /api/mcp/tokens/{id}          {"name": "...", "scope": [...]}, either or both; 204
     POST   /api/mcp/tokens/{id}/revoke
     POST   /api/mcp/tokens/{id}/transfer {"owner_id": n}; 204
+    GET    /api/mcp/tokens/{id}/reads    ?before=<record id>&limit=1..200; the read record
 
 - Who, for the groups: viewers with the `mcp` ability (superadmins
   and admins); to anyone else they do not exist (404).
@@ -824,6 +825,22 @@ The Go service serves the administration as JSON operations
   [decision](../../docs/design/decisions/2026-11-22-mcp-scope-federation-options.md)),
   the exposed groups the viewer sees, and `private`, true for a
   superadmin.
+- Read record ([Read record](#read-record)): `GET
+  /api/mcp/tokens/{id}/reads` gives a token's records to whoever
+  manages the token, by the tokens list's rule (404 to anyone else, as
+  for an unknown token), a revoked token's too: `{token_id, reads,
+  next_before}`, newest first, `limit` records (default 50, at most
+  200), those before the record id `before`; `next_before` is the
+  `before` of the next page, null on the last. Each record is `{id,
+  called_at, owner_id, client, tool, chat_ids, hidden_chats, items,
+  outcome, error, duration_ms}`, the columns above, with `error` true
+  unless `outcome` is `ok`. A chat the viewer may not see (a group
+  hidden from an admin or not granted to a member, a private chat to
+  a viewer who sees none) is left out of `chat_ids` and counted in
+  `hidden_chats`, and that record's `items`, `outcome`, `error` and
+  `duration_ms` are null: next to the chat they would tell whether it
+  is there and how much of it the token reads, which the token list
+  keeps from such a viewer too (`hidden_from_viewer`).
 - Only groups the viewer may see are exposed, listed, counted or
   withdrawn; a hidden group is 404 like an unknown one
   (web-accounts.md section 4). Exposing a group twice is 409

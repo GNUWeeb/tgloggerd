@@ -24,12 +24,15 @@ host directory can be shared between the two.
   the setting, following the render-socket and x-mask-env patterns,
   so the default stack is unchanged.
 - Logs and the read record name the socket as the client address.
+  The record's client is clientIP(r) (web_mcp_reads.client, text of
+  up to 255 characters), so it is enough for the socket's handler to
+  put the socket's name where withClient puts the address; the table
+  needs no change.
 - The operator's steps (directory, owner, shared group, mode)
   documented without real paths, user names or ids.
 
 ## Depends on
 
-- mcp-read-log
 - mcp-reader-fields
 
 ## Done when

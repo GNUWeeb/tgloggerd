@@ -9,10 +9,14 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
+	"net/http"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"tgloggerd/webapi/internal/mcp"
+	"tgloggerd/webapi/internal/scope"
 	"tgloggerd/webapi/internal/webdb"
 )
 
@@ -155,4 +159,111 @@ func (l *MCPReadLog) prune(ctx context.Context) {
 			return
 		}
 	}
+}
+
+// The record's page size: mcpReadsPage by default, mcpReadsMax at
+// most.
+const (
+	mcpReadsPage = 50
+	mcpReadsMax  = 200
+)
+
+// mcpReadJSON is one record as the API gives it (McpRead). Items,
+// Outcome, Error and DurationMS are nil for a record that names a
+// chat the viewer may not see (HiddenChats counts those chats, left
+// out of ChatIDs).
+type mcpReadJSON struct {
+	ID          uint64  `json:"id"`
+	CalledAt    string  `json:"called_at"`
+	OwnerID     *uint64 `json:"owner_id"`
+	Client      string  `json:"client"`
+	Tool        string  `json:"tool"`
+	ChatIDs     []int64 `json:"chat_ids"`
+	HiddenChats int     `json:"hidden_chats"`
+	Items       *int    `json:"items"`
+	Outcome     *string `json:"outcome"`
+	Error       *bool   `json:"error"`
+	DurationMS  *int64  `json:"duration_ms"`
+}
+
+// readJSON is record x as viewer sc may see it. A token's manager may
+// not see every chat the token reads (an admin with hidden groups
+// managing a member's token): a chat it may not see is left out and
+// counted, and so is what the call got, since a count or an outcome
+// next to a chat id tells whether the chat is there and how much of
+// it the token reads (decisions/2026-11-22-mcp-scope-hidden-entries.md
+// keeps such a chat from the token list in the same way).
+func readJSON(sc scope.Scope, x webdb.MCPRead) mcpReadJSON {
+	j := mcpReadJSON{ID: x.ID, CalledAt: x.CalledAt.Format(time.RFC3339), Client: x.Client,
+		Tool: x.Tool, ChatIDs: []int64{}}
+	if x.OwnerID != 0 {
+		id := x.OwnerID
+		j.OwnerID = &id
+	}
+	for _, c := range x.ChatIDs {
+		if sc.SeesChat(c) {
+			j.ChatIDs = append(j.ChatIDs, c)
+		} else {
+			j.HiddenChats++
+		}
+	}
+	if j.HiddenChats == 0 {
+		items, outcome, ms := x.Items, x.Outcome, x.Duration.Milliseconds()
+		failed := outcome != string(mcp.OutcomeOK)
+		j.Items, j.Outcome, j.Error, j.DurationMS = &items, &outcome, &failed, &ms
+	}
+	return j
+}
+
+// getMcpTokenReads answers GET /api/mcp/tokens/{id}/reads: the token's
+// read record, newest first, for whoever manages the token (the tokens
+// list's rule); any other token is 404 like an unknown one. before
+// (a record id) pages back; next_before is the one to pass for the
+// page after, null on the last.
+func (s *Server) getMcpTokenReads(w http.ResponseWriter, r *http.Request) {
+	noStore(w)
+	sc, v, ok := adminActor(w, r, scope.MCPTokens)
+	if !ok {
+		return
+	}
+	t, ok := s.managedToken(w, r, sc)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	limit := mcpReadsPage
+	if x := q.Get("limit"); x != "" {
+		n, err := strconv.Atoi(x)
+		if err != nil || n < 1 || n > mcpReadsMax {
+			s.refuse(w, r, v, http.StatusBadRequest, "bad_request", "mcp.bad_reads_limit",
+				"max", strconv.Itoa(mcpReadsMax))
+			return
+		}
+		limit = n
+	}
+	var before uint64
+	if x := q.Get("before"); x != "" {
+		n, err := strconv.ParseUint(x, 10, 64)
+		if err != nil || n == 0 {
+			s.refuse(w, r, v, http.StatusBadRequest, "bad_request", "mcp.bad_reads_before")
+			return
+		}
+		before = n
+	}
+	// One more than asked tells whether a page follows.
+	rs, err := webdb.MCPReads(r.Context(), s.app, t.ID, before, limit+1)
+	if err != nil {
+		s.internalError(w, "mcp reads", err)
+		return
+	}
+	var next *uint64
+	if len(rs) > limit {
+		rs = rs[:limit]
+		next = &rs[limit-1].ID
+	}
+	out := make([]mcpReadJSON, 0, len(rs))
+	for _, x := range rs {
+		out = append(out, readJSON(sc, x))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"token_id": t.ID, "reads": out, "next_before": next})
 }

@@ -59,6 +59,27 @@ lives; the rest was decided with the item.
   header. The record is written from what `callTool` got and answered,
   in one place (`internal/mcp/callrecord.go`), not by each tool.
 
+## Who sees it
+
+- `GET /api/mcp/tokens/{id}/reads`, newest first, paged by record id:
+  whoever manages the token by the tokens list's rule (its owner, an
+  admin for the members it manages, every superadmin;
+  2026-11-20-mcp-tokens-to-superadmin.md); 404 to anyone else, as for
+  an unknown token. A revoked token's record stays readable.
+- A token's manager may not see every chat the token reads: an admin
+  with hidden groups manages its members' tokens, and their grants
+  may include those groups. As the token list does for such a scope
+  entry (2026-11-22-mcp-scope-hidden-entries.md), the API leaves such
+  a chat out of `chat_ids`, counts it in `hidden_chats`, and nulls the
+  record's `items`, `outcome`, `error` and `duration_ms`: next to the
+  chat id they would tell whether the chat is there and how much of
+  it the token reads. Superadmins see every record in full.
+- Calls that name no chat (`telegram_list_groups`, a search across
+  every readable group) keep their counts for every manager, though
+  the rows counted may come from a group hidden from the viewer. The
+  count is an aggregate over the token's reach and names no group.
+- No UI page yet; the API is the contract.
+
 ## How it is written, kept and lost
 
 - A call only queues its record; a writer of its own writes the queue

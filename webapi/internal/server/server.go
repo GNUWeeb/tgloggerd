@@ -396,6 +396,7 @@ func (s *Server) routes() []route {
 		{"PATCH /api/mcp/tokens/{id}", s.RequireSession(s.renameMcpToken)},
 		{"POST /api/mcp/tokens/{id}/revoke", s.RequireSession(s.revokeMcpToken)},
 		{"POST /api/mcp/tokens/{id}/transfer", s.RequireSession(s.transferMcpToken)},
+		{"GET /api/mcp/tokens/{id}/reads", s.RequireSession(s.getMcpTokenReads)},
 		{"POST /mcp", s.postMCP},
 		{"GET /mcp", s.getMCP},
 		{"DELETE /mcp", s.deleteMCP},
