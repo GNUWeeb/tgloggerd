@@ -204,6 +204,15 @@ type Server struct {
 // New returns the service's handler: the routes wrapped in request
 // logging.
 func New(d Deps) http.Handler {
+	h, _ := NewHandlers(d)
+	return h
+}
+
+// NewHandlers returns New's handler and, when d.MCP.Socket names a
+// Unix socket, the handler for it, which serves /mcp alone
+// (mcpSocketHandler); nil otherwise. The two share one Server, so
+// /mcp's slots (MCP_THREADS) and read record are the same on both.
+func NewHandlers(d Deps) (web, mcpSocket http.Handler) {
 	s := &Server{
 		log:         d.Log,
 		ro:          d.RO,
@@ -313,7 +322,11 @@ func New(d Deps) http.Handler {
 	}
 	s.registerPages(mux)
 
-	return s.withClient(s.logRequests(withCounts(d.Counts, apiCORS(mux))))
+	web = s.withClient(s.logRequests(withCounts(d.Counts, apiCORS(mux))))
+	if d.MCP.Socket != "" {
+		mcpSocket = s.mcpSocketHandler(d.MCP.Socket, d.Counts)
+	}
+	return web, mcpSocket
 }
 
 // route is one entry of the route table.

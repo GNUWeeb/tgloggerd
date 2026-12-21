@@ -69,6 +69,8 @@ type mcpEnv struct {
 	h   http.Handler
 	lg  *testdb.DB
 	web *testdb.DB
+	// sock is the Unix socket's handler, when MCPConfig.Socket is set.
+	sock http.Handler
 }
 
 func newMCPEnv(t *testing.T, cfg MCPConfig, opts ...func(*Deps)) *mcpEnv {
@@ -92,8 +94,8 @@ func newMCPEnv(t *testing.T, cfg MCPConfig, opts ...func(*Deps)) *mcpEnv {
 	for _, o := range opts {
 		o(&d)
 	}
-	h := New(d)
-	return &mcpEnv{t: t, h: h, lg: lg, web: web}
+	h, sock := NewHandlers(d)
+	return &mcpEnv{t: t, h: h, sock: sock, lg: lg, web: web}
 }
 
 func (e *mcpEnv) do(c mcpCase) *httptest.ResponseRecorder {
