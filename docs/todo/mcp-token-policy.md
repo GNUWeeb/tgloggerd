@@ -33,7 +33,7 @@ its own good behaviour.
 
 ## Depends on
 
-- mcp-exposure-split
+Nothing.
 
 ## Done when
 
