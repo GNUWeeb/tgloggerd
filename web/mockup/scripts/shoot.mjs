@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Screenshot mockup pages in light and dark, at desktop and phone width,
 // and report page errors and horizontal overflow.
 //

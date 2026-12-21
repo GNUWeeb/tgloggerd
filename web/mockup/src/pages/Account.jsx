@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Settings and the sign-in page.
 import { useState } from 'react';
 import { CircleCheck, LogIn, ShieldCheck, LogOut, Monitor, Smartphone, PinOff, Bookmark, Trash2, Mail, MailCheck, Bell, KeyRound, TriangleAlert, ArrowLeft } from 'lucide-react';

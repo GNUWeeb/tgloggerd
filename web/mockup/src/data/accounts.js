@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Web accounts: roles, federations, admin restrictions, member grants.
 // Synthetic. Follows docs/design/web-accounts.md.
 import { groups } from './groups.js';

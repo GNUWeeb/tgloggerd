@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // What a sample account may see and do: the request scope of
 // docs/design/web-accounts.md section 8, as the mockup and the app's
 // stand-in fixtures model it. Plain data and functions, no React, so

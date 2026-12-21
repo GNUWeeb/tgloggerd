@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Telegram-like chat view, inside the console shell (or standalone for
 // the public, signed-out view of an MCP-exposed group).
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';

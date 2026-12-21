@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Form parts for the admin pages: modal, switch, chat picker.
 import { useEffect, useState } from 'react';
 import { X, Search, Check } from 'lucide-react';

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 import { Users, UsersRound, MessagesSquare, MessageCircle, FileText, Activity, HardDrive, ArrowLeftRight, Bot, Trash2, ArrowRight } from 'lucide-react';
 import { Link } from '../router.jsx';
 import Shell from '../ui/Shell.jsx';

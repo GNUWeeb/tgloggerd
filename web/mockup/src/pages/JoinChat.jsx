@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Integrations > Join chat: make the logging account join a group by
 // invite link or username, and file it into federations on the way.
 import { useState } from 'react';
