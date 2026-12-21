@@ -95,7 +95,52 @@ func newMCPEnv(t *testing.T, cfg MCPConfig, opts ...func(*Deps)) *mcpEnv {
 		o(&d)
 	}
 	h, sock := NewHandlers(d)
-	return &mcpEnv{t: t, h: h, sock: sock, lg: lg, web: web}
+	e := &mcpEnv{t: t, h: h, sock: sock, lg: lg, web: web}
+	e.analyzeMessages()
+	return e
+}
+
+// analyzeMessages stores the message tables' statistics as they are
+// with the fixtures. A full-text score counts the table's rows by them,
+// and MySQL refreshes them in the background, late on a server busy
+// with other tests. A table closed and opened again before that reads
+// the ones from its creation, no rows: every score is then the same,
+// and the relevance order another one.
+func (e *mcpEnv) analyzeMessages() {
+	e.t.Helper()
+	e.lgExec("ANALYZE TABLE telegram_group_messages, telegram_private_messages")
+}
+
+// The relevance order depends on the table's stored statistics, and
+// analyzeMessages makes it the right one, the table opened again too.
+func TestMCPRelevanceStatistics(t *testing.T) {
+	t.Parallel()
+	e := newMCPEnv(t, MCPConfig{})
+	order := func() string {
+		r := sc(e.call("telegram_search_messages", map[string]any{"fields": []any{"message_id"},
+			"filter": map[string]any{"field": "text", "op": "match", "value": "kernel"}}))
+		var ids []int64
+		for _, m := range r["messages"].([]any) {
+			ids = append(ids, int64(m.(map[string]any)["message_id"].(float64))>>20)
+		}
+		return fmt.Sprint(ids)
+	}
+	const want = "[101 110 203 113 111 109 104 103 102]"
+	if got := order(); got != want {
+		t.Errorf("order %s, want %s", got, want)
+	}
+	// The statistics of the table's creation, read as it opens again.
+	e.lgExec("UPDATE mysql.innodb_table_stats SET n_rows = 0 " +
+		"WHERE database_name = DATABASE() AND table_name = 'telegram_group_messages'")
+	e.lgExec("FLUSH TABLE telegram_group_messages")
+	if got := order(); got == want {
+		t.Error("the order no longer depends on the statistics; analyzeMessages can go")
+	}
+	e.analyzeMessages()
+	e.lgExec("FLUSH TABLE telegram_group_messages")
+	if got := order(); got != want {
+		t.Errorf("order after analyzeMessages %s, want %s", got, want)
+	}
 }
 
 func (e *mcpEnv) do(c mcpCase) *httptest.ResponseRecorder {
