@@ -87,25 +87,23 @@ Not this project's file to fix.
 Closed: the Drogon web and the MariaDB Connector/C submodule were
 removed; nothing links the file any more.
 
-## 4. 97 first-party files carry no SPDX tag — hygiene, deliberately deferred
+## 4. First-party files carried no SPDX tag — closed: tagged
 
-Every SQL migration (54), every HTML template (20), both `CMakeLists.txt`, the
-`Dockerfile`, `docker-compose.yml`, `run.sh`, `web/cmake/FindMySQL.cmake`, the
-top-level `README`, `web/README.web`, and `web/docs/*.md`. **[verified]** — the
-count comes from testing every tracked non-submodule, non-vendored file for the
-string.
-
-`LICENSE` covers the whole work, so these are licensed; they are just not
-labelled. Two reasons that still matters: the templates and migrations are
-substantial first-party expression, and the project's stated theory is that the
-per-file tag is what travels when a file is lifted out.
+When this was written, 97 first-party files had no tag, the migrations and the
+Drogon web's templates most of all; by 2026-12-22, with the React application and
+its mockup, the count was about 640. `LICENSE` covers the whole work, so they were
+licensed, but not labelled, and the per-file tag is what travels when a file is
+lifted out.
 
 It was left out of the relicense deliberately. Flipping an existing tag and
 adding a grant where none was recorded are different acts, and only the first was
-what got acked.
+what got acked. The project owner decided the second on 2026-12-20.
 
-Closing it: three mechanical commits — `-- SPDX-License-Identifier:` for SQL,
-`<!-- ... -->` for HTML, `#` for the build and shell files.
+Closed: every tracked first-party file that can hold a comment carries
+`SPDX-License-Identifier: GPL-2.0-or-later`. **[verified]** The rest cannot, or need
+none: JSON (each `package.json` says it in its `license` field), the licence texts,
+MySQL's public key, and the generated `go.sum` and `schema.d.ts` (made from
+`webapi/openapi.yaml`, which has the tag).
 
 ## 5. Corresponding Source is not assembled anywhere — becomes live on first binary release
 
