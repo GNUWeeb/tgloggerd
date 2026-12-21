@@ -17,7 +17,7 @@
 #
 # Usage:
 #   scripts/mcp_acceptance.py --url http://10.0.88.7:8081/mcp --token tgmcp_... \
-#                             --group -1001483770714
+#                             --group -1009999999999
 #
 # Exits non-zero if any test fails. Read-only: it never writes to the archive.
 

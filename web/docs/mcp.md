@@ -327,8 +327,8 @@ Groups nest, so `(A OR B) AND NOT C` is expressible — which the flat grammar b
 ```json
 {"and": [
   {"field": "text", "op": "match", "value": "kernel panic"},
-  {"or": [{"field": "group_id", "op": "=", "value": -1001483770714},
-          {"field": "group_id", "op": "=", "value": -1001062351210}]},
+  {"or": [{"field": "group_id", "op": "=", "value": -1009999999999},
+          {"field": "group_id", "op": "=", "value": -1009999999998}]},
   {"not": {"field": "content_type", "op": "=", "value": "photo"}},
   {"field": "date", "op": "between", "value": ["2026-01-01", "2026-06-30"]}
 ]}
@@ -590,12 +590,12 @@ edited message. On this archive that is roughly sixty calls. It is now two:
 // 1. what changed, and which of those actually have a recoverable revision
 {"filter": {"field": "edit_date", "op": "between",
             "value": ["2026-08-17", "2026-08-25"]},
- "group_id": -1001483770714, "order_by": "edit_date", "limit": 200,
+ "group_id": -1009999999999, "order_by": "edit_date", "limit": 200,
  "fields": ["message_id", "sender_username", "edit_date", "previous_version_count"],
  "include_media": false, "compact": true}
 
 // 2. the revisions themselves, for as many as 100 messages at once
-{"group_id": -1001483770714, "message_ids": [1314576, 1314540, ...],
+{"group_id": -1009999999999, "message_ids": [123456700000, 123455600000, ...],
  "include_history": true}
 ```
 
@@ -1187,7 +1187,7 @@ No grants beyond those in `migrations/000022` and `web/migrations/000003` are ne
 ## Trying it
 
 ```bash
-curl -s -X POST http://10.0.88.7:8081/mcp \
+curl -s -X POST https://logger.example.org/mcp \
   -H 'Authorization: Bearer tgmcp_…' \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \

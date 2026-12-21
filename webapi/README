@@ -1190,8 +1190,9 @@ over HTTP is a few lines of the standard library.
     word); a test checks their sizes.
   - At most MCP_THREADS tool calls run at once; the rest wait for a
     turn, so slow queries hold at most that many connections of the
-    read-only pool. Every statement carries the 5-second
-    MAX_EXECUTION_TIME of the Drogon code.
+    read-only pool. The statements that search or scan messages carry
+    the 5-second MAX_EXECUTION_TIME of the Drogon code; short lookups by
+    a key (a group's first and last message, a name, the token) do not.
   - MCP_LOG_REQUESTS=1 logs the shape of each request (whether a
     credential came, never its value; Origin, MCP-Protocol-Version,
     User-Agent) as an "mcp-trace" line. The request log line never has
