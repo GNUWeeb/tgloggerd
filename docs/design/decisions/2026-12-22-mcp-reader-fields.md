@@ -57,3 +57,28 @@ needs from the message rows and the group list.
   messages, as before.
 - Private chats in `private_chats` get no date: the item is about
   groups, and only `private.go` may name their table.
+
+## The reading contract
+
+`web/docs/mcp.md`, "Reading a chat's history (stable use)", is the
+contract: one `tools/call` of `telegram_search_messages` per page, with
+no `initialize` before it, its filter, ordering, fields and answer
+shape, the freshness call, and the errors. What it names is kept
+working; changing it is a breaking change. A test sends those calls
+with a token set up as it says (`TestMCPReaderContract`).
+
+Written against what the code does, which differs from the first
+draft of the contract in three places; the code was not changed:
+
+- `text` is a full-text field whose only operator is `match` (MySQL
+  boolean mode), not `contains`. A literal phrase is written in double
+  quotes; words shorter than 3 characters are ignored; a value takes
+  at most 10 terms and 2 wildcards. `contains` on `text` is an
+  `isError` result.
+- The media's file name is the key `filename`, present only when the
+  archive knows one (photos usually have none), next to `file_id`,
+  `type`, `size`, `extension` and `stored`.
+- `limit` goes up to 200 on the server; 50 is what the reader asks for.
+
+`order_by` must be given: a `match` without it orders by relevance,
+which has no cursor and is not newest first.
