@@ -1,11 +1,12 @@
 // Integrations > MCP: the exposure allowlist and the access tokens
-// (web/docs/mcp.md). Exposing a group also publishes its chat on the web.
+// (web/docs/mcp.md). An exposed group is readable over MCP, public on
+// the web (its chat readable without signing in), or both.
 import { useState } from 'react';
 import { ArrowRight, ArrowRightLeft, Check, Copy, Globe, KeyRound, ListFilter, Pencil, Plus, ShieldAlert, Trash2, TriangleAlert } from 'lucide-react';
 import Shell from '../ui/Shell.tsx';
 import { Link, useNav } from '../nav.tsx';
 import { Avatar, Btn, Card, PageHead, Pill } from '../ui/primitives.tsx';
-import { ChatPicker, Field, NO_FILL, type PickItem } from '../ui/forms.tsx';
+import { ChatPicker, Field, NO_FILL, Switch, type PickItem } from '../ui/forms.tsx';
 import { GroupCell } from '../ui/bits.tsx';
 import { Modal } from '../ui/Modal.tsx';
 import { ApiError, api, ok } from '../api/client.ts';
@@ -76,12 +77,21 @@ const saveNote = (id: number, note: string) => ok(api.PATCH('/api/mcp/groups/{gr
 	throw x instanceof ApiError && x.status === 404 ? new ApiError(404, x.code, 'This group is no longer exposed. Reload the page to see the current list.') : x;
 });
 
+type Exposure = { mcp_readable: boolean; web_public: boolean };
+
+// One property of an exposed group, turned on or off in place. The
+// last one on cannot be turned off: that is removing the group.
+const setExposure = (id: number, x: Partial<Exposure>) => ok(api.PATCH('/api/mcp/groups/{group_id}', { params: { path: { group_id: id } }, body: x }));
+
 function McpGroups({ page }: { page: PageData<McpGroupsProps> }) {
 	const { navigate } = useNav();
 	const v = page.viewer;
 	const [adding, setAdding] = useState(false);
 	const [pick, setPick] = useState<PickItem | null>(null);
 	const [note, setNote] = useState('');
+	// The new group's properties: both, unless one is turned off.
+	const [mcp, setMcp] = useState(true);
+	const [web, setWeb] = useState(true);
 	const [err, setErr] = useState('');
 	// The row whose note is being edited, and the draft.
 	const [editing, setEditing] = useState<McpGroupsProps['groups'][number] | null>(null);
@@ -91,18 +101,22 @@ function McpGroups({ page }: { page: PageData<McpGroupsProps> }) {
 	const act = async (fn: () => Promise<unknown>) => { setErr(''); try { await fn(); setAdding(false); setEditing(null); refresh(); } catch (x) { setErr(errText(x)); } };
 	return (
 		<Shell crumbs={[['MCP', '/mcp-admin'], ['Exposed groups', null]]}>
-			<PageHead title="Exposed groups" sub="Only these groups can be read through MCP. Everything else in the archive stays private."
+			<PageHead title="Exposed groups" sub="Only these groups can be read through MCP or without signing in. Everything else in the archive stays private."
 				actions={<Btn primary icon={Plus} onClick={() => setAdding(true)}>Expose a group</Btn>} />
-			<div className="a-banner warn"><ShieldAlert size={15} /><span><b>Exposing a group also publishes its chat on the web.</b> Anyone can read its history and files at /groups/&lt;id&gt;/chat without signing in.</span></div>
+			<div className="a-banner warn"><ShieldAlert size={15} /><span><b>A group public on the web is published.</b> Anyone can read its history and files at /groups/&lt;id&gt;/chat without signing in. A group readable over MCP only is not.</span></div>
 			{err && !adding && !editing && <div className="a-banner warn" role="alert"><TriangleAlert size={15} /><span>{err}</span></div>}
 			<div className="a-card a-tablecard">
 				<div className="a-tablescroll">
 					<table className="a-table">
-						<thead><tr><th>Group</th><th className="r">Messages</th><th>Public on Telegram</th><th>Note</th><th>Added</th><th /></tr></thead>
+						<thead><tr><th>Group</th><th className="r">Messages</th><th>MCP</th><th>Web</th><th>Public on Telegram</th><th>Note</th><th>Added</th><th /></tr></thead>
 						<tbody>{page.props.groups.map((e) => (
 							<tr key={e.group.id}>
 								<td><GroupCell g={e.group} /></td>
 								<td className="r num">{fmt(e.group.msg_count)}</td>
+								<td><Switch label={<span className="a-sr">Readable over MCP</span>} checked={e.mcp_readable} disabled={e.mcp_readable && !e.web_public}
+									onChange={(on) => void act(() => setExposure(e.group.id, { mcp_readable: on }))} /></td>
+								<td><Switch label={<span className="a-sr">Public on the web</span>} checked={e.web_public} disabled={e.web_public && !e.mcp_readable}
+									onChange={(on) => void act(() => setExposure(e.group.id, { web_public: on }))} /></td>
 								<td>{e.public_now ? <Pill tone="ok">public</Pill> : <Pill tone="danger"><TriangleAlert size={11} />no longer public</Pill>}</td>
 								<td className="a-muted a-clip">{e.note}</td>
 								<td title={e.added}>{ago(e.added, v)}</td>
@@ -113,14 +127,17 @@ function McpGroups({ page }: { page: PageData<McpGroupsProps> }) {
 				</div>
 				{!page.props.groups.length && <div className="a-empty">Nothing is exposed.</div>}
 			</div>
-			<p className="a-muted a-foot"><b>Public on Telegram</b> says whether the group still has a public username. A group that went private stays exposed until it is removed here.</p>
+			<p className="a-muted a-foot"><b>MCP</b>: MCP tokens can read the group. <b>Web</b>: its chat is public on the web, readable without signing in. A group keeps at least one of the two; remove it to take both away. <b>Public on Telegram</b> says whether the group still has a public username. A group that went private stays exposed until it is removed here.</p>
 			{adding && (
 				<Modal title="Expose a group" onClose={() => setAdding(false)}
-					footer={<><span className="a-grow" /><Btn ghost onClick={() => setAdding(false)}>Cancel</Btn><Btn primary disabled={!pick} onClick={() => void act(() => ok(api.POST('/api/mcp/groups', { body: { group_id: pick!.id, note } })))}>Expose</Btn></>}>
+					footer={<><span className="a-grow" /><Btn ghost onClick={() => setAdding(false)}>Cancel</Btn><Btn primary disabled={!pick || (!mcp && !web)} onClick={() => void act(() => ok(api.POST('/api/mcp/groups', { body: { group_id: pick!.id, note, mcp_readable: mcp, web_public: web } })))}>Expose</Btn></>}>
 					{err && <div className="a-banner warn" role="alert"><TriangleAlert size={15} /><span>{err}</span></div>}
 					<Field label="Group" hint="Busiest groups first. Groups already exposed are not listed."><ChatPicker value={pick} onChange={setPick} search={{ kind: 'group' }} exclude={exposed} placeholder="Search groups and channels" /></Field>
 					<Field label="Note" hint="Why it is exposed, for whoever reviews this later."><input value={note} onChange={(e) => setNote(e.target.value)} maxLength={255} /></Field>
-					<div className="a-banner warn"><ShieldAlert size={15} /><span>Its whole history becomes readable on the web without signing in.</span></div>
+					<Switch label="Readable over MCP" checked={mcp} onChange={setMcp} />
+					<Switch label="Public on the web, without signing in" checked={web} onChange={setWeb} />
+					{web && <div className="a-banner warn"><ShieldAlert size={15} /><span>Its whole history becomes readable on the web without signing in.</span></div>}
+					{!mcp && !web && <p className="a-muted sm">Choose at least one.</p>}
 				</Modal>
 			)}
 			{editing && (
