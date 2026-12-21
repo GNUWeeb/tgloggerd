@@ -6,8 +6,7 @@ groups an administrator has explicitly exposed.
 
 The Go service serves it (`webapi/internal/mcp`, transport in
 `webapi/internal/server/mcp.go`). It is the port of the retired Drogon web's endpoint, which
-was built on [`src/gwmcp`](../../src/gwmcp/README.md), a self-contained library with no
-tgloggerd dependency, and it answers as that endpoint did, byte for byte: its tests replay a
+was built on gwmcp, a C++ library since removed from the tree, and it answers as that endpoint did, byte for byte: its tests replay a
 set of requests against the Drogon web's captured answers (`webapi/README`, MCP). This
 document covers the HTTP transport, authentication, the filter grammar, and the tools. One
 difference: the Go service authorises a token by its owner, the Drogon web did by its

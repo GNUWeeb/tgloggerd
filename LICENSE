@@ -154,11 +154,11 @@ this license.  Publishing a built binary or an image that contains one is a
 different act, and the paragraphs above are what govern it.
 
 
-Separable sub-projects
-----------------------
+Separable sub-project
+---------------------
 
-src/gwdiscord and src/gwmcp are self-contained libraries that happen to live
-in this repository.  Both were GPL-2.0-or-later before the rest of the tree
-was, both name a single copyright holder rather than two, and each carries
-its own copies of the license texts so that lifting the directory out takes
-its terms with it.
+src/gwdiscord is a self-contained library that happens to live in this
+repository.  It was GPL-2.0-or-later before the rest of the tree was, it
+names a single copyright holder rather than two, and it carries its own
+copies of the license texts so that lifting the directory out takes its
+terms with it.
