@@ -243,6 +243,12 @@ var rowFields = []string{
 // private chats, an error naming the fields included, stays as it was.
 const outgoingField = "is_outgoing"
 
+// botField is whether the row's sender is a bot account. It is emitted
+// only when "fields" names it, never in a full row, and like
+// outgoingField it is left out of rowFields, so every answer that does
+// not ask for it, an error naming the fields included, stays as it was.
+const botField = "sender_is_bot"
+
 // rowOpts is how much of a row to emit; each control defaults to the
 // full row.
 type rowOpts struct {
@@ -251,6 +257,17 @@ type rowOpts struct {
 	includeMedia bool
 	compact      bool // drop false and empty fields, hoist the group
 	hoistGroup   bool // the caller named one group
+}
+
+// names is whether "fields" names k: for the keys a full row leaves
+// out.
+func (o *rowOpts) names(k string) bool {
+	for _, f := range o.fields {
+		if f == k {
+			return true
+		}
+	}
+	return false
 }
 
 func (o *rowOpts) wants(k string) bool {
@@ -277,7 +294,7 @@ func parseRowOpts(args map[string]any) (rowOpts, error) {
 			if !ok {
 				return o, toolErr(`"fields" must contain strings`)
 			}
-			known := k == outgoingField
+			known := k == outgoingField || k == botField
 			for _, f := range rowFields {
 				if f == k {
 					known = true
@@ -436,6 +453,11 @@ func (t *telegram) messageRow(ctx context.Context, r row, o *rowOpts) map[string
 	}
 	if o.wants("sender_user_id") {
 		j["sender_user_id"] = r.i64("sender_user_id")
+	}
+	if o.names(botField) {
+		if bot := r.i64("sender_is_bot") != 0; !o.compact || bot {
+			j[botField] = bot
+		}
 	}
 	if o.wants("sender_name") {
 		if v := r.str("sender_name"); !o.compact || v != "" {

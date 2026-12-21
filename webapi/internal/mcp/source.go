@@ -48,6 +48,7 @@ func newSource(s msgSource) *msgSource {
 		"m.edit_date, " +
 		s.chatTitle + " AS group_title, " +
 		s.senderName + " AS sender_name, " +
+		"(su.type <=> 'bot') AS sender_is_bot, " +
 		"(SELECT x.username FROM telegram_user_usernames x " +
 		"  WHERE x.user_id = " + s.sender + " AND x.kind = 'active' " +
 		"  ORDER BY x.position LIMIT 1) AS sender_username, " +

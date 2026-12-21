@@ -121,7 +121,9 @@ func addRowShapeProps(props map[string]any) {
 			"text, is_forwarded, is_channel_post, reply_to_message_id, " +
 			"is_edited, is_deleted, edit_date, deleted_at, " +
 			"previous_version_count, history_available_via, media, " +
-			"link_preview. " +
+			"link_preview, sender_is_bot. " +
+			"sender_is_bot (whether the sender is a bot account) is " +
+			"returned only when named here. " +
 			"reply_to_message_id is a message of the same chat; a reply " +
 			"to another chat carries reply_is_cross_chat: true instead. " +
 			"message_id is always included -- it is the handle every " +

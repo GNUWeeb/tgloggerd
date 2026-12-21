@@ -364,6 +364,11 @@ noise can be excluded without first discovering any bot's id:
 `text_length` compares the character count, for skipping megaposts during a scan
 (`{"field": "text_length", "op": "<", "value": 500}`).
 
+`sender_is_bot` is also a message row key, returned only when `fields` names it (a full
+row and every other projection leave it out, so their answers are as before): `true` for
+a bot's message, `false` for a person's and for a message without a sender, such as a
+channel post. `compact` drops it when `false`.
+
 ## Tools
 
 | Tool | Notes |
