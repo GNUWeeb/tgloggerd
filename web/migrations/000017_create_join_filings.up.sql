@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Held filings of joined groups (join-chat-federations): whoever joins
 -- a chat from the Join chat page picks the federations the group goes
 -- into. When the chat must first approve the join (a request sent, a

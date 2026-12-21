@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Files table: a content-addressed store of every file (media) that
 -- tgloggerd observes being sent or received through the Telegram client.
 --

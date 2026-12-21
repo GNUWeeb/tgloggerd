@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Let a link preview's URL be as long as a message allows.
 --
 -- url and display_url were VARCHAR(2048), but a message can carry 4096

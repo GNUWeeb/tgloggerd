@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Name, title and phone history rows hold the value from their time on.
 --
 -- Until now telegram_user_hist_name, telegram_group_hist_title and

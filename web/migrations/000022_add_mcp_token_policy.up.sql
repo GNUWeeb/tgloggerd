@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- A policy for each MCP token (docs/todo/mcp-token-policy.md,
 -- decisions/2026-12-21-mcp-token-policy.md): which tools it may call,
 -- whether its answers may carry file URLs, and whether it sees deleted

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Discord webhook integrations: forward every new message in a given Telegram
 -- chat to a Discord channel via that channel's incoming webhook.
 --

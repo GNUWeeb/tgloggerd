@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Compare bot tokens as bytes, not as text.
 --
 -- telegram_bots.token inherited the table's utf8mb4_0900_ai_ci collation, under

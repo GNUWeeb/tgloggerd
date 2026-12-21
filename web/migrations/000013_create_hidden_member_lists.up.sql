@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Hidden member lists (the group members work): a superadmin can hide
 -- a channel's member list, which the web then lists for superadmins
 -- only; everyone else who sees the channel gets its member count and

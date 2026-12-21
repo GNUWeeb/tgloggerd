@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Group-chat messages: basic groups, supergroups and channels. Mirrors
 -- the private_messages tables, but chat_id references groups.id and the
 -- sender may be either a user (sender_user_id) or a chat/channel

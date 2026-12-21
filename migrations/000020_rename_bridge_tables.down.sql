@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Revert to the single-platform names (see the .up migration). As there, the
 -- web user's grant on the integrations table does not follow the rename and
 -- must be re-issued as root:

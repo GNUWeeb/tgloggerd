@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Drops the link from a generated still to its video. The stills' rows
 -- stay (they are ordinary thumbnails then), as do their message links.
 -- One statement each, so that none rebuilds the table: dropping the

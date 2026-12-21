@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- The federation of each forwarding configuration (docs/design/
 -- web-accounts.md section 6): chosen when it is created, among the
 -- federations holding its chat, and deciding which admins may give it

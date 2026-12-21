@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- What a link preview card loses today (docs/design/message-types.md
 -- section 4.8): the formatting of its description, whether its media is
 -- shown above the description, and whether opening the link skips the

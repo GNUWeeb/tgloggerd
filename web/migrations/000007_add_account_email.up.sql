@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Verified email addresses, one-time links and known devices
 -- (docs/design/web-accounts.md section 8).
 --

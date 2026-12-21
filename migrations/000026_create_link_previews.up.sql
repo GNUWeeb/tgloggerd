@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Link previews: the card Telegram renders under a message containing a URL.
 --
 -- These are resolved by TELEGRAM'S SERVERS, not by the client and not by us.

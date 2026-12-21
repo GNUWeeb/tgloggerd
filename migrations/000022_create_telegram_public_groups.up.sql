@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- The allowlist of Telegram groups that may be exposed outside the web UI.
 --
 -- Everything the web UI shows is behind a login, so it has never needed a

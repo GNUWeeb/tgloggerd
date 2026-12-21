@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Per-account session epoch. It is embedded in every issued session cookie and
 -- checked against this column on every authenticated request. Bumping it (done
 -- on a password change) invalidates all previously issued cookies -- i.e. signs

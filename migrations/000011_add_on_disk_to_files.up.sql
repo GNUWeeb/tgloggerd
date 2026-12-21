@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Storage is capped (TG_MAX_STORE_FILE_SIZE): files at or above the cap are
 -- still recorded, but their bytes are not kept in the store. `on_disk` marks
 -- whether the content is present: TRUE = stored under TG_STORAGE_DIR, FALSE =

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Index (chat_id, date, sender_user_id) on the message tables.
 --
 -- Every "one group, one time window" question currently falls off a cliff.

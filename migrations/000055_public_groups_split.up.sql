@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Two properties for each exposed group, where the row alone used to
 -- decide both (docs/design/decisions/2026-12-21-mcp-exposure-split.md):
 --

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Re-key the edit history from "when this version ended" to "when it began".
 --
 -- A row in telegram_*_message_edits is a superseded version of a message, and

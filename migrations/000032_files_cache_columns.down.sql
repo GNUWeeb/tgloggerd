@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Refuse to go down while any row has no sha256: NOT NULL cannot be restored
 -- over them, and dropping or inventing digests would lose data. The check
 -- constraint is evaluated against every existing row, so this statement fails

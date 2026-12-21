@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Every MCP token becomes owned by the first superadmin, the account
 -- named `superadmin` (docs/design/decisions/2026-11-20-mcp-tokens-to-superadmin.md,
 -- superseding 2026-11-18-mcp-token-owners.md, which left each token

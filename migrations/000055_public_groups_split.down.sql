@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Drops the two properties; every remaining row means both again, as
 -- before 000055. A group that has only one of them is withdrawn
 -- first, rather than gaining the other: a group readable over MCP

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Telegram communities (docs/design/message-types.md section 4.13). A
 -- community groups supergroups, channels and bot chats; the service
 -- lines chat_join_from_community and chat_added_to_community keep only
