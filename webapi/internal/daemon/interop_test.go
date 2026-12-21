@@ -21,8 +21,8 @@ import (
 )
 
 // The "daemon" cases of ../auth/testdata/drogon.json are calls the
-// Drogon web's client (web/src/daemon/Api.cpp) made to a scripted
-// server: the request it sent, the raw answer it got and the Reply it
+// retired Drogon web's client of the daemon's API made to a scripted
+// server, captured before it was removed: the request it sent, the raw answer it got and the Reply it
 // made of it. Each case is replayed here: the same answer must give
 // the same Reply, and the Go client must send the same request.
 

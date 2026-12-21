@@ -1,0 +1,44 @@
+// An MCP token's policy on the tokens page: the tools it may call
+// (none ticked: every tool), whether its answers may carry file links,
+// and whether it sees deleted messages
+// (decisions/2026-12-21-mcp-token-policy.md). The list's summary and
+// the form's editor.
+import { Pill } from '../ui/primitives.tsx';
+import { Switch } from '../ui/forms.tsx';
+import type { S } from '../api/schema.ts';
+
+export type Policy = S['McpTokenPolicy'];
+
+// A token's behaviour without a policy.
+export const NO_POLICY: Policy = { tools: [], no_file_urls: false, hide_deleted: false };
+export const isNoPolicy = (p: Policy) => !p.tools.length && !p.no_file_urls && !p.hide_deleted;
+export const samePolicy = (a: Policy, b: Policy) => a.no_file_urls === b.no_file_urls && a.hide_deleted === b.hide_deleted
+	&& a.tools.length === b.tools.length && a.tools.every((t) => b.tools.includes(t));
+
+export function PolicySummary({ policy }: { policy: Policy }) {
+	if (isNoPolicy(policy)) return <span className="a-muted">Every tool</span>;
+	return (
+		<span className="a-tokscope">
+			{policy.tools.length > 0 ? <span title={policy.tools.join(', ')}><Pill tone="info">{policy.tools.length === 1 ? '1 tool' : `${policy.tools.length} tools`}</Pill></span> : <Pill>Every tool</Pill>}
+			{policy.no_file_urls && <Pill tone="muted">No file links</Pill>}
+			{policy.hide_deleted && <Pill tone="muted">No deleted messages</Pill>}
+		</span>
+	);
+}
+
+// The editor: tools is kept in the order of options, the order of
+// tools/list.
+export function PolicyEditor({ value, onChange, options }: { value: Policy; onChange: (p: Policy) => void; options: string[] }) {
+	const tick = (tool: string, on: boolean) => onChange({ ...value, tools: options.filter((t) => (t === tool ? on : value.tools.includes(t))) });
+	return (
+		<div className="a-field" role="group" aria-label="Policy">
+			<span className="a-field-label">Tools</span>
+			<div className="a-tokpolicy-tools">
+				{options.map((t) => <Switch key={t} checked={value.tools.includes(t)} onChange={(on) => tick(t, on)} label={<code>{t}</code>} />)}
+			</div>
+			<span className="a-field-hint">{value.tools.length ? 'Any other tool does not exist for this token.' : 'None ticked: every tool.'}</span>
+			<Switch checked={value.no_file_urls} onChange={(on) => onChange({ ...value, no_file_urls: on })} label="No file links: answers carry no URL of a file or photo" />
+			<Switch checked={value.hide_deleted} onChange={(on) => onChange({ ...value, hide_deleted: on })} label="Hide deleted messages, with their earlier versions" />
+		</div>
+	);
+}

@@ -288,8 +288,7 @@ func (s *Server) postLogin(w http.ResponseWriter, r *http.Request) {
 // postLogout ends the session on this browser, as POST /logout does:
 // the CSRF token must match the session cookie, the logout is audited
 // when the cookie opens, and the cookie is cleared. The session's
-// record is ended too, so a copy of the cookie stops working on both
-// services. The account's other sessions stay; the sessions page or a
+// record is ended too, so a copy of the cookie stops working. The account's other sessions stay; the sessions page or a
 // password change ends those.
 func (s *Server) postLogout(w http.ResponseWriter, r *http.Request) {
 	noStore(w)

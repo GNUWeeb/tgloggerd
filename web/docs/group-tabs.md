@@ -19,7 +19,8 @@ group is not hidden from, a member granted it. Its props are then the
 group page's own (`GroupProps`).
 
 Like an exposed group's overview and chat, its tabs are public: a viewer
-whose scope does not see an exposed group (`telegram_public_groups`) -
+whose scope does not see an exposed group public on the web
+(`telegram_public_groups.web_public`; one readable over MCP alone is not) -
 signed out, a member not granted it, an admin it is hidden from - gets
 both tabs and their API twins as the public chat shows the group. The
 senders are named by the same rules (a chat the viewer does not see is

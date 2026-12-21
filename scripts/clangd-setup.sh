@@ -9,10 +9,11 @@
 #     MySQL and Boost headers as the build. Nothing is downloaded: the
 #     headers come from the local image. --refresh copies them again
 #     (after the image changed).
-#  2. Merges build/compile_commands.json and web/build/compile_commands.json
-#     into ./compile_commands.json, with /workspace replaced by this
-#     checkout's path and absolute /usr/include paths by the sysroot's. The build trees write them (CMAKE_EXPORT_COMPILE_
-#     COMMANDS); run a daemon or web build first if they are missing.
+#  2. Copies build/compile_commands.json into ./compile_commands.json, with
+#     /workspace replaced by this checkout's path and absolute /usr/include
+#     paths by the sysroot's. The build tree writes it
+#     (CMAKE_EXPORT_COMPILE_COMMANDS); run a daemon build first if it is
+#     missing.
 #  3. Writes ./.clangd, which points clangd at the sysroot.
 #
 # compile_commands.json and .clangd hold host paths: both are git-ignored.
@@ -61,7 +62,7 @@ def fix(text):
     text = text.replace("/workspace", root)
     return sysinc.sub(lambda m: m.group(1) + sysroot + "/usr/include", text)
 out = []
-for db in ("build/compile_commands.json", "web/build/compile_commands.json"):
+for db in ("build/compile_commands.json",):
     path = os.path.join(root, db)
     if not os.path.exists(path):
         print(f"missing {db}: build it first", file=sys.stderr)
@@ -83,8 +84,8 @@ EOF
 
 cat >"$ROOT/.clangd" <<EOF
 # Written by scripts/clangd-setup.sh: parse against the build image's
-# headers, not the host's, and use the merged database here: the ones in
-# build/ and web/build/ hold the image's /workspace paths.
+# headers, not the host's, and use the database here: the one in build/
+# holds the image's /workspace paths.
 CompileFlags:
   CompilationDatabase: $ROOT
   Add: [--sysroot=$SYSROOT, --gcc-install-dir=$gccdir]

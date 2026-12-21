@@ -4,32 +4,45 @@ A [Model Context Protocol](https://modelcontextprotocol.io) endpoint that lets a
 model query the Telegram archive. Read-only, bearer-authenticated, and restricted to
 groups an administrator has explicitly exposed.
 
-The protocol engine is [`src/gwmcp`](../../src/gwmcp/README.md), a self-contained library
-with no tgloggerd dependency. This document covers the parts that live in the web app: the
-HTTP transport, authentication, the filter grammar, and the tools.
-
-Two services answer it the same way, byte for byte: the Drogon web, and the Go service
-(`webapi/internal/mcp`, transport in `webapi/internal/server/mcp.go`), whose tests replay a
-set of requests against the Drogon web's captured answers (`webapi/README`, MCP). nginx
-decides which one serves `/mcp`; both read the same tokens, the same allowlist and the same
-settings. One difference: the Go service authorises a token by its owner, the Drogon web
-still by its minter (see [Authentication](#authentication)).
+The Go service serves it (`webapi/internal/mcp`, transport in
+`webapi/internal/server/mcp.go`). It is the port of the retired Drogon web's endpoint, which
+was built on [`src/gwmcp`](../../src/gwmcp/README.md), a self-contained library with no
+tgloggerd dependency, and it answers as that endpoint did, byte for byte: its tests replay a
+set of requests against the Drogon web's captured answers (`webapi/README`, MCP). This
+document covers the HTTP transport, authentication, the filter grammar, and the tools. One
+difference: the Go service authorises a token by its owner, the Drogon web did by its
+minter (see [Authentication](#authentication)).
 
 ## Exposure — the part that matters
 
 **Nothing is readable until an admin adds it.** `/mcp-admin/groups` manages
-`telegram_public_groups`; every message query is ANDed with
+`telegram_public_groups`. Each exposed group has two properties, set independently
+(migration 000055, [decision](../../docs/design/decisions/2026-12-21-mcp-exposure-split.md)):
 
-```sql
-AND m.chat_id IN (SELECT group_id FROM telegram_public_groups)
-```
+- `mcp_readable`: the MCP endpoint reads the group. Every message query is ANDed with
+  the groups that have it (bound as constants, see Performance notes):
 
-**The same allowlist also makes a group's chat public on the web.** For a listed group,
-`/groups/<id>/chat` and the JSON feed behind it (`/v1/chats/group/<id>/messages`) answer
-without a session, and the media they link (`/files/<token>`) was already public by
-design. Nothing else opens up: `/users/<id>`, the group's detail and admin pages, search
-and every list page still require signing in, and an unlisted group's chat still redirects
-to `/login` -- the same answer whether or not the group exists. In the anonymous view a
+  ```sql
+  AND m.chat_id IN (SELECT group_id FROM telegram_public_groups WHERE mcp_readable = 1)
+  ```
+
+- `web_public`: the group's chat is public on the web to signed-out visitors.
+
+Both are on for a group exposed without saying otherwise, and for every group exposed
+before the split, so such a group is read over MCP and public on the web as before. A
+group can be given to an MCP reader without publishing it (`web_public` off), or
+published without being read over MCP (`mcp_readable` off). A group with both off is not
+stored: withdraw it instead. The MCP gate never reads `web_public`, and no signed-out
+path reads `mcp_readable`.
+
+**`web_public` makes a group's chat public on the web.** For such a group,
+`/groups/<id>/chat` and the JSON feed behind it (`/v1/chats/group/<id>/messages`), its
+signed-out live stream and its public Files and Polls tabs answer without a session, and
+the media they link (`/files/<token>`) was already public by design. Nothing else opens
+up: `/users/<id>`, the group's detail and admin pages, search
+and every list page still require signing in, and an unlisted group's chat (or that of
+a group readable over MCP only) still redirects to `/login` -- the same answer whether
+or not the group exists. In the anonymous view a
 reply quoting a message from *another* chat shows no preview, since that chat may not be
 listed. A signed-in session takes precedence: it sees any group, as before.
 
@@ -40,8 +53,8 @@ Consequences, all verified against the running server:
   conjunction, so it cannot be argued with.
 - An `or` that names a private group beside an allowed one still yields only the allowed
   one's messages.
-- `telegram_private_messages` — direct messages — is not referenced by any file under
-  `web/src/mcp/`, and in `webapi/internal/mcp/` only by `private.go`, which is read only
+- `telegram_private_messages` — direct messages — is referenced in
+  `webapi/internal/mcp/` only by `private.go`, which is read only
   for a private chat in a superadmin's token scope (below). That is a grep-checkable
   invariant, not a convention (the Go package's tests check it).
 
@@ -117,6 +130,44 @@ answer a private chat's id as any unreadable id. `telegram_list_groups` adds
 `private_chats` (`chat_id`, `name`, `username`) and a `private_chats_note` saying how to
 read them, only for a token that has any, so every other answer stays as it was.
 
+### Token policy (Go service)
+
+A token may also carry a **policy**
+([decision](../../docs/design/decisions/2026-12-21-mcp-token-policy.md),
+web migration 000022), for a token given to a program that cannot be fully trusted,
+such as a bot that answers in a chat. Its three settings are independent:
+
+- **Tools** (`allowed_tools`): the tools it may call; none for every tool. Any other
+  tool does not exist for it: `tools/list` lists only the allowed ones, and a call of
+  another answers exactly as an unknown tool (`-32602`, `Unknown tool: <name>`),
+  whatever its arguments, and is recorded as one (`rpc_error`). An allowlist naming no
+  current tool allows nothing.
+- **No file URLs** (`no_file_urls`): no answer carries a `/files` link: not `url` of
+  `media` (messages, earlier versions, a message's history), not a link preview's
+  `image.url`, not `photo_url` (`telegram_list_groups`,
+  `telegram_get_group`), `profile_photo_url` (`telegram_get_user`) or the photo
+  histories' `url`. File ids, type, size, file name, extension and `stored` stay, and
+  so do the message text, URLs written in it included, and a link preview's `url` and
+  `display_url`, the address of the page it shows
+  ([decision](../../docs/design/decisions/2026-12-22-mcp-preview-address.md)).
+- **Hide deleted** (`hide_deleted`): deleted messages do not exist for it. The gate
+  leaves them out of every message tool whatever the filter says (`deleted = true`,
+  `deleted_at`, `order_by: "deleted_at"` find nothing); their edit history, link
+  preview and deletion details are not reachable, an id asked for by
+  `telegram_get_messages` is in `missing_ids` and `telegram_get_message_history`
+  answers as for an unknown id; popular words, the senders' leaderboard and
+  `telegram_count_user_messages` do not count them, and `telegram_get_group`'s first
+  and last message dates and `telegram_list_groups`' `last_message_date` are the live
+  messages'. The stored counters
+  (`message_count` of groups and users, `messages_total`, `distinct_senders`) still
+  count them.
+
+The defaults are a token's behaviour before the policy, so a token without one answers
+byte for byte as before. The policy is read with the token on every request. Each part
+is enforced in one place: the allowlist in `Server` (`protocol.go`), the URLs in
+`telegram.fileURL` and the row emitter (`messageRow`), deleted messages in the gate
+(`liveCond`, `gate.go`).
+
 ## Authentication
 
 `Authorization: Bearer tgmcp_<64 hex>`, minted at `/mcp-admin/tokens`.
@@ -146,10 +197,10 @@ account that minted it: it works while its owner is active and, for a member, ho
 active superadmin exists. Deactivating an account, or taking `mcp_tokens` from a member,
 stops the tokens it owns on their next request, and a token transferred to an active
 owner keeps working after its minter is deactivated. A refused token gets the same 401 as
-an unknown one. This is the Go service's rule; the Drogon web still refuses a token whose
-minter is deactivated and nothing else, until `/mcp` moves to the Go service.
+an unknown one. This is the Go service's rule; the Drogon web refused a token whose minter
+was deactivated and nothing else.
 
-This route carries no session filters. Every other route redirects to `/login` when the
+This route carries no session filters. A page redirects to `/login` when the
 cookie is missing, which is useless to a machine client — it would receive a 302 where it
 expects JSON. `/mcp` answers a plain **401**.
 
@@ -218,6 +269,45 @@ configured. That rejected every legitimate browser-based and Electron client —
 Claude Desktop — with a **403 raised before authentication was even considered**, which
 surfaced to the user as an unexplained sign-in failure. It broke real clients to defend
 against an attack the token already prevents.
+
+### Over a Unix socket
+
+For a client on the same host that cannot reach the service's network (a container under
+another Docker daemon), `WEBAPI_MCP_SOCKET` makes the Go service also serve `/mcp` on a
+Unix socket in a host directory both share
+([decision](../../docs/design/decisions/2026-12-22-mcp-socket.md)). Unset, nothing changes.
+
+- The socket serves `POST /mcp` and the `405`s of `GET` and `DELETE /mcp`, exactly as
+  above, and **nothing else**: every other path (the pages, `/api/...`, `/files/...`,
+  `/mcp-admin`) is `404`.
+- The same token, scope, policy, `MCP_THREADS` turns and [read record](#read-record) as
+  over TCP. A request needs its token here as anywhere.
+- Its client, in the request log and the read record, is `unix:` and the socket's path.
+  `X-Forwarded-For` sent over the socket is ignored.
+- The socket is `0660`; who can connect is decided by the directory's owner and group.
+
+The operator's steps, once (webapi/README, "MCP over a Unix socket"):
+
+1. Put the reader's user in a group shared with tgloggerd for this purpose. Its container
+   must run with that host group, which a rootless or userns-remapped Docker daemon does
+   not give it (connecting then fails with `EACCES`).
+2. Create the host directory, owned by the uid the webapi container runs as (`TG_UID`),
+   its group the shared one, mode `2750` (the set-group-ID bit gives the socket that
+   group): `install -d -o <tg-uid> -g <shared-group> -m 2750 <dir>`.
+3. In `.env`: `TG_MCP_SOCKET_DIR=<dir>` and
+   `COMPOSE_FILE=docker-compose.yml:docker-compose.mcp-socket.yml` (or pass both files
+   with `-f`). The override mounts `<dir>` at `/run/tgloggerd-mcp` and sets
+   `WEBAPI_MCP_SOCKET=/run/tgloggerd-mcp/mcp.sock`.
+4. Recreate the webapi service (`docker compose up -d webapi`; a restart keeps the old
+   mounts).
+5. The reader mounts `<dir>`, runs with the shared group, and posts to
+   `<dir>/mcp.sock`:
+   `curl --unix-socket <dir>/mcp.sock -H "Authorization: Bearer $TOKEN"
+   -H 'Content-Type: application/json' -d @call.json http://localhost/mcp` (the host
+   name is not used).
+
+The service makes the socket at start, replacing one a stopped service left behind (it
+refuses a file, a directory or a live socket at that path), and removes it at stop.
 
 ## Filter grammar
 
@@ -316,11 +406,16 @@ noise can be excluded without first discovering any bot's id:
 `text_length` compares the character count, for skipping megaposts during a scan
 (`{"field": "text_length", "op": "<", "value": 500}`).
 
+`sender_is_bot` is also a message row key, returned only when `fields` names it (a full
+row and every other projection leave it out, so their answers are as before): `true` for
+a bot's message, `false` for a person's and for a message without a sender, such as a
+channel post. `compact` drops it when `false`.
+
 ## Tools
 
 | Tool | Notes |
 |---|---|
-| `telegram_list_groups` | Start here — the others take a `group_id`, and only these are queryable. |
+| `telegram_list_groups` | Start here — the others take a `group_id`, and only these are queryable. `include_last_message_date: true` adds each group's `last_message_date`. |
 | `telegram_list_recent_messages` | Newest first, optionally one group. |
 | `telegram_search_messages` | Full filter tree. `include_total` is off by default. |
 | `telegram_get_users` | By `user_id`, `username`, `phone_number` or name. Requires a filter. |
@@ -334,6 +429,12 @@ noise can be excluded without first discovering any bot's id:
 | `telegram_get_message_history` | ONE message's earlier versions and its deletion record. `format: "diff"` for unified diffs. |
 | `telegram_get_messages` | **Batch.** Up to 100 messages of a group by id; `include_history` inlines every revision. |
 | `telegram_popular_words` | A group's most-used words, noise filtered. Defaults to the last 30 days. |
+
+`last_message_date`, in `telegram_list_groups` when asked and always in
+`telegram_get_group`, is the unix `date` of the group's newest stored message (the one
+with the highest message id), so it says when the group's archive last grew. It is
+absent for a group without messages. Each is one indexed lookup per group, the newest
+end of `(chat_id, message_id)`. Under hide deleted it is the newest live message's.
 
 A user's `first_name`, `last_name` and a message's `sender_name` are `''`
 where the stored name may be the logging account's address-book label
@@ -360,7 +461,7 @@ the `edited` filter and `order_by: edit_date` all read the message's `edit_date`
 a message is `is_edited: false`, while its history lists the earlier versions:
 `previous_version_count` above 0 with `is_edited: false` is that case. The web's chat,
 message page and message lists count it as edited; the MCP answers keep reading
-`edit_date`, as the Drogon and Go servers must answer alike.
+`edit_date`, as the Drogon server did, so the answers did not change with the port.
 
 **`edit_date` on a version means that version's own start**, not the moment it was
 replaced — `0` for the original text of a message that was later edited. It is the
@@ -637,6 +738,161 @@ error, while a filter the caller can fix is a result with `isError: true` and a 
 written to be self-correcting (`unknown field "nope"`, `"banana" is not valid for field
 "content_type"; expected one of: …`).
 
+## Reading a chat's history (stable use)
+
+A program that answers in a chat (a bot) may read that chat's earlier messages from
+here instead of keeping a log of its own: the archive sees every message and every
+deletion it observed. This section is the **contract** such a reader relies on; what
+it names is kept working, and a change to it is a breaking change
+([decision](../../docs/design/decisions/2026-12-22-mcp-reader-fields.md)). The
+program, never a model, builds the calls; the model never holds the token or writes a
+filter. Every id below is a placeholder.
+
+### The token
+
+Bound in tgloggerd, not by the program's good behaviour, since a program exposed to
+hostile text may be compromised:
+
+- owned by a **member** account holding only `mcp_tokens`, granted the groups it reads;
+- **scoped** to one federation holding those groups (Token scopes);
+- with the **policy** (Token policy) `{"tools": ["telegram_search_messages",
+  "telegram_list_groups"], "no_file_urls": true, "hide_deleted": true}`;
+- the groups exposed **`mcp_readable`** only, not `web_public`, unless their chat is
+  meant to be public on the web too (Exposure).
+
+With it the user tools (phone numbers), edit history, deleted messages and file URLs
+are out of reach, and the groups stay closed to signed-out visitors.
+
+### The request
+
+One HTTP request per page of history, a single JSON-RPC `tools/call`. The transport is
+stateless: **no `initialize`** before it, no session, nothing kept between requests.
+
+```
+POST /mcp
+Authorization: Bearer tgmcp_<64 hex>
+Content-Type: application/json
+```
+
+Over HTTP to the service, or over its [Unix socket](#over-a-unix-socket) when the program
+runs on the same host under another Docker daemon; the request and the answer are the
+same on both.
+
+```json
+{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+  "name": "telegram_search_messages",
+  "arguments": {
+    "group_id": -1009999999999,
+    "filter": {"and": [
+      {"field": "deleted", "op": "=", "value": false},
+      {"field": "date", "op": ">=", "value": 1767225600},
+      {"field": "date", "op": "<", "value": 1767312000},
+      {"field": "message_id", "op": "<", "value": 123456789012},
+      {"field": "sender_user_id", "op": "=", "value": 1000000001},
+      {"field": "text", "op": "match", "value": "\"exact phrase\""}
+    ]},
+    "order_by": "date", "order": "desc", "limit": 50, "truncate_text": 2000,
+    "fields": ["message_id", "date", "sender_user_id", "sender_name", "sender_username",
+               "sender_is_bot", "text", "reply_to_message_id", "media"]
+  }}}
+```
+
+- `group_id`: the one supergroup's chat id, as a JSON **integer**. Always pass it: it is
+  what bounds the call to the chat, and `message_id` conditions need it. A call without
+  one, or with one that is not an integer (a string such as `"-100..."`), is not refused:
+  it searches every group the token reaches. tgloggerd bounds a token to its scope, not
+  to one chat; keeping each call to the chat being answered is the program's job, or
+  give each chat a token of its own scoped to that one group.
+- `filter`: an `and` of any of these conditions, each optional (with none, leave
+  `filter` out or keep only `deleted`):
+  - `deleted = false`. Redundant under hide deleted, harmless, and correct for a token
+    without it.
+  - `date` `>=` and `<`, unix seconds: a window of send time. (`YYYY-MM-DD` works too, as
+    a whole UTC day; see Filter grammar.)
+  - `message_id` `>` and `<`: the ids exactly as answers return them (the archive's
+    stored id, not Telegram's short server id); never compute one.
+  - `sender_user_id =`: one author's messages.
+  - `text match`: full text, the **only** operator `text` has (`contains` on `text` is
+    an `isError` result). The value is MySQL boolean-mode syntax, so a literal phrase
+    goes in **double quotes** (`"\"exact phrase\""`), which keeps the `+ - * ( ) < > ~`
+    of the phrase from acting as operators; strip `"` from the phrase itself. Words
+    shorter than 3 characters are ignored, so a phrase made only of such words matches
+    nothing. At most 10 terms (a quoted phrase counts once) and 2 wildcards (`word*`,
+    3 or more characters before the `*`), and at most 4 `match` conditions per filter;
+    more is an `isError` result (see `match` under Filter grammar).
+- `order_by: "date"`, `order: "desc"`: newest first. Give `order_by` explicitly: a
+  `match` without it orders by relevance, which has no cursor.
+- `limit`: up to 50 is what a reader asks for (the server takes 1-200, default 50).
+- `truncate_text`: bytes of text per message, cut on a UTF-8 boundary.
+- `include_media`: left out (on), so `media` is there.
+- `fields`: exactly these. `message_id` is always returned.
+
+To page back, ask again with `message_id <` the oldest id of the last page, or pass its
+`next_cursor` back as `cursor` (same `order_by`). To read what arrived since, use
+`message_id >` the newest id seen.
+
+### The answer
+
+`result.structuredContent` (and the same JSON as text in `result.content[0].text`),
+with `result.isError: false`:
+
+```json
+{"count": 2, "limit": 50, "offset": 0, "order": "desc", "order_by": "date",
+ "messages": [
+  {"message_id": 123456700000, "date": 1767225900, "sender_user_id": 1000000002,
+   "sender_name": "Some Bot", "sender_username": "some_bot", "sender_is_bot": true,
+   "text": "Build passed", "reply_to_message_id": 123455600000},
+  {"message_id": 123455600000, "date": 1767225700, "sender_user_id": 1000000001,
+   "sender_name": "Some One", "sender_username": "someone", "sender_is_bot": false,
+   "text": "patch attached",
+   "media": {"file_id": 7001, "type": "document", "size": 204800,
+             "filename": "patch.pdf", "extension": "pdf", "stored": true}}
+ ]}
+```
+
+- `messages` newest first; `count` is how many. `next_cursor` only after a full page.
+- `sender_user_id` is `0` and the names `""` for a message without a sender (a channel
+  post, an anonymous admin); `sender_is_bot` is then `false`. `sender_name` is `""`
+  where the stored name may be an address-book label (see Tools).
+- `text_truncated: true` on a row whose text was cut.
+- `reply_to_message_id` only for a reply within the chat; a reply to another chat has
+  `reply_is_cross_chat: true` instead (Replies).
+- `media` only on a message with a file: `file_id`, `type`, `size`, `stored`, and
+  `filename` and `extension` when known (a photo usually has no file name). With no
+  file URLs it never has `url`.
+
+### Freshness
+
+```json
+{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+  "name": "telegram_list_groups", "arguments": {"include_last_message_date": true}}}
+```
+
+lists the groups the token reads, each with `last_message_date`: the unix date of its
+newest stored message (live messages only, under hide deleted), absent for a group with
+none. Compare it with the time of the message being answered to tell whether the
+archive has caught up. Without the parameter the answer has no such key.
+
+### Errors and the unreachable
+
+- A group the token does not reach (not exposed, not readable over MCP, outside the
+  scope or the owner's grants) answers **as an empty group**: `count: 0`, never an
+  error that would confirm the group exists.
+- A filter to fix (a wrong operator, a `match` over its limits, a bad date): a result
+  with `isError: true` and a message saying what to change.
+- An unknown tool, a tool outside the policy, a missing `name` or `arguments` that are
+  not an object: a JSON-RPC error, `-32602`.
+- A bad, revoked or refused token (its owner deactivated or no longer holding
+  `mcp_tokens`): HTTP **401**.
+
+### What does not change under it
+
+- A token with no scope entries reads every MCP-readable group its owner may see; an
+  entry that reaches nothing never widens to everything.
+- Scope, grants, exposure and policy are read on every request.
+- The token goes in the header. `?key=` still works but is weaker (see the caveat
+  under Authentication); a reader never needs it.
+
 ## Performance notes
 
 Both of these were plan problems, found only against the real 4.6M-row table.
@@ -689,11 +945,43 @@ posted here?" reads every message in the group and de-duplicates — 2.3s over o
 answer's, so it degrades exactly on the busiest groups. Migration `000023` adds the index,
 making the scan covering: 143ms, at about 8% growth in index size.
 
-Tools run on their own event-loop pool (`MCP_THREADS`, default 2), not on an HTTP thread:
-they use the blocking database API, and a slow query must delay only another MCP call. The
-Go service has no such pool to keep free; it lets at most `MCP_THREADS` calls run at once
-and the others wait for a turn, which bounds the read-only connections MCP holds the same
-way.
+At most `MCP_THREADS` tool calls (default 2) run at once and the others wait for a turn,
+which bounds the read-only connections MCP holds. (The Drogon web ran the tools on an
+event-loop pool of that size, to keep its HTTP threads free.)
+
+## Read record
+
+Every `tools/call` that gets an answer leaves one row in the web's
+`web_mcp_reads` (web migration 000021,
+[decision](../../docs/design/decisions/2026-12-21-mcp-read-log.md)),
+so whoever manages a token can see what the program holding it read:
+
+| Column | What it holds |
+|---|---|
+| `called_at` | When the call started running (after its wait for a turn). |
+| `token_id` | The token. |
+| `owner_id` | The token's owner at the call; null without an owner record. |
+| `client` | Where the call came from, as the request log names it: an address, or `unix:` and the path for the [Unix socket](#over-a-unix-socket). |
+| `tool` | The tool asked for; an unknown tool's name as sent (64 characters at most), empty without one. |
+| `chat_ids` | The call's `group_id` and `group_ids`, each once, at most 100. |
+| `items` | The answer's `count` when it has one; 1 for a single object; 0 on an error. |
+| `outcome` | `ok`, `tool_error` (an `isError` result) or `rpc_error` (a JSON-RPC error). |
+| `duration_ms` | How long the call ran. |
+
+- Not recorded: notifications (a `tools/call` without an id is one),
+  `initialize`, `ping`, `tools/list`, and requests refused before a
+  call (a bad or revoked token, a refused `Origin`).
+- Never recorded: message text, filter values, error messages (they
+  quote the filter), any other argument, the token or a header. A
+  chat named only inside a filter is not in `chat_ids`.
+- The record is written in batches, once a second, after the answers
+  went out: no call waits for it, and a record that cannot be
+  written is lost without changing any answer. A stop by SIGTERM
+  writes what is queued once the last call is answered; a crash loses
+  about the last second of records, and a full queue (4096 records)
+  drops new ones, counted in a warning.
+- Records older than `MCP_READ_LOG_DAYS` days (default 90) are deleted
+  at start and every hour; 0 keeps them all.
 
 ## Administration through the JSON API (Go service)
 
@@ -702,13 +990,18 @@ The Go service serves the administration as JSON operations
 `X-CSRF-Token`, and the pages' data (`/mcp-admin`, `/mcp-admin/groups`,
 `/mcp-admin/tokens`):
 
-    POST   /api/mcp/groups               {"group_id": -100..., "note": "..."}; 201
+    POST   /api/mcp/groups               {"group_id": -100..., "note": "...",
+                                          "mcp_readable": b, "web_public": b}; 201
     DELETE /api/mcp/groups/{group_id}
-    PATCH  /api/mcp/groups/{group_id}    {"note": "..."}; 204
-    POST   /api/mcp/tokens               {"name": "...", "owner_id": n, "scope": [...]}; 201 {id, token}
-    PATCH  /api/mcp/tokens/{id}          {"name": "...", "scope": [...]}, either or both; 204
+    PATCH  /api/mcp/groups/{group_id}    {"note": "...", "mcp_readable": b, "web_public": b},
+                                         any of them; 204
+    POST   /api/mcp/tokens               {"name": "...", "owner_id": n, "scope": [...],
+                                          "policy": {...}}; 201 {id, token}
+    PATCH  /api/mcp/tokens/{id}          {"name": "...", "scope": [...], "policy": {...}},
+                                         any of them; 204
     POST   /api/mcp/tokens/{id}/revoke
     POST   /api/mcp/tokens/{id}/transfer {"owner_id": n}; 204
+    GET    /api/mcp/tokens/{id}/reads    ?before=<record id>&limit=1..200; the read record
 
 - Who, for the groups: viewers with the `mcp` ability (superadmins
   and admins); to anyone else they do not exist (404).
@@ -763,7 +1056,8 @@ The Go service serves the administration as JSON operations
   inactive_reason}` (federations, then groups, then private chats).
   `active` is false, and `inactive_reason` says why (null while
   active), the first that applies: `not_exposed` for a group not
-  exposed, `federation_deleted` for a deleted federation,
+  readable over MCP (not exposed, or exposed on the web only),
+  `federation_deleted` for a deleted federation,
   `private_not_superadmin` for a private chat on a token whose owner is
   not a superadmin, `user_unknown` for a private chat with a user the
   archive does not know, and `outside_owner_grants` for an entry of a
@@ -792,31 +1086,76 @@ The Go service serves the administration as JSON operations
   exposed or not, and none the viewer sees is left out; for Default,
   the groups in no other federation; one with no group stays offered;
   [decision](../../docs/design/decisions/2026-11-22-mcp-scope-federation-options.md)),
-  the exposed groups the viewer sees, and `private`, true for a
-  superadmin.
+  the groups readable over MCP the viewer sees, and `private`, true
+  for a superadmin.
+- Policy ([Token policy](#token-policy-go-service)): `policy` is
+  `{"tools": [names], "no_file_urls": b, "hide_deleted": b}`, written
+  when minting or by PATCH, which replaces it as a whole; a field left
+  out is its default (no tools for every tool, false, false), so `{}`
+  is the default policy again. A tool `/mcp` does not have is 400
+  `bad_request` and nothing is written, the token's name and scope
+  given with it included; each tool is kept once, in the order of
+  `tools/list`. Whoever manages the token sets its policy; a PATCH with
+  only a policy needs no name. The tokens list gives each token's
+  `policy` in the same shape (`tools` empty for every tool), and
+  `tool_options` is every tool a policy may allow, in the order of
+  `tools/list`.
+- Read record ([Read record](#read-record)): `GET
+  /api/mcp/tokens/{id}/reads` gives a token's records to whoever
+  manages the token, by the tokens list's rule (404 to anyone else, as
+  for an unknown token), a revoked token's too: `{token_id, reads,
+  next_before}`, newest first, `limit` records (default 50, at most
+  200), those before the record id `before`; `next_before` is the
+  `before` of the next page, null on the last. Each record is `{id,
+  called_at, owner_id, client, tool, chat_ids, hidden_chats, items,
+  outcome, error, duration_ms}`, the columns above, with `error` true
+  unless `outcome` is `ok`. A chat the viewer may not see (a group
+  hidden from an admin or not granted to a member, a private chat to
+  a viewer who sees none) is left out of `chat_ids` and counted in
+  `hidden_chats`, and that record's `items`, `outcome`, `error` and
+  `duration_ms` are null: next to the chat they would tell whether it
+  is there and how much of it the token reads, which the token list
+  keeps from such a viewer too (`hidden_from_viewer`).
 - Only groups the viewer may see are exposed, listed, counted or
   withdrawn; a hidden group is 404 like an unknown one
   (web-accounts.md section 4). Exposing a group twice is 409
   `already_exposed`. A note is trimmed and cut to 255 characters;
-  PATCH rewords it in place (an empty note clears it, a body without
-  `note` is 400) and leaves who exposed the group and when as they
-  are. The web's database account may update that column and no
-  other (`docker/mysql/web-grants.sql`).
+  PATCH rewords it in place (an empty note clears it) and leaves who
+  exposed the group and when as they are. `mcp_readable` and
+  `web_public` (see Exposure) are each true when POST leaves them
+  out; PATCH turns each on or off, and a field it leaves out keeps
+  its value. A body with neither property on, or a PATCH that would
+  leave neither, is 400 `no_exposure` and changes nothing: withdraw
+  the group instead. A PATCH body with none of the three fields is
+  400. The page `/mcp-admin/groups` gives both for each group, and
+  `/mcp-admin` counts the groups readable over MCP and their
+  messages. Turning `web_public` off ends the group's signed-out live
+  streams at once, as withdrawing it does; a signed-out window
+  already cached (`WEBAPI_LIVE_PUBLIC_CACHE`) is served until it
+  expires, as after a withdrawal. The web's database account may
+  update these three columns and no other
+  (`docker/mysql/web-grants.sql`).
 - A token is minted as here, `tgmcp_` and 32 random bytes in hex,
   answered once and stored as its SHA-256; its name is 1 to 64
   characters (renaming cuts and refuses an empty name alike). Revoking
   stamps `revoked_at`; revoking twice is a no-op.
-- Every change writes a `web_audit` row: `mcp_expose`,
-  `mcp_unexpose`, `mcp_note`, `mcp_token_create` (with `for <owner
+- Every change writes a `web_audit` row: `mcp_expose` (`group <id>
+  <note>`, with `(mcp_readable only) ` or `(web_public only) ` before
+  the note when only one property is on), `mcp_unexpose`, `mcp_note`,
+  `mcp_exposure` (one row per property that changed: `group <id>
+  web_public on -> off`), `mcp_token_create` (with `for <owner
   id>` when minted for another account), `mcp_token_rename`,
   `mcp_token_revoke`, `mcp_token_transfer` (`from <id> to <id>`, 0 for
   no owner record), `mcp_token_scope` (`token <id>: <entries>`, or
-  `all exposed groups`), beside the ownership rows `owner_set` and
+  `all exposed groups`), `mcp_token_policy` (`token <id>: `, then `no file URLs; `
+  and `hide deleted; ` when set, then `tools <names>` or `every tool`,
+  so a row cut to 255 characters loses tool names, never a switch; at
+  minting only when it is not the default), beside the ownership rows `owner_set` and
   `owner_transfer` (with the group or the token's id and name, never
   the token; `mcp_note` and `mcp_token_rename` with `old -> new`, each
   cut to its share of the 255 characters when both do not fit). An
-  unchanged note, name or scope, and a transfer to the owner a token
-  has, write no row.
+  unchanged note, name, scope or policy, and a transfer to the owner a
+  token has, write no row.
 - An exposed group is owned by the account that exposed it, a token
   by the account it was minted for (`web_resource_relations`, see
   *Ownership* in [accounts.md](accounts.md)); withdrawing a group
@@ -834,17 +1173,20 @@ The Go service serves the administration as JSON operations
 
 | Variable | Meaning |
 |---|---|
-| `MCP_THREADS` | Threads for tool execution (default 2, max 16); in the Go service, tool calls run at once. |
+| `MCP_THREADS` | How many tool calls run at once (default 2, max 16). |
 | `MCP_ALLOWED_ORIGINS` | Comma-separated browser origins, or `*`. Unset allows any origin (see `Origin` above); non-browser clients are unaffected. |
 | `WEB_PUBLIC_URL` | Base of the absolute `/files/<token>` links; falls back to `TG_DISCORD_PUBLIC_URL`. |
 | `MCP_LOG_REQUESTS` | `1` logs the shape of each request, never a credential's value. |
+| `MCP_READ_LOG_DAYS` | Days the [read record](#read-record) keeps a call (default 90); 0 keeps every call. |
+| `WEBAPI_MCP_SOCKET` | An absolute path at which `/mcp`, and nothing else, is also served on a [Unix socket](#over-a-unix-socket); unset serves TCP only. |
+| `WEBAPI_MCP_SOCKET_GROUP` | The socket's numeric group id; unset keeps its directory's (the documented set-group-ID directory's group). The service must be in the group. |
 
 No grants beyond those in `migrations/000022` and `web/migrations/000003` are needed.
 
 ## Trying it
 
 ```bash
-curl -s -X POST http://10.0.88.4:8080/mcp \
+curl -s -X POST http://10.0.88.7:8081/mcp \
   -H 'Authorization: Bearer tgmcp_…' \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \

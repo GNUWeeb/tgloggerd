@@ -182,7 +182,7 @@ type Group struct {
 	Photo       FileRef
 	Description string
 	MsgCount    uint64
-	Exposed     bool // in telegram_public_groups
+	Exposed     bool // public on the web (telegram_public_groups.web_public)
 	CreatedAt   int64
 	UpdatedAt   int64
 	// The member count Telegram last gave the daemon, and when (unix
@@ -395,7 +395,7 @@ var groupQuery = "SELECT g.id, g.type, g.title, " +
 	"pg.group_id IS NOT NULL, UNIX_TIMESTAMP(g.created_at), UNIX_TIMESTAMP(g.updated_at), " +
 	"g.member_count, COALESCE(UNIX_TIMESTAMP(g.member_count_at), 0), g.can_get_members " +
 	"FROM telegram_groups g LEFT JOIN telegram_files f ON f.id = g.photo_file_id " +
-	"LEFT JOIN telegram_public_groups pg ON pg.group_id = g.id "
+	"LEFT JOIN telegram_public_groups pg ON pg.group_id = g.id AND pg.web_public = 1 "
 
 func scanGroups(rows *sql.Rows) ([]Group, error) {
 	defer rows.Close()

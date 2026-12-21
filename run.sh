@@ -7,19 +7,19 @@
 # database migrations, and then execs the binary. All configuration comes from
 # the environment -- see env/README.
 #
-# Usage: run.sh <daemon|web|discord|webapi>
+# Usage: run.sh <daemon|discord|webapi>
 #        run.sh migrate <daemon|web> <check|up|force V>
 #
 #   daemon  Build and run the logger daemon (src/, build/). On first login it
 #           prompts on stdin for the phone number, code and 2FA password, so
 #           run it interactively the first time: `docker compose run --rm
 #           tgloggerd`.
-#   web     Build and run the web interface (web/, web/build/).
 #   discord Build and run discordd, the Discord daemon: logs Discord
 #           messages and forwards them to Telegram. Shares build/ with
 #           the daemon so TDLib is compiled only once.
 #   webapi  Build and run the Go web service (webapi/, webapi/build/), which
-#           serves the JSON API under /api/ beside the web interface.
+#           serves the web interface and its JSON API, after applying the
+#           web migrations (web/migrations).
 #   migrate Repair the daemon's or the web's migration state by hand, with
 #           nothing else built or started: check it, apply the pending
 #           migrations, or force the recorded version. For a container
@@ -39,7 +39,7 @@ cd "$(dirname "$(readlink -f "$0")")"
 # into the bind mount: builds, the TDLib data, the file store, logs. With
 # the image's default umask (022) all of that comes out readable by every
 # local account. 027 keeps new files and directories to the owner and its
-# group; each service that reads them (the web services serving blobs,
+# group; each service that reads them (the web service serving blobs,
 # the stills and render services) runs as the same uid. The processes
 # exec'd below inherit it. Files that already exist keep their modes.
 umask 027
@@ -167,8 +167,8 @@ prepare_build_dir() {
 
 # Populate the submodules a component builds from. A fresh checkout leaves them
 # empty, so cmake would fail with "does not contain a CMakeLists.txt file".
-# Serialize with a lock on the shared .git so the daemon and web containers,
-# which may both start cold, do not race on the git index.
+# Serialize with a lock on the shared .git so the daemon and discordd
+# containers, which may both start cold, do not race on the git index.
 ensure_submodules() {
 	local need=0 p
 	for p in "$@"; do
@@ -220,7 +220,7 @@ DBMIGRATE_BIN="${DBMIGRATE_BIN:-webapi/build/dbmigrate}"
 
 # Build the migration runner like the webapi mode builds the service:
 # from vendor/ only, with the build cache in the bind-mounted
-# webapi/build/. The daemon and web containers may build it at the same
+# webapi/build/. The daemon and webapi containers may build it at the same
 # time, and run it while the other rebuilds, so each links into a
 # directory of its own and renames the result into place: a copy already
 # running keeps its file.
@@ -465,31 +465,6 @@ daemon)
 	exec build/tgloggerd
 	;;
 
-web)
-	: "${WEB_DB_HOST:?WEB_DB_HOST is not set}" "${WEB_DB_PORT:?WEB_DB_PORT is not set}"
-	: "${WEB_DB_APP_USER:?}" "${WEB_DB_APP_PASSWORD:?}" "${WEB_DB_APP_NAME:?}"
-	unset MYSQL_ROOT_PASSWORD MYSQL_PASSWORD TG_DB_PASSWORD DISCORD_BOT_TOKEN
-
-	# As in the daemon: the migration checks before the build. web_app
-	# owns tgloggerd_web, so it can run the web migrations; at run time
-	# it performs only DML.
-	build_dbmigrate
-	wait_for_mysql "$WEB_DB_HOST" "$WEB_DB_PORT"
-	web_db=("$WEB_DB_APP_USER" "$WEB_DB_APP_PASSWORD" "$WEB_DB_HOST" "$WEB_DB_PORT" "$WEB_DB_APP_NAME")
-	check_migrations web "${web_db[@]}" web/migrations
-
-	ensure_submodules submodules/drogon submodules/mariadb-connector-c
-
-	log "Building tgloggerd_web (this compiles Drogon on the first run and is slow)"
-	prepare_build_dir web/build
-	run_stoppable build_cmd "cmake -S web -B web/build -DCMAKE_BUILD_TYPE=Release && cmake --build web/build -j${NPROC}"
-
-	apply_migrations web "${web_db[@]}" web/migrations
-
-	log "Starting tgloggerd_web"
-	exec web/build/tgloggerd_web
-	;;
-
 discord)
 	: "${TG_DB_HOST:?TG_DB_HOST is not set}" "${TG_DB_PORT:?TG_DB_PORT is not set}"
 	: "${TG_DB_USER:?}" "${TG_DB_PASSWORD:?}" "${TG_DB_NAME:?}"
@@ -519,9 +494,22 @@ discord)
 	;;
 
 webapi)
-	# WEB_APP_KEY stays: the service is taking over the web's features, and
-	# the web signs its sessions with that key.
+	: "${WEB_DB_HOST:?WEB_DB_HOST is not set}" "${WEB_DB_PORT:?WEB_DB_PORT is not set}"
+	: "${WEB_DB_APP_USER:?}" "${WEB_DB_APP_PASSWORD:?}" "${WEB_DB_APP_NAME:?}"
+	# WEB_APP_KEY stays: the service signs its sessions and file links
+	# with it.
 	unset MYSQL_ROOT_PASSWORD MYSQL_PASSWORD TG_DB_PASSWORD DISCORD_BOT_TOKEN
+
+	# This service owns the web schema (tgloggerd_web) and applies its
+	# migrations, as the daemon applies the logger's: checked before
+	# the build, so a start that cannot migrate fails within seconds,
+	# and applied after it, so the service never starts on a schema
+	# older than it needs. web_app owns tgloggerd_web, so it can run
+	# them; the service itself performs only DML.
+	build_dbmigrate
+	wait_for_mysql "$WEB_DB_HOST" "$WEB_DB_PORT"
+	web_db=("$WEB_DB_APP_USER" "$WEB_DB_APP_PASSWORD" "$WEB_DB_HOST" "$WEB_DB_PORT" "$WEB_DB_APP_NAME")
+	check_migrations web "${web_db[@]}" web/migrations
 
 	# Only vendor/ is used: GOPROXY=off makes a missing module an error
 	# instead of a download. The build cache lives in the bind-mounted
@@ -529,21 +517,20 @@ webapi)
 	export GOFLAGS=-mod=vendor GOPROXY=off GOCACHE="${PWD}/webapi/build/cache"
 
 	log "Building webapi"
-	build_cmd "cd webapi && go build -o build/webapi ./cmd/webapi"
+	run_stoppable build_cmd "cd webapi && go build -o build/webapi ./cmd/webapi"
 
-	# No migrations: the web service owns the web schema and the daemon
-	# the logger's. The pools connect lazily, so MySQL need not be up
-	# yet; /api/health reports it until it is.
+	apply_migrations web "${web_db[@]}" web/migrations
+
 	log "Starting webapi"
 	exec webapi/build/webapi
 	;;
 
 migrate)
-	# A one-off container of the daemon's or the web's service, with that
+	# A one-off container of the daemon's or the webapi service, with that
 	# service's environment, while the service itself is stopped
 	# (migrations/README, "Recovery"):
 	#   docker compose run --rm --no-deps tgloggerd migrate daemon check
-	#   docker compose run --rm --no-deps web migrate web force 19
+	#   docker compose run --rm --no-deps webapi migrate web force 19
 	# Nothing is built but the migration runner; when even that fails to
 	# build, the one from an earlier start is used.
 	target="${2:-}" cmd="${3:-}"
@@ -567,7 +554,8 @@ migrate)
 		exit 2
 		;;
 	esac
-	unset MYSQL_ROOT_PASSWORD MYSQL_PASSWORD WEB_DB_RO_PASSWORD DISCORD_BOT_TOKEN
+	unset MYSQL_ROOT_PASSWORD MYSQL_PASSWORD WEB_DB_RO_PASSWORD DISCORD_BOT_TOKEN \
+		WEBAPI_SMTP_USER WEBAPI_SMTP_PASSWORD
 
 	if ! build_dbmigrate; then
 		[ -x "$DBMIGRATE_BIN" ] || exit 1
@@ -608,7 +596,7 @@ migrate)
 	;;
 
 *)
-	echo "Usage: run.sh <daemon|web|discord|webapi>" >&2
+	echo "Usage: run.sh <daemon|discord|webapi>" >&2
 	echo "       run.sh migrate <daemon|web> <check|up|force V>" >&2
 	exit 2
 	;;

@@ -11,7 +11,9 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"tgloggerd/webapi/internal/webdb"
@@ -92,6 +94,8 @@ type TokenOwner struct {
 	// (ResolveScope).
 	OwnerID   uint64
 	OwnerRole string
+	// Policy is what the token may do (policy.go), read with it.
+	Policy Policy
 }
 
 // ErrNoToken is an unknown digest, a revoked token, or a token whose
@@ -107,11 +111,15 @@ var ErrNoToken = errors.New("mcp: invalid or revoked token")
 // superadmins', as the token pages treat it, so it works while an
 // active superadmin exists. A refused token looks like an unknown one.
 func ResolveToken(ctx context.Context, app *sql.DB, digest [32]byte) (TokenOwner, error) {
-	var o TokenOwner
+	var (
+		o     TokenOwner
+		tools []byte
+	)
 	err := app.QueryRowContext(ctx,
 		"SELECT t.id, t.web_user_id, m.username, m.role, "+
 			"(r.user_id IS NULL OR u.role = 'superadmin'), "+
-			"COALESCE(r.user_id, 0), COALESCE(u.role, '') "+
+			"COALESCE(r.user_id, 0), COALESCE(u.role, ''), "+
+			"t.allowed_tools, t.no_file_urls, t.hide_deleted "+
 			"FROM web_mcp_tokens t "+
 			"JOIN web_users m ON m.id = t.web_user_id "+
 			"LEFT JOIN web_resource_relations r ON r.resource_type = ? "+
@@ -124,11 +132,22 @@ func ResolveToken(ctx context.Context, app *sql.DB, digest [32]byte) (TokenOwner
 			"    FROM web_member_abilities ab WHERE ab.web_user_id = u.id "+
 			"    AND ab.ability = ?)))) LIMIT 1",
 		string(webdb.ResMCPToken), string(webdb.Owner), digest[:], webdb.AbilityMCPTokens).
-		Scan(&o.TokenID, &o.WebUserID, &o.Username, &o.Role, &o.PrivateOK, &o.OwnerID, &o.OwnerRole)
+		Scan(&o.TokenID, &o.WebUserID, &o.Username, &o.Role, &o.PrivateOK, &o.OwnerID, &o.OwnerRole,
+			&tools, &o.Policy.NoFileURLs, &o.Policy.HideDeleted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return o, ErrNoToken
 	}
-	return o, err
+	if err != nil {
+		return o, err
+	}
+	// An allowlist that cannot be read fails the request rather than
+	// allow every tool.
+	if tools != nil {
+		if err := json.Unmarshal(tools, &o.Policy.Tools); err != nil {
+			return o, fmt.Errorf("token %d allowed_tools: %w", o.TokenID, err)
+		}
+	}
+	return o, nil
 }
 
 // TouchToken stamps the token's last use. Callers ignore its failure: a

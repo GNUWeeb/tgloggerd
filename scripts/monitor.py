@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Health checks of a running deployment, with alerts to a Telegram chat.
+"""Health checks of a running deployment, with alerts to a Telegram chat
+and, when a webhook is set, a Discord channel.
 
 For a cron job every few minutes. Only the Python standard library is
 used: Docker is asked over its API socket, the services on the compose
@@ -53,13 +54,19 @@ failed, is sent once, as a notice rather than a check.
 Settings come from env/monitor.env in the checkout (mode 600, git-
 ignored; see env/monitor.env.example), and the environment overrides
 them. The bot token is read there and only sent to Telegram; it is never
-printed or put on a command line.
+printed or put on a command line. With TGL_MONITOR_DISCORD_WEBHOOK set
+(a Discord channel's incoming webhook URL, a secret just as the token),
+every message also goes to that channel, in pieces of at most 2000
+characters and with mentions turned off. Either channel alone is enough:
+a message counts as sent when one channel took it, so an outage of one
+does not hold the other's alerts back; a channel that failed is named
+on stderr, without its URL.
 
 Usage: scripts/monitor.py [--dry-run | --test]
   --dry-run  run the checks and print the results and what would be sent;
              no state is written and nothing is sent
-  --test     send one test message (to check the bot can post to the
-             chat), and nothing else
+  --test     send one test message to every configured channel (to
+             check the bot and the webhook can post), and nothing else
   TGL_MONITOR_SEND=print prints the messages instead of sending them, but
   keeps the state (for testing the alert rules).
 """
@@ -121,6 +128,7 @@ class Settings:
         g = raw.get
         self.token = g("TGL_MONITOR_BOT_TOKEN", "")
         self.chat = g("TGL_MONITOR_CHAT_ID", "")
+        self.discord = g("TGL_MONITOR_DISCORD_WEBHOOK", "")
         self.public_url = g("TGL_MONITOR_PUBLIC_URL",
                             "https://tgd.gnuweeb.org/api/health")
         self.disks = g("TGL_MONITOR_DISKS", "").split()
@@ -654,22 +662,84 @@ def decide(result, state, now, repeat_h, digest_h, host, notices=()):
     return "\n".join(parts)
 
 
-def send(cfg, text):
-    if not cfg.token or not cfg.chat:
-        raise SystemExit("monitor: TGL_MONITOR_BOT_TOKEN and "
-                         "TGL_MONITOR_CHAT_ID must be set")
+# Discord refuses a message over 2000 characters.
+DISCORD_MAX = 2000
+
+
+def chunks(text, size):
+    """text cut into pieces of at most size characters, at line ends
+    where possible."""
+    out = []
+    while len(text) > size:
+        cut = text.rfind("\n", 0, size)
+        if cut <= 0:
+            cut = size
+        out.append(text[:cut])
+        text = text[cut:].lstrip("\n")
+    if text:
+        out.append(text)
+    return out
+
+
+def send_telegram(cfg, text):
     data = urllib.parse.urlencode({
         "chat_id": cfg.chat, "text": text,
         "disable_web_page_preview": "true"}).encode()
     url = f"https://api.telegram.org/bot{cfg.token}/sendMessage"
-    try:
-        with urllib.request.urlopen(url, data=data, timeout=20) as r:
-            return r.status == 200
-    except Exception as e:
-        # Never let the URL (it holds the token) reach the output.
-        code = getattr(e, "code", e.__class__.__name__)
-        print(f"monitor: sending the alert failed: {code}", file=sys.stderr)
-        return False
+    with urllib.request.urlopen(url, data=data, timeout=20) as r:
+        return r.status == 200
+
+
+def send_discord(cfg, text):
+    """Posts text to the Discord webhook, in pieces Discord accepts.
+    Mentions are never resolved, whatever the text holds."""
+    for piece in chunks(text, DISCORD_MAX):
+        body = json.dumps({"content": piece,
+                           "allowed_mentions": {"parse": []}}).encode()
+        req = urllib.request.Request(cfg.discord, data=body, method="POST",
+                                     headers={
+                                         "Content-Type": "application/json",
+                                         "User-Agent": "tgloggerd-monitor"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            if r.status not in (200, 204):
+                return False
+    return True
+
+
+def channels(cfg):
+    """The configured alert channels, as (name, sender) pairs."""
+    out = []
+    if cfg.token and cfg.chat:
+        out.append(("Telegram", send_telegram))
+    if cfg.discord:
+        out.append(("Discord", send_discord))
+    return out
+
+
+def send(cfg, text):
+    """Sends text to every configured channel; true if any got it, so
+    one channel down does not hold the others' alerts back. The URLs
+    hold the bot token and the webhook's secret: a failure is reported
+    by channel name and status only."""
+    chans = channels(cfg)
+    if not chans:
+        raise SystemExit("monitor: no alert channel: set "
+                         "TGL_MONITOR_BOT_TOKEN and TGL_MONITOR_CHAT_ID, "
+                         "or TGL_MONITOR_DISCORD_WEBHOOK")
+    sent = False
+    for name, fn in chans:
+        try:
+            ok = fn(cfg, text)
+        except Exception as e:
+            ok = False
+            code = getattr(e, "code", e.__class__.__name__)
+            print(f"monitor: sending to {name} failed: {code}",
+                  file=sys.stderr)
+        else:
+            if not ok:
+                print(f"monitor: sending to {name} failed", file=sys.stderr)
+        sent = sent or ok
+    return sent
 
 
 def main():

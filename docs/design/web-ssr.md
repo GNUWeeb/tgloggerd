@@ -28,8 +28,7 @@ The Go side and the render service are built and in service since
 
 ```
 browser --> nginx --+-- /api/...          --> Go service (JSON)
-                    +-- migrated pages    --> Go service (HTML)
-                    +-- everything else   --> Drogon (until retired)
+                    +-- pages             --> Go service (HTML)
 
 Go service, for a page:
   1. authenticate, apply the request scope (404 for hidden things)
@@ -235,9 +234,10 @@ markup:
   string) through the generated client. The answer is the same page
   data object. 404 answers `{"route": "not_found", "status": 404}` so
   the not-found page renders in place. A path the Go service does not
-  serve as a React page yet answers `{"reload": true}` and the browser
-  does a full navigation, so links into Drogon pages keep working
-  during the migration without the client knowing which paths moved.
+  serve as a React page answers `{"reload": true}` and the browser
+  does a full navigation; during the migration this kept links into
+  the Drogon pages working without the client knowing which paths
+  moved.
 - The document title and head on navigation come from the same route
   module function the render service used.
 - Live views (chat, dashboard) use the API's cursors at first; a

@@ -202,7 +202,7 @@ var userSchema = schema{
 // mediaJSON is the media object of a row with a file: metadata always,
 // a URL only when the bytes are stored, since /files/<token> has to
 // fetch anything else from Telegram, which may not deliver it.
-func (t *telegram) mediaJSON(r row, withNames bool) map[string]any {
+func (t *telegram) mediaJSON(ctx context.Context, r row, withNames bool) map[string]any {
 	fid := r.i64("file_id")
 	md := map[string]any{
 		"file_id": fid,
@@ -220,7 +220,7 @@ func (t *telegram) mediaJSON(r row, withNames bool) map[string]any {
 	stored := r.i64("on_disk") != 0
 	md["stored"] = stored
 	if stored {
-		if u := t.fileURL(fid); u != "" {
+		if u := t.fileURL(ctx, fid); u != "" {
 			md["url"] = u
 		}
 	}
@@ -243,6 +243,12 @@ var rowFields = []string{
 // private chats, an error naming the fields included, stays as it was.
 const outgoingField = "is_outgoing"
 
+// botField is whether the row's sender is a bot account. It is emitted
+// only when "fields" names it, never in a full row, and like
+// outgoingField it is left out of rowFields, so every answer that does
+// not ask for it, an error naming the fields included, stays as it was.
+const botField = "sender_is_bot"
+
 // rowOpts is how much of a row to emit; each control defaults to the
 // full row.
 type rowOpts struct {
@@ -251,6 +257,17 @@ type rowOpts struct {
 	includeMedia bool
 	compact      bool // drop false and empty fields, hoist the group
 	hoistGroup   bool // the caller named one group
+}
+
+// names is whether "fields" names k: for the keys a full row leaves
+// out.
+func (o *rowOpts) names(k string) bool {
+	for _, f := range o.fields {
+		if f == k {
+			return true
+		}
+	}
+	return false
 }
 
 func (o *rowOpts) wants(k string) bool {
@@ -277,7 +294,7 @@ func parseRowOpts(args map[string]any) (rowOpts, error) {
 			if !ok {
 				return o, toolErr(`"fields" must contain strings`)
 			}
-			known := k == outgoingField
+			known := k == outgoingField || k == botField
 			for _, f := range rowFields {
 				if f == k {
 					known = true
@@ -422,7 +439,7 @@ func strtoll(s string) int64 {
 	return n
 }
 
-func (t *telegram) messageRow(r row, o *rowOpts) map[string]any {
+func (t *telegram) messageRow(ctx context.Context, r row, o *rowOpts) map[string]any {
 	// message_id whatever the projection: the handle of every
 	// follow-up call.
 	j := map[string]any{"message_id": r.i64("message_id")}
@@ -436,6 +453,11 @@ func (t *telegram) messageRow(r row, o *rowOpts) map[string]any {
 	}
 	if o.wants("sender_user_id") {
 		j["sender_user_id"] = r.i64("sender_user_id")
+	}
+	if o.names(botField) {
+		if bot := r.i64("sender_is_bot") != 0; !o.compact || bot {
+			j[botField] = bot
+		}
 	}
 	if o.wants("sender_name") {
 		if v := r.str("sender_name"); !o.compact || v != "" {
@@ -513,9 +535,12 @@ func (t *telegram) messageRow(r row, o *rowOpts) map[string]any {
 			"telegram_get_message_history"
 	}
 	if o.includeMedia && o.wants("media") && !r.null("file_id") {
-		j["media"] = t.mediaJSON(r, true)
+		j["media"] = t.mediaJSON(ctx, r, true)
 	}
 	if o.wants("link_preview") && !r.null("lp_url") {
+		// The linked page's own address, not a file URL: a token
+		// allowed no file URLs (policy.go) gets it, as it gets the
+		// link in the message text.
 		lp := map[string]any{"url": r.str("lp_url")}
 		for _, k := range [][2]string{
 			{"display_url", "lp_display_url"}, {"site_name", "lp_site_name"},
@@ -540,7 +565,7 @@ func (t *telegram) messageRow(r row, o *rowOpts) map[string]any {
 			stored := r.i64("lp_photo_on_disk") != 0
 			md["stored"] = stored
 			if stored {
-				if u := t.fileURL(fid); u != "" {
+				if u := t.fileURL(ctx, fid); u != "" {
 					md["url"] = u
 				}
 			}
@@ -688,7 +713,7 @@ func (t *telegram) runMessageQuery(ctx context.Context, q *queryReq) (map[string
 		var lastID int64
 		var lastKey string
 		for _, r := range rows {
-			messages = append(messages, t.messageRow(r, &q.row))
+			messages = append(messages, t.messageRow(ctx, r, &q.row))
 			if q.row.hoistGroup && !has(out, "group_title") {
 				out["group_title"] = r.str("group_title")
 			}
@@ -767,7 +792,7 @@ func (t *telegram) decorateIDs(ctx context.Context, src *msgSource, ids []int64,
 		return nil, err
 	}
 	for _, r := range rows {
-		arr = append(arr, t.messageRow(r, o))
+		arr = append(arr, t.messageRow(ctx, r, o))
 		if envelope != nil && o.hoistGroup && !has(envelope, "group_title") {
 			envelope["group_title"] = r.str("group_title")
 		}
@@ -781,15 +806,18 @@ func (t *telegram) decorateIDs(ctx context.Context, src *msgSource, ids []int64,
 // covered by uq_group_messages_chat_msg, so a reverse walk stops at
 // the limit. No single statement does that across groups, so the
 // fan-out is the plan, affordable because the list is curated.
-func (t *telegram) listRecent(ctx context.Context, src *msgSource, groups []int64, limit, offset int,
-	o *rowOpts) (map[string]any, error) {
+//
+// The statements are the gate's own, one group at a time: groups are
+// its chat ids, and live (gate.live) what it adds to them.
+func (t *telegram) listRecent(ctx context.Context, src *msgSource, groups []int64, live string,
+	limit, offset int, o *rowOpts) (map[string]any, error) {
 	type hit struct{ id, date int64 }
 	var hits []hit
 	per := limit + offset
 	for _, g := range groups {
 		stmt := "SELECT /*+ MAX_EXECUTION_TIME(5000) */ m.id, m.date " +
-			"FROM " + src.table + " m WHERE m.chat_id = ? " +
-			"ORDER BY m.message_id DESC LIMIT " + strconv.Itoa(per)
+			"FROM " + src.table + " m WHERE m.chat_id = ?" + live +
+			" ORDER BY m.message_id DESC LIMIT " + strconv.Itoa(per)
 		rows, err := execTool(ctx, t.db, stmt, []any{strconv.FormatInt(g, 10)}, queryFailed)
 		if err != nil {
 			return nil, err

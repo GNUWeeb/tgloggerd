@@ -11,30 +11,24 @@ registry**), so the endpoint is injection-safe by construction.
 ## Endpoint
 
 ```
-GET /v1/search/{entity}
+GET /api/search/{entity}
 ```
 
 `{entity}` is `users`, `groups`, `files`, `private_messages` or
 `group_messages` — each shares the same grammar with
-its own field registry (an unknown entity returns **404**). Requires a logged-in
-session (the shared `AuthFilter`); an unauthenticated request is redirected (302)
-to `/login`, exactly like the other `/v1` routes.
+its own field registry (an unknown entity returns **404**). Requires a
+signed-in session.
 
-## In the Go service
+## Changes from the Drogon web
 
-The Go web service (webapi/) serves the same search at
-
-```
-GET /api/search/{entity}
-```
-
-with the same parameters, the same registries and the same answer,
-cell for cell (webapi/internal/logdb/search.go ports this DAO; the
-tests in webapi/internal/server/search_test.go check its answers
-against the ones this code gives). It lives under `/api/`, which nginx
-sends to the Go service, while the Drogon pages keep calling their own
-`/v1/search` until they move. Its contract is `searchEntity` in
-webapi/openapi.yaml. Where the two differ:
+The Go web service (webapi/) serves the search the retired Drogon web
+served at `GET /v1/search/{entity}`, with the same parameters, the same
+registries and the same answer, cell for cell
+(webapi/internal/logdb/search.go ports this DAO; the tests in
+webapi/internal/server/search_test.go check its answers against the ones
+the Drogon code gave). It lives under `/api/`, with the rest of the API.
+Its contract is `searchEntity` in webapi/openapi.yaml. Where it differs
+from the Drogon search:
 
 - Without a session it answers **401** `{"error":"unauthenticated"}`
   rather than redirecting to `/login`.
@@ -66,7 +60,7 @@ webapi/openapi.yaml. Where the two differ:
 - `debug=1` is honoured for superadmins and admins.
 - `content_type` takes the kinds daemon migration 000034 appended
   (`video_note` to `unsupported`, docs/design/message-types.md section
-  4.1) besides the ten the Drogon registry lists.
+  4.1) besides the ten the Drogon registry listed.
 - The message entities have two more fields: `tdlib_type`, the exact
   TDLib class (`messageStakeDice`, `messageLiveLocation`; NULL for rows
   logged before migration 000034, which neither `=` nor `!=` matches),
@@ -300,7 +294,7 @@ files page's rows (FileRow in webapi/openapi.yaml) say the role in `role`: a
 file that is no message's own file names the first visible message that carries
 it in a role, with `role: {role, message_kind}`, where `message_kind` is that
 message's content type; a message's own file has `role: null`. The Drogon
-search has no such field.
+search had no such field.
 
 Sortable keys: `id, file_type, name, ext, size, hits, created_at, updated_at,
 accessed_at`.
@@ -314,7 +308,7 @@ digest through the unique index (`= UNHEX(?)`).
 
 ## Private messages field registry
 
-`/v1/search/private_messages` over `telegram_private_messages`. Only
+`/api/search/private_messages` over `telegram_private_messages`. Only
 index-backed columns are searchable so a query never scans the table.
 
 | key | label | type | operators |
@@ -337,7 +331,7 @@ time and a deleted flag.
 
 ## Group messages field registry
 
-`/v1/search/group_messages` over `telegram_group_messages` (2.6M rows), so the
+`/api/search/group_messages` over `telegram_group_messages` (2.6M rows), so the
 searchable set is limited to indexed columns; the rest are display-only.
 
 | key | label | type | operators |
@@ -374,7 +368,7 @@ The Go service can answer the `text` field of `group_messages` and
 engine") instead of MySQL's FULLTEXT indexes. It is optional:
 without `WEBAPI_SEARCH_ENGINE_URL` everything on this page stays as it
 is, the parameters below are ignored and the answers carry none of the
-fields below. The Drogon `/v1/search` never uses it.
+fields below. The Drogon `/v1/search` never used it.
 
 ### Capabilities
 
@@ -642,27 +636,27 @@ read before the offset is skipped.
 
 Premium users:
 ```
-/v1/search/users?search=[{"c":"is_premium","o":"=","v":"1","n":"AND"}]
+/api/search/users?search=[{"c":"is_premium","o":"=","v":"1","n":"AND"}]
 ```
 
 Bots or scam-flagged accounts (note precedence — this is `bot OR (scam)`):
 ```
-/v1/search/users?search=[{"c":"type","o":"=","v":"bot","n":"OR"},{"c":"is_scam","o":"=","v":"1","n":"AND"}]
+/api/search/users?search=[{"c":"type","o":"=","v":"bot","n":"OR"},{"c":"is_scam","o":"=","v":"1","n":"AND"}]
 ```
 
 Users whose bio ever contained "admin", sorted by creation date:
 ```
-/v1/search/users?sort=created_at&order=desc&search=[{"c":"hist_bio","o":"LIKE","v":"admin","n":"AND"}]
+/api/search/users?sort=created_at&order=desc&search=[{"c":"hist_bio","o":"LIKE","v":"admin","n":"AND"}]
 ```
 
 Users created on or after a date:
 ```
-/v1/search/users?search=[{"c":"created_at","o":">=","v":"2026-07-01","n":"AND"}]
+/api/search/users?search=[{"c":"created_at","o":">=","v":"2026-07-01","n":"AND"}]
 ```
 
 Users with no linked personal chat:
 ```
-/v1/search/users?search=[{"c":"personal_chat_id","o":"IS NULL","n":"AND"}]
+/api/search/users?search=[{"c":"personal_chat_id","o":"IS NULL","n":"AND"}]
 ```
 
 (URL-encode the `search` value in real requests.)

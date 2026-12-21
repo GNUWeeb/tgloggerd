@@ -17,8 +17,8 @@ import (
 
 // The record of each session cookie, web_sessions
 // (decisions/2026-11-18-sessions-list.md). A session is its cookie: the
-// key is the SHA-256 of the cookie value, so the cookie format both web
-// services read stays as it is. Both services refuse a cookie whose
+// key is the SHA-256 of the cookie value, so the cookie format stays as
+// the Drogon web made it. The service refuses a cookie whose
 // row is ended (revoked_at set); rows of an older session_epoch are
 // dead through the epoch already and are pruned.
 
@@ -130,7 +130,7 @@ func TouchSession(ctx context.Context, db *sql.DB, row uint64, ip string) error 
 
 // EndSessionKey ends the session with this cookie key (a sign-out),
 // recording it ended when it had no row yet, so the cookie stops
-// working on both services even if it was copied.
+// working even if it was copied.
 func EndSessionKey(ctx context.Context, db *sql.DB, n NewSession) error {
 	_, err := db.ExecContext(ctx,
 		"INSERT INTO web_sessions (web_user_id, token_hash, epoch, expires, "+
@@ -218,7 +218,7 @@ func ListSessions(ctx context.Context, db *sql.DB, uid uint64) ([]SessionRow, er
 	return out, rows.Err()
 }
 
-// EndOtherSessions ends every session of the account on both services
+// EndOtherSessions ends every session of the account
 // by bumping its session_epoch, recorded or not, and returns the new
 // epoch for the caller's new cookie.
 func EndOtherSessions(ctx context.Context, db *sql.DB, uid uint64) (uint32, error) {

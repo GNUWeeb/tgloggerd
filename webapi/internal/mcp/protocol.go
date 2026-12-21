@@ -12,7 +12,7 @@
 // internal/server/mcp.go and token.go.
 //
 // Nothing here reads a group that is not on the curated exposure list,
-// telegram_public_groups: every message query goes through msgGate and
+// telegram_public_groups, as readable over MCP: every message query goes through msgGate and
 // every group query carries the list as a condition (tools.go).
 package mcp
 
@@ -217,7 +217,7 @@ func (s *Server) handle(ctx context.Context, m any) (any, bool) {
 		result = map[string]any{}
 	case "tools/list":
 		// No pagination: the tool set is small and fixed.
-		result = map[string]any{"tools": s.listTools()}
+		result = map[string]any{"tools": s.listTools(ctx)}
 	case "tools/call":
 		result, err = s.callTool(ctx, params)
 	default:
@@ -257,9 +257,15 @@ func (s *Server) initializeResult(params map[string]any) map[string]any {
 	return r
 }
 
-func (s *Server) listTools() []any {
+// listTools is the tools the token's policy allows (policy.go), every
+// tool for a token without an allowlist.
+func (s *Server) listTools(ctx context.Context) []any {
+	pol := policyOf(ctx)
 	out := make([]any, 0, len(s.names))
 	for _, n := range s.names {
+		if !pol.allowsTool(n) {
+			continue
+		}
 		t := s.tools[n]
 		j := map[string]any{"name": t.Name}
 		if t.Title != "" {
@@ -286,13 +292,21 @@ func toolFailure(text string) map[string]any {
 	}
 }
 
-func (s *Server) callTool(ctx context.Context, params map[string]any) (any, error) {
+func (s *Server) callTool(ctx context.Context, params map[string]any) (res any, err error) {
+	// The read record (callrecord.go): every tools/call that gets an
+	// answer, an unknown tool's included.
+	if rec := callRecordFrom(ctx); rec != nil {
+		defer func() { rec.record(params, res, err) }()
+	}
 	name, ok := params["name"].(string)
 	if !ok {
 		return nil, &RPCError{InvalidParams, `tools/call requires a string "name"`}
 	}
+	// A tool the token's policy does not allow does not exist for it:
+	// the same answer as an unknown tool, before anything else is
+	// looked at, and the read record keeps it as one.
 	t := s.tools[name]
-	if t == nil {
+	if t == nil || !policyOf(ctx).allowsTool(name) {
 		return nil, &RPCError{InvalidParams, "Unknown tool: " + name}
 	}
 	args := map[string]any{}

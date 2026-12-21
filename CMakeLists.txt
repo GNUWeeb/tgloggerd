@@ -181,7 +181,8 @@ find_package(OpenSSL 3.5 REQUIRED)
 # libcurl (HTTPS) for the Discord webhook forwarder.
 find_package(CURL REQUIRED)
 # libsodium: the daemon mints the web's /files/<token> URLs for Discord
-# avatar/media links, using the same construction as web/src/auth/FileToken.
+# avatar/media links, using the same construction as the web service
+# (webapi/internal/auth/filetoken.go).
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SODIUM REQUIRED libsodium)
 # std::thread in the background worker/file pools needs the platform threads

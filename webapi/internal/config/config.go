@@ -5,12 +5,12 @@
 
 // Package config reads the service's settings from the environment.
 //
-// The database settings are the Drogon web's (web/src/Config.hpp), with
-// the same names, defaults and fallbacks, so one .env serves both web
-// services while they run side by side; so are the key, session, login
-// and daemon settings, which must agree for sessions and tokens to work
-// in both. Only the listening address is the service's own (WEBAPI_*),
-// since both listen at the same time.
+// The database, key, session, login and daemon settings are the ones
+// the Drogon web read, with the same names, defaults and fallbacks, so
+// the deployment's env files carried over when the service replaced it;
+// the key and the daemon settings must agree with the daemon's. The
+// listening address is the service's own (WEBAPI_*), as the two once
+// listened side by side.
 package config
 
 import (
@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -142,6 +143,17 @@ type Config struct {
 	// MCPLogRequests is MCP_LOG_REQUESTS == "1": log the shape of the
 	// requests to /mcp.
 	MCPLogRequests bool
+	// MCPReadLogDays is MCP_READ_LOG_DAYS: how many days the MCP read
+	// record (web_mcp_reads) keeps a call, default 90; 0 keeps every
+	// call.
+	MCPReadLogDays int
+	// MCPSocket is WEBAPI_MCP_SOCKET: an absolute path at which /mcp,
+	// and nothing else, is also served on a Unix socket; "" serves it
+	// on TCP only. MCPSocketGroup is WEBAPI_MCP_SOCKET_GROUP, the
+	// numeric group id the socket is given, -1 to keep the one it
+	// gets from its directory.
+	MCPSocket      string
+	MCPSocketGroup int
 	// Mail is the SMTP relay (WEBAPI_SMTP_*), nil when
 	// WEBAPI_SMTP_HOST is unset: no mail is sent (email is optional).
 	// The links in mail point to PublicURL.
@@ -435,7 +447,7 @@ func FromEnv() (*Config, error) {
 	}
 
 	// Without the key nothing can be signed in or served, so a missing
-	// or unusable one stops the service, as it stops the Drogon web.
+	// or unusable one stops the service, as it stopped the Drogon web.
 	if c.AppKey, err = auth.DecodeAppKey(os.Getenv("WEB_APP_KEY")); err != nil {
 		return nil, err
 	}
@@ -532,6 +544,16 @@ func FromEnv() (*Config, error) {
 	c.MCPThreads = min(max(c.MCPThreads, 1), 16)
 	c.MCPAllowedOrigins = env("MCP_ALLOWED_ORIGINS", "")
 	c.MCPLogRequests = env("MCP_LOG_REQUESTS", "0") == "1"
+	if c.MCPReadLogDays, err = integer("MCP_READ_LOG_DAYS", "90"); err != nil {
+		return nil, err
+	}
+	if c.MCPReadLogDays < 0 {
+		return nil, fmt.Errorf("MCP_READ_LOG_DAYS: %d is below 0", c.MCPReadLogDays)
+	}
+	if c.MCPSocket, c.MCPSocketGroup, err = mcpSocket(os.Getenv("WEBAPI_MCP_SOCKET"),
+		os.Getenv("WEBAPI_MCP_SOCKET_GROUP")); err != nil {
+		return nil, err
+	}
 
 	if err := mailFromEnv(&c); err != nil {
 		return nil, err
@@ -541,6 +563,36 @@ func FromEnv() (*Config, error) {
 	}
 
 	return &c, nil
+}
+
+// maxSocketPath is the longest path a Unix socket can be bound to on
+// Linux: sun_path's 108 bytes less the terminating NUL.
+const maxSocketPath = 107
+
+// mcpSocket checks WEBAPI_MCP_SOCKET and WEBAPI_MCP_SOCKET_GROUP: an
+// absolute path short enough to bind, or "" for none; a numeric group
+// id, or "" (-1) for the directory's. A group without a socket is a
+// mistake, not something to ignore.
+func mcpSocket(path, group string) (string, int, error) {
+	gid := -1
+	if group != "" {
+		n, err := strconv.Atoi(group)
+		if err != nil || n < 0 {
+			return "", 0, fmt.Errorf("WEBAPI_MCP_SOCKET_GROUP: %q is not a numeric group id", group)
+		}
+		gid = n
+	}
+	switch {
+	case path == "" && gid >= 0:
+		return "", 0, fmt.Errorf("WEBAPI_MCP_SOCKET_GROUP is set without WEBAPI_MCP_SOCKET")
+	case path == "":
+		return "", -1, nil
+	case !filepath.IsAbs(path):
+		return "", 0, fmt.Errorf("WEBAPI_MCP_SOCKET: %q is not an absolute path", path)
+	case len(path) > maxSocketPath:
+		return "", 0, fmt.Errorf("WEBAPI_MCP_SOCKET: %q is longer than %d bytes", path, maxSocketPath)
+	}
+	return filepath.Clean(path), gid, nil
 }
 
 // mailFromEnv reads the SMTP relay and the links' settings

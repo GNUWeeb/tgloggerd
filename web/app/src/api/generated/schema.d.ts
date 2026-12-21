@@ -59,7 +59,7 @@ export interface paths {
         put?: never;
         /**
          * Sign out this browser
-         * @description Clears the session cookie, ends the session's record, so a copy of the cookie stops working on both web services, and audits a logout when the cookie opens. The account's other sessions stay signed in. The CSRF token must match the session cookie; a request without a session cookie fails that check.
+         * @description Clears the session cookie, ends the session's record, so a copy of the cookie stops working, and audits a logout when the cookie opens. The account's other sessions stay signed in. The CSRF token must match the session cookie; a request without a session cookie fails that check.
          */
         post: operations["logout"];
         delete?: never;
@@ -151,7 +151,7 @@ export interface paths {
          *
          *     Topics: `chat:<chat_id>` (message.new, message.edited, message.deleted and file.stored of one chat), `messages` (the same for every chat the viewer may see), `user:<id>` (user.updated), `group:<chat_id>` (group.updated), `stats` (stats.changed) and `bots` (bot.updated, for the bots the viewer may see). Repeats count once; at most 2000 topics, and the request line may run to tens of kilobytes. Kinds may be added; a client skips kinds it does not know.
          *
-         *     Signed out: a visitor reading the public chat of an exposed group (MCP exposure) may open a stream without a session, for `chat:<chat_id>` topics of exposed groups only, at most 4 per stream (WEBAPI_LIVE_PUBLIC_TOPICS). Any other topic, a group that is not exposed or does not exist, or more chats than that answer 401 unauthenticated alike, as the chat window answers a visitor. Such a stream differs from a signed-in one: its frames carry no `id:` line and its events no seq (no resuming: `last` and Last-Event-ID are ignored and every stream starts with a `resync`, whose `refetch_interval` is the least number of seconds the client leaves between two refetches of a chat window); file.stored carries no file_id; the `retry:` is longer and varies per stream. A group withdrawn from exposure ends the stream with a session event of reason scope_changed, never revoked. Visitors' streams have caps of their own, apart from the signed-in ones, which keep their slots when the visitors' are taken: in all, per client address (an IPv4 address or an IPv6 /64) and opens per address per minute; a refused visitor gets 503 unavailable with Retry-After and should then refetch its chat every 30 seconds at most, not poll the tail.
+         *     Signed out: a visitor reading the public chat of an exposed group public on the web (web_public; a group readable over MCP alone is not) may open a stream without a session, for `chat:<chat_id>` topics of such groups only, at most 4 per stream (WEBAPI_LIVE_PUBLIC_TOPICS). Any other topic, a group that is not exposed or does not exist, or more chats than that answer 401 unauthenticated alike, as the chat window answers a visitor. Such a stream differs from a signed-in one: its frames carry no `id:` line and its events no seq (no resuming: `last` and Last-Event-ID are ignored and every stream starts with a `resync`, whose `refetch_interval` is the least number of seconds the client leaves between two refetches of a chat window); file.stored carries no file_id; the `retry:` is longer and varies per stream. A group withdrawn from exposure ends the stream with a session event of reason scope_changed, never revoked. Visitors' streams have caps of their own, apart from the signed-in ones, which keep their slots when the visitors' are taken: in all, per client address (an IPv4 address or an IPv6 /64) and opens per address per minute; a refused visitor gets 503 unavailable with Retry-After and should then refetch its chat every 30 seconds at most, not poll the tail.
          */
         get: operations["getEvents"];
         put?: never;
@@ -181,9 +181,9 @@ export interface paths {
          *
          *     A signed-in account that must change its password gets the password_change route for every page path except those three, until it has chosen its own (see Gates). There is no page gate on a missing email address.
          *
-         *     A path the service does not serve as a React page yet answers {"reload": true}, and the browser loads it in full. Something the viewer may not see answers 404 with the not_found route, exactly like something that does not exist; so does a path that is no page at all. A signed-out visitor gets 401 for every path but login, the three link pages and the public pages of exposed groups (group, group_chat, group_files and group_polls).
+         *     A path the service does not serve as a React page yet answers {"reload": true}, and the browser loads it in full. Something the viewer may not see answers 404 with the not_found route, exactly like something that does not exist; so does a path that is no page at all. A signed-out visitor gets 401 for every path but login, the three link pages and the public pages of exposed groups public on the web (web_public: group, group_chat, group_files and group_polls).
          *
-         *     So far the service loads the data of login, dashboard, user, user_history, user_chat, group, group_admins, group_history, group_members, group_files, group_polls, group_chat and message, of the list pages users, groups, files, group_messages and private_messages, of the settings pages, of the administration pages accounts, federations, federation, platform_fwd, fwd_telegram_discord, fwd_discord_telegram, join_chat, mcp, mcp_groups and mcp_tokens (each only for a viewer whose menu has it, not_found otherwise; the menu's mcp entry is for viewers holding mcp_tokens, and mcp_groups only for those holding mcp as well, so a member given mcp_tokens has mcp and mcp_tokens but not mcp_groups), of the three link pages (whose props are empty), and not_found. A signed-out visitor asking for the group_chat, group_files or group_polls of a group that is not exposed is asked to sign in (401 here, the redirect for the document), whether or not the group exists. A list page reads its list state from its query string (q, f the filters as a JSON array of Cond, sort, dir, page, per) through the advanced search (searchEntity) and the request scope. The users, groups, group_messages and private_messages lists take every field of their search registry (ListState.fields) with the search's operators and connectors, besides their own filter keys, and sort by the registry's sortable fields too; a filter or search text they refuse, or a search that runs out of time, answers the whole list with ListState.error, as the Drogon lists did. The files list drops a filter it does not take, not echoed in conds. per defaults to the viewer's rows_per_page and goes up to 1000. archive_total is there only for a viewer who sees the whole archive of that list. A Drogon list URL (search, offset, limit, order, without f, page, per and dir) is read as the same list, and the answer's url is the translated one, to put in the address bar. The user and group pages and their history pages take before, the history cursor (history_next). group_files takes kind (FileKind) and before, and group_polls before, as getGroupFiles and getGroupPolls do, except that a value that does not parse is ignored instead of answering 400. The page's document (its HTML, web-ssr.md section 5) is served at the page's own path for each route whose data the service loads, and there a signed-out visitor asking for a page that needs a session is redirected (302) to /login?next=<path and query>.
+         *     So far the service loads the data of login, dashboard, user, user_history, user_chat, group, group_admins, group_history, group_members, group_files, group_polls, group_chat and message, of the list pages users, groups, files, group_messages and private_messages, of the settings pages, of the administration pages accounts, federations, federation, platform_fwd, fwd_telegram_discord, fwd_discord_telegram, join_chat, mcp, mcp_groups and mcp_tokens (each only for a viewer whose menu has it, not_found otherwise; the menu's mcp entry is for viewers holding mcp_tokens, and mcp_groups only for those holding mcp as well, so a member given mcp_tokens has mcp and mcp_tokens but not mcp_groups), of the three link pages (whose props are empty), and not_found. A signed-out visitor asking for the group_chat, group_files or group_polls of a group that is not public on the web (web_public) is asked to sign in (401 here, the redirect for the document), whether or not the group exists. A list page reads its list state from its query string (q, f the filters as a JSON array of Cond, sort, dir, page, per) through the advanced search (searchEntity) and the request scope. The users, groups, group_messages and private_messages lists take every field of their search registry (ListState.fields) with the search's operators and connectors, besides their own filter keys, and sort by the registry's sortable fields too; a filter or search text they refuse, or a search that runs out of time, answers the whole list with ListState.error, as the Drogon lists did. The files list drops a filter it does not take, not echoed in conds. per defaults to the viewer's rows_per_page and goes up to 1000. archive_total is there only for a viewer who sees the whole archive of that list. A Drogon list URL (search, offset, limit, order, without f, page, per and dir) is read as the same list, and the answer's url is the translated one, to put in the address bar. The user and group pages and their history pages take before, the history cursor (history_next). group_files takes kind (FileKind) and before, and group_polls before, as getGroupFiles and getGroupPolls do, except that a value that does not parse is ignored instead of answering 400. The page's document (its HTML, web-ssr.md section 5) is served at the page's own path for each route whose data the service loads, and there a signed-out visitor asking for a page that needs a session is redirected (302) to /login?next=<path and query>.
          */
         get: operations["getPage"];
         put?: never;
@@ -231,7 +231,7 @@ export interface paths {
          *
          *     Messages sent as an album (consecutive rows sharing a media album id) come as one message: the first item's ids, date and sender, its media as `media` and the other items' as `album`, the caption and edits of the item that has one. A window whose edge cuts an album is extended to hold all of it, so an album always folds the same way; a window after an album's own message id therefore starts with that album again, which a client drops by `id`.
          *
-         *     Visibility: a group the viewer's scope sees, or any exposed group (MCP exposure), whose chat is public; a private chat to a viewer that sees private messages. A signed-out visitor may read the chats of exposed groups and gets 401 for anything else, whether it exists or not; a signed-in viewer gets 404 for what it may not see. A reply quotes a message of another chat only when the viewer sees that chat (reply_to.chat_id names it); otherwise reply_to is null. Senders are shown in full (counts, contact name) only to viewers that see all users.
+         *     Visibility: a group the viewer's scope sees, or any exposed group public on the web (web_public), whose chat is public; a private chat to a viewer that sees private messages. A signed-out visitor may read the chats of such groups (not of those readable over MCP alone) and gets 401 for anything else, whether it exists or not; a signed-in viewer gets 404 for what it may not see. A reply quotes a message of another chat only when the viewer sees that chat (reply_to.chat_id names it); otherwise reply_to is null. Senders are shown in full (counts, contact name) only to viewers that see all users.
          *
          *     A signed-out visitor's window is answered from a cache shared by every visitor, keyed by the chat and the query, so it may be up to WEBAPI_LIVE_PUBLIC_CACHE_SECS (2 by default) old; while one is being read, the visitors asking for the same window wait for that read instead of starting their own.
          *
@@ -275,7 +275,7 @@ export interface paths {
         };
         /**
          * Advanced search over one entity
-         * @description The advanced search of web/docs/search-api.md: a flat chain of conditions over the entity's field registry, sorted and paged, with the rows as arrays aligned to `cols`. The same parameters and the same answer as the Drogon web's GET /v1/search/{entity}, which it ports; it is under /api/ like the rest of this service, while the Drogon pages keep calling their own until they move here.
+         * @description The advanced search of web/docs/search-api.md: a flat chain of conditions over the entity's field registry, sorted and paged, with the rows as arrays aligned to `cols`. The same parameters and the same answer as the Drogon web's GET /v1/search/{entity}, which it ports; it is under /api/ like the rest of this service.
          *
          *     Everything is read through the request scope. Private messages do not exist (404) for a viewer who may not see private chats. The other entities' rows are limited in the query itself, so rows, totals and estimates count only what the viewer may see: a member sees the users of its visible groups by id, name, username, type and photo only (`fields` and `cols` shrink to those), and the files and messages of its visible groups. A total is the storage engine's estimate of a whole table (total_exact false) only for a viewer who sees that whole table, and only when counting it failed. Group messages without conditions are counted by their groups' message counts, exactly, for every viewer.
          *
@@ -341,7 +341,7 @@ export interface paths {
         put?: never;
         /**
          * Change the password
-         * @description Every other session of the account ends (its session_epoch moves on), on both web services. This one is issued a new session cookie, which changes its CSRF token: the answer carries the new one. It also ends a forced change after a password set for the account, and is served while that gate is up. The new password must differ from the current one. Wrong current passwords are throttled per account like sign-ins. The account's verified address is told when mail is set up (a security notice). Audited as password_change or password_change_fail.
+         * @description Every other session of the account ends (its session_epoch moves on). This one is issued a new session cookie, which changes its CSRF token: the answer carries the new one. It also ends a forced change after a password set for the account, and is served while that gate is up. The new password must differ from the current one. Wrong current passwords are throttled per account like sign-ins. The account's verified address is told when mail is set up (a security notice). Audited as password_change or password_change_fail.
          */
         post: operations["changePassword"];
         delete?: never;
@@ -568,7 +568,7 @@ export interface paths {
         };
         /**
          * The account's sessions
-         * @description Every live session of the account, this one first, then by last use: the sessions page's data (web/docs/settings.md). A session signed in on the Drogon web is listed once it has reached this service. device is a short description of the browser's User-Agent, ip the address of its last use, place empty (no location source yet); started and last are UTC.
+         * @description Every live session of the account, this one first, then by last use: the sessions page's data (web/docs/settings.md). A session signed in before the records existed is listed once it has reached this service. device is a short description of the browser's User-Agent, ip the address of its last use, place empty (no location source yet); started and last are UTC.
          */
         get: operations["listSessions"];
         put?: never;
@@ -591,7 +591,7 @@ export interface paths {
         post?: never;
         /**
          * Sign out one of the account's other sessions
-         * @description That session ends on both web services. Ending this browser's own session signs it out and clears its cookie. An id that is not one of the account's live sessions answers 404.
+         * @description That session ends. Ending this browser's own session signs it out and clears its cookie. An id that is not one of the account's live sessions answers 404.
          */
         delete: operations["endSession"];
         options?: never;
@@ -610,7 +610,7 @@ export interface paths {
         put?: never;
         /**
          * Sign out every other session of the account
-         * @description Every other session ends on both web services, listed or not, as after a password change. This one stays signed in with a new cookie, and its CSRF token changes: send the answered one from now on.
+         * @description Every other session ends, listed or not, as after a password change. This one stays signed in with a new cookie, and its CSRF token changes: send the answered one from now on.
          */
         post: operations["endOtherSessions"];
         delete?: never;
@@ -663,7 +663,7 @@ export interface paths {
         head?: never;
         /**
          * Change an account
-         * @description Changes the fields given: name, email, role, an admin's federations (admin_of) and restrictions, a member's grants (its federations and the groups granted in them) and abilities. A role change ends the account's sessions on both services, and drops what belonged to the old role: a member made admin leaves its federations, and its grants and abilities go; an admin made member administers none, loses its restrictions and is filed in Default, with no groups granted, unless grants say otherwise.
+         * @description Changes the fields given: name, email, role, an admin's federations (admin_of) and restrictions, a member's grants (its federations and the groups granted in them) and abilities. A role change ends the account's sessions, and drops what belonged to the old role: a member made admin leaves its federations, and its grants and abilities go; an admin made member administers none, loses its restrictions and is filed in Default, with no groups granted, unless grants say otherwise.
          *
          *     admin_of and restrict are a superadmin's to send (403 otherwise); admin_of is for admins (an empty list for anyone). grants replace the member's federations among those the viewer administers, all of them for a superadmin; the others stay. A grant naming a federation files the member in it, and leaving a federation out unfiles the member there, which drops the groups granted there. group_ids replaces the groups granted in that federation: each must be a group of the federation (its groups; for Default, a group of the archive that no other federation holds) that the viewer sees, else 400 bad_request with field grants. A grant of a federation the member is in already and the viewer does not administer passes, so the accounts page can send the member's whole list, and changes nothing there, its group_ids included; one that files it in a federation the viewer does not administer answers 403. From the member's next request it sees exactly its granted groups, the union over its federations, and the people who appear in them (web-accounts.md section 5). A grant goes when its group leaves the federation (for Default: joins another federation), when the member leaves the federation, and when the account stops being a member. abilities (forward, fetch_files, mcp_tokens) replace a member's abilities; they are for an account that is, or this change makes, a member (400 bad_request otherwise), and an unknown one answers 400 bad_request with field abilities. A superadmin, and an admin managing the member, sets them. restrict.hide_private hides private chats and their messages from an admin at once (every private page, chat, search and count answers 404 or leaves them out); it is for an account that is, or this change makes, an admin (400 bad_request otherwise), and it is cleared when an admin becomes another role. restrict.hide_groups (group ids) replaces the groups hidden from an admin: from its next request they are in no list, search, count or chat search, their pages and APIs answer 404, and messages elsewhere that refer to them (posted as, forwarded from, replying from one) do not name them. A non-empty list is for an admin as hide_private is, a group the archive does not have answers 400 bad_request with field hide_groups, and the list is cleared when an admin becomes another role. Exposed groups stay public. restrict.join_chat grants an admin Join chat (off by default): from its next request the join_chat page and menu entry are its, and previewJoin and joinChat answer it; without it they answer 404. It is for an admin as hide_private is, and it is cleared when an admin becomes another role. Superadmins always may join chats, and an admin cannot grant it, as it sends no restrict at all.
          *
@@ -683,7 +683,7 @@ export interface paths {
         put?: never;
         /**
          * Disable an account
-         * @description Accounts are disabled, never deleted. Its sessions end on both services; it can no longer sign in, and its links stop working. Its forwarding keeps running, and the forwarding lists answer it as an owner that is not active ("owner disabled"). The account's verified address is told (a security notice). Audited as account_disable; disabling a disabled account changes nothing and tells nothing.
+         * @description Accounts are disabled, never deleted. Its sessions end; it can no longer sign in, and its links stop working. Its forwarding keeps running, and the forwarding lists answer it as an owner that is not active ("owner disabled"). The account's verified address is told (a security notice). Audited as account_disable; disabling a disabled account changes nothing and tells nothing.
          */
         post: operations["disableAccount"];
         delete?: never;
@@ -723,7 +723,7 @@ export interface paths {
         put?: never;
         /**
          * Reset an account's password
-         * @description Every session of the account ends on both services. Two answers (decisions/2026-11-18-email-optional.md): when the account has a verified address and mail is set up, its password is removed and a set-password link (see Email links) goes to the address, valid for WEBAPI_INVITE_LINK_TTL, and the account signs in again once it has set a new one ({"link_sent": true}); otherwise the account gets a random temporary password, answered once here and never stored or logged in plain text, which it must change at its next sign-in ({"link_sent": false, "temporary_password": "..."}). Audited as account_password_reset, without the password.
+         * @description Every session of the account ends. Two answers (decisions/2026-11-18-email-optional.md): when the account has a verified address and mail is set up, its password is removed and a set-password link (see Email links) goes to the address, valid for WEBAPI_INVITE_LINK_TTL, and the account signs in again once it has set a new one ({"link_sent": true}); otherwise the account gets a random temporary password, answered once here and never stored or logged in plain text, which it must change at its next sign-in ({"link_sent": false, "temporary_password": "..."}). Audited as account_password_reset, without the password.
          */
         post: operations["resetAccountPassword"];
         delete?: never;
@@ -763,7 +763,7 @@ export interface paths {
         put?: never;
         /**
          * End every session of an account
-         * @description On both services, by moving the account's session_epoch on; the viewer's own sessions too when it is the viewer's account. Audited as account_signout_everywhere.
+         * @description By moving the account's session_epoch on; the viewer's own sessions too when it is the viewer's account. Audited as account_signout_everywhere.
          */
         post: operations["signOutAccountEverywhere"];
         delete?: never;
@@ -1166,8 +1166,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Expose a group through the MCP endpoint
-         * @description For viewers with the mcp ability (superadmins and admins today), and only groups the viewer may see (web-accounts.md section 4): a hidden or unknown group is 404. The note is cut to 255 characters. A group already exposed is 409 already_exposed; its note changes by setMcpGroupNote. Exposing also makes the group's chat public on the web (web/docs/mcp.md). Audited as mcp_expose.
+         * Expose a group through the MCP endpoint, on the web, or both
+         * @description For viewers with the mcp ability (superadmins and admins today), and only groups the viewer may see (web-accounts.md section 4): a hidden or unknown group is 404. The note is cut to 255 characters. A group already exposed is 409 already_exposed; its note and properties change by setMcpGroupNote. An exposed group has two properties (web/docs/mcp.md, Exposure): mcp_readable, the MCP endpoint reads it, and web_public, its chat is public on the web to signed-out visitors. Each is true when left out, so a body without them exposes the group both ways; both false is 400 no_exposure. Audited as mcp_expose, whose detail names the one property when only one is set.
          */
         post: operations["exposeMcpGroup"];
         delete?: never;
@@ -1194,8 +1194,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Change the note of an exposed group
-         * @description Under the same permission as exposeMcpGroup. The note is trimmed and cut to 255 characters; an empty one clears it. Who exposed the group and when stay as they are. A group the viewer may not see, or one not exposed, is 404; a body without note is 400. Audited as mcp_note, with the old and the new note; an unchanged note is not audited.
+         * Change the note or the properties of an exposed group
+         * @description Under the same permission as exposeMcpGroup. The note is trimmed and cut to 255 characters; an empty one clears it. mcp_readable and web_public turn the group's two properties on or off; a field left out keeps its value. Who exposed the group and when stay as they are. A group the viewer may not see, or one not exposed, is 404; a body with none of the three fields is 400; a change that would leave neither property is 400 no_exposure and changes nothing (withdraw the group instead, unexposeMcpGroup). Audited as mcp_note, with the old and the new note, and as mcp_exposure, one row per property that changed ("group <id> web_public on -> off"); what is unchanged is not audited.
          */
         patch: operations["setMcpGroupNote"];
         trace?: never;
@@ -1214,6 +1214,8 @@ export interface paths {
          * @description For viewers holding mcp_tokens: superadmins, admins, and members given it; anyone else gets 404. The token (tgmcp_ and 64 hex digits) is in this answer only; it is stored as its SHA-256 and in no log or audit row. The name, 1 to 64 characters after trimming, tells tokens apart. owner_id names the account that will own it, one of McpTokensProps.owners (the viewer when left out): a superadmin mints for any active account that may hold tokens, an admin for itself or an active member it manages that holds mcp_tokens, a member only for itself; any other owner_id is 400 bad_request. The token is always minted by the viewer, which stays the account its requests are attributed to (minted_by): disabling that account disables the token. Audited as mcp_token_create, with the name, and owner_set.
          *
          *     scope narrows what the token reads (McpScopeWrite; left out or empty, it reads every exposed group). It is checked as renameMcpToken checks it and, when not empty, audited as mcp_token_scope as well.
+         *
+         *     policy limits what the token may do (McpTokenPolicyWrite; left out, every tool, file URLs and deleted messages, as every token before the policy). It is checked as renameMcpToken checks it, before anything is written, and when it is not the default, audited as mcp_token_policy as well.
          */
         post: operations["createMcpToken"];
         delete?: never;
@@ -1236,10 +1238,12 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Rename an MCP bearer token, or set its scope
-         * @description For whoever manages the token (see revokeMcpToken); a token the viewer does not manage is 404 like an unknown one. The body carries name, scope or both; with neither it is 400 bad_request. The name is trimmed and cut to 64 characters and must not end up empty (400 bad_request). A revoked token can be renamed too. An unchanged name answers 204 and audits nothing; a change is audited as mcp_token_rename, with the old and the new name.
+         * Rename an MCP bearer token, or set its scope or policy
+         * @description For whoever manages the token (see revokeMcpToken); a token the viewer does not manage is 404 like an unknown one. The body carries any of name, scope and policy; with none of them it is 400 bad_request. Each is checked before any is written. The name is trimmed and cut to 64 characters and must not end up empty (400 bad_request). A revoked token can be renamed too. An unchanged name answers 204 and audits nothing; a change is audited as mcp_token_rename, with the old and the new name.
          *
          *     scope replaces the token's scope as a whole (McpScopeWrite; an empty list makes it read every exposed group again). An entry of an unknown kind, with an id of the wrong sign, naming a federation that does not exist, a group the viewer cannot see (unless the token already holds that entry: it is kept as it is, so a form sending the whole scope back saves) or an unknown user, or more than 200 entries, is 400 bad_request, and nothing is changed. A private entry is written only by a superadmin, on a token owned by a superadmin or without an owner record; anyone else is 403 forbidden, so an admin editing a token that still holds an inactive private entry drops it to save. An unchanged scope audits nothing; a change is audited as mcp_token_scope, with the entries written. The scope is applied from the token's next request on.
+         *
+         *     policy replaces the token's policy as a whole (McpTokenPolicyWrite; a field left out is its default, so {} is the default policy again). A tool that /mcp does not have (McpTokensProps.tool_options) is 400 bad_request, and nothing is changed. An unchanged policy audits nothing; a change is audited as mcp_token_policy (token <id>: "no file URLs" and "hide deleted" when set, then tools <names> or every tool, so a row cut to its length loses tool names, never a switch). The policy is applied from the token's next request on.
          */
         patch: operations["renameMcpToken"];
         trace?: never;
@@ -1278,6 +1282,26 @@ export interface paths {
          * @description Superadmins only (McpTokensProps.can_transfer); anyone else gets 404. owner_id is one of McpTokensProps.owners: an active account that may hold tokens (a superadmin, an admin, or a member holding mcp_tokens); any other is 400 bad_request. A revoked token can be transferred too. The token keeps working and keeps minted_by, the account its requests are attributed to. Transferring to the owner it has changes nothing and audits nothing. Audited as mcp_token_transfer and owner_transfer (owner_set for a token that had no owner record).
          */
         post: operations["transferMcpToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mcp/tokens/{id}/reads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An MCP token's read record
+         * @description One record per tools/call the token made that got an answer (McpRead), newest first, a page at a time: limit records (1 to 200, default 50), those older than the record before names when it is given. next_before is the before of the next page, null on the last. For whoever manages the token, by the rule of the tokens list (see revokeMcpToken); a token the viewer does not manage is 404 like an unknown one, and every token is 404 to an account without mcp_tokens. A revoked token's record is shown too. A bad limit or before is 400 bad_request. Records are written within about a second of the call and kept MCP_READ_LOG_DAYS days (web/docs/mcp.md "Read record").
+         */
+        get: operations["getMcpTokenReads"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1442,7 +1466,7 @@ export interface paths {
         };
         /**
          * A page of a group's files
-         * @description The files the group's messages carry, by the message that carried each, newest message first (by Telegram message id), 50 a page: the messages of one of the FileKind kinds whose main file is their content, or with kind of that kind only. The group page's Files tab (route group_files) carries the first page of the same list in its props; this answers it and the following ones (before = next_before). Each page is one query on the group's messages, the senders and the videos' pictures in one batch each. For a viewer whose scope sees the group. Public for an exposed group (telegram_public_groups), as its chat is: a viewer whose scope does not see it (signed out, a member not granted it, an admin it is hidden from) gets the same list as the public chat shows the group, with its senders named and its file links given by the same anonymous rules (a chat the viewer does not see is "(hidden chat)"), and the videos' pictures from the group's own messages. Any other group is 401 for a signed-out visitor and 404 for the others, whether or not it exists.
+         * @description The files the group's messages carry, by the message that carried each, newest message first (by Telegram message id), 50 a page: the messages of one of the FileKind kinds whose main file is their content, or with kind of that kind only. The group page's Files tab (route group_files) carries the first page of the same list in its props; this answers it and the following ones (before = next_before). Each page is one query on the group's messages, the senders and the videos' pictures in one batch each. For a viewer whose scope sees the group. Public for an exposed group public on the web (telegram_public_groups.web_public), as its chat is: a viewer whose scope does not see it (signed out, a member not granted it, an admin it is hidden from) gets the same list as the public chat shows the group, with its senders named and its file links given by the same anonymous rules (a chat the viewer does not see is "(hidden chat)"), and the videos' pictures from the group's own messages. Any other group is 401 for a signed-out visitor and 404 for the others, whether or not it exists.
          */
         get: operations["getGroupFiles"];
         put?: never;
@@ -1945,6 +1969,7 @@ export interface components {
             type: "supergroup" | "basic_group" | "channel";
             photo: string | null;
             msg_count?: number;
+            /** @description The group's chat is public on the web (an exposed group with web_public); a group readable over MCP alone is false. */
             exposed?: boolean;
             /** @description Telegram's member count of the group, as the daemon last stored it (from the group's full info and its updates); null before it has one. Every viewer of the group gets it. Always sent by the service; required where the schemas that extend this one say so. */
             member_count?: number | null;
@@ -3501,7 +3526,7 @@ export interface components {
             /** @description The capabilities entry of the list's entity (GET /api/search/capabilities), so the page can offer the engine's options; present only with an engine configured. The page's query takes the search API's options for its filters: fuzzy=1, highlight=1 and engine=mysql. */
             engine?: components["schemas"]["SearchEngineEntity"];
         };
-        /** @description The group route (/groups/{id}, not its admins or history tabs) for an exposed group the viewer's scope does not see: signed out, a member without it, an admin it is hidden from. As public as the group's chat: its summary and counts, with none of its admins, history, posters, activity or files. A group neither visible nor exposed answers a sign-in to a visitor and 404 to the others. */
+        /** @description The group route (/groups/{id}, not its admins or history tabs) for an exposed group public on the web (web_public) the viewer's scope does not see: signed out, a member without it, an admin it is hidden from. As public as the group's chat: its summary and counts, with none of its admins, history, posters, activity or files. A group neither visible nor exposed answers a sign-in to a visitor and 404 to the others. */
         GroupPublicProps: {
             /** @constant */
             public: true;
@@ -4307,7 +4332,7 @@ export interface components {
              */
             checked_at: number;
         };
-        /** @description exposed_groups and exposed_messages count the exposed groups the viewer sees; active_tokens and last_used are over the tokens not revoked that the viewer manages (McpTokensProps). */
+        /** @description exposed_groups and exposed_messages count the groups readable over MCP (mcp_readable) the viewer sees; active_tokens and last_used are over the tokens not revoked that the viewer manages (McpTokensProps). */
         McpIndexProps: {
             exposed_groups: number;
             /** Format: int64 */
@@ -4319,9 +4344,14 @@ export interface components {
         McpGroupsProps: {
             groups: {
                 group: components["schemas"]["GroupCounted"];
+                /** @description The group has an active public username on Telegram: a hint, never what exposes it. */
                 public_now: boolean;
                 note: string;
                 added: string;
+                /** @description The MCP endpoint reads the group. */
+                mcp_readable: boolean;
+                /** @description The group's chat, its JSON feed, its live stream and its public tabs are open to signed-out visitors. At least one of the two properties is true. */
+                web_public: boolean;
             }[];
         };
         /**
@@ -4329,7 +4359,9 @@ export interface components {
          *
          *     A token's owner is the owning account, with its role and whether it is active; a token without an owner record counts as the superadmins' and is answered as shared (owner id 0, named "Shared", active). minted_by is the account that minted it, which its requests are attributed to: when that account is disabled the token stops working, whoever owns it.
          *
-         *     A token's scope is what it reads (McpScopeEntry), empty for every exposed group. scope_options is what the token form may offer: the federations the viewer can see, the exposed groups the viewer can see, and private, true for a superadmin (who may give a private chat to a token a superadmin owns, or one without an owner record).
+         *     A token's scope is what it reads (McpScopeEntry), empty for every group readable over MCP. scope_options is what the token form may offer: the federations the viewer can see, the groups readable over MCP (mcp_readable) the viewer can see, and private, true for a superadmin (who may give a private chat to a token a superadmin owns, or one without an owner record).
+         *
+         *     A token's policy is what it may do (McpTokenPolicy). tool_options is every tool a policy may allow, in the order of tools/list.
          */
         McpTokensProps: {
             tokens: {
@@ -4337,6 +4369,7 @@ export interface components {
                 id: number;
                 name: string;
                 scope: components["schemas"]["McpScopeEntry"][];
+                policy: components["schemas"]["McpTokenPolicy"];
                 owner: components["schemas"]["FwdPerson"];
                 minted_by: components["schemas"]["FwdPerson"];
                 created: string;
@@ -4348,10 +4381,53 @@ export interface components {
             scope_options: {
                 /** @description The federations the viewer can see, by the rule of hidden_from_viewer scope entries: a federation that has at least one group, exposed or not, and none the viewer sees is left out (for Default, the groups in no other federation); one with no group stays. A new entry for a federation left out is refused with 400 bad_request, one a token already holds is kept (decisions/2026-11-22-mcp-scope-federation-options.md). */
                 federations: components["schemas"]["FedRef"][];
-                /** @description The exposed groups the viewer can see, by title. */
+                /** @description The groups readable over MCP the viewer can see, by title. */
                 groups: components["schemas"]["FedRef"][];
                 private: boolean;
             };
+            tool_options: string[];
+        };
+        /** @description What a token may do (web/docs/mcp.md "Token policy", decisions/2026-12-21-mcp-token-policy.md). tools is the tools it may call, by name, each once in the order of tools/list; empty for every tool. Any other tool is, for this token, a tool that does not exist: tools/list leaves it out and a call answers as an unknown tool. no_file_urls leaves every file link out of its answers (media, photos, a link preview's image), keeping the metadata and the address of the page a link preview shows. hide_deleted leaves deleted messages out of every message tool, with their edit history and deletion details. A field left out when writing is its default: empty, false, false, which is a token's behaviour without a policy. */
+        McpTokenPolicy: {
+            tools: string[];
+            no_file_urls: boolean;
+            hide_deleted: boolean;
+        };
+        /** @description A token's policy as written (McpTokenPolicy); a field left out is its default. */
+        McpTokenPolicyWrite: {
+            tools?: string[];
+            no_file_urls?: boolean;
+            hide_deleted?: boolean;
+        };
+        /**
+         * @description One tools/call of the token (web/docs/mcp.md "Read record"): what it named and got, never message text, filter values or the token. called_at is when the call started running; owner_id the token's owner at the call, null for a token without an owner record (the superadmins'); client where the call came from, as the request log names it; tool the tool asked for, an unknown tool's name as sent (at most 64 characters), empty when the call named none; chat_ids the call's group_id and group_ids, each once, at most 100; items the answer's count when it has one, 1 for a single object, 0 on an error; outcome ok, tool_error (an isError result) or rpc_error (a JSON-RPC error, such as an unknown tool), and error whether it is not ok.
+         *
+         *     A chat the viewer may not see (a group hidden from an admin, a group not granted to a member, a private chat to a viewer who sees none) is left out of chat_ids and counted in hidden_chats, and such a record's items, outcome, error and duration_ms are null: what the call got would tell whether the chat is there and how much of it the token reads, which the token list keeps from such a viewer too (hidden_from_viewer).
+         */
+        McpRead: {
+            /** Format: int64 */
+            id: number;
+            /** Format: date-time */
+            called_at: string;
+            /** Format: int64 */
+            owner_id: number | null;
+            client: string;
+            tool: string;
+            chat_ids: number[];
+            hidden_chats: number;
+            items: number | null;
+            /** @enum {string|null} */
+            outcome: "ok" | "tool_error" | "rpc_error" | null;
+            error: boolean | null;
+            /** Format: int64 */
+            duration_ms: number | null;
+        };
+        McpReadPage: {
+            /** Format: int64 */
+            token_id: number;
+            reads: components["schemas"]["McpRead"][];
+            /** Format: int64 */
+            next_before: number | null;
         };
         /**
          * @description federation (a federation's id, 0 for Default), group (a group's negative chat id) or private (a one-to-one chat: the peer user's id).
@@ -6995,6 +7071,10 @@ export interface operations {
                     /** Format: int64 */
                     group_id: number;
                     note?: string;
+                    /** @default true */
+                    mcp_readable?: boolean;
+                    /** @default true */
+                    web_public?: boolean;
                 };
             };
         };
@@ -7055,12 +7135,14 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    note: string;
+                    note?: string;
+                    mcp_readable?: boolean;
+                    web_public?: boolean;
                 };
             };
         };
         responses: {
-            /** @description The note is saved. */
+            /** @description The change is saved. */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -7087,6 +7169,7 @@ export interface operations {
                     /** Format: int64 */
                     owner_id?: number;
                     scope?: components["schemas"]["McpScopeWrite"];
+                    policy?: components["schemas"]["McpTokenPolicyWrite"];
                 };
             };
         };
@@ -7132,11 +7215,12 @@ export interface operations {
                 "application/json": {
                     name?: string;
                     scope?: components["schemas"]["McpScopeWrite"];
+                    policy?: components["schemas"]["McpTokenPolicyWrite"];
                 };
             };
         };
         responses: {
-            /** @description Renamed, or its scope set. */
+            /** @description Renamed, or its scope or policy set. */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -7205,6 +7289,36 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Csrf"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getMcpTokenReads: {
+        parameters: {
+            query?: {
+                /** @description A record id; the page holds the records before it. */
+                before?: number;
+                /** @description Records per page, 1 to 200, default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the record. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpReadPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
         };
     };

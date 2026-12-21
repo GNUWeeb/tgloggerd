@@ -845,19 +845,22 @@ export function load(url: string, persona: Persona): Loaded {
 		const ex = mcpExposed.filter((e) => s.group(e.group));
 		if (path === '/mcp-admin') {
 			const live = mcpMine(s).filter((t) => !t.revoked);
-			return { route: 'mcp', status: 200, props: { exposed_groups: ex.length, exposed_messages: ex.reduce((a, e) => a + e.group.msg_count, 0), active_tokens: live.length, last_used: live[0]?.last_used ? iso(live[0].last_used) : null, endpoint: 'https://tgd.example.org/mcp' } };
+			// The groups readable over MCP.
+			const rd = ex.filter((e) => e.mcp_readable !== false);
+			return { route: 'mcp', status: 200, props: { exposed_groups: rd.length, exposed_messages: rd.reduce((a, e) => a + e.group.msg_count, 0), active_tokens: live.length, last_used: live[0]?.last_used ? iso(live[0].last_used) : null, endpoint: 'https://tgd.example.org/mcp' } };
 		}
 		if (path === '/mcp-admin/groups') {
 			// The allowlist takes the mcp ability, which members never hold.
 			if (s.role === 'member') return notFound;
-			return { route: 'mcp_groups', status: 200, props: { groups: ex.map((e) => ({ group: { ...groupSummary(e.group), msg_count: e.group.msg_count }, public_now: e.public_now, note: e.note, added: iso(e.added) })) } };
+			return { route: 'mcp_groups', status: 200, props: { groups: ex.map((e) => ({ group: { ...groupSummary(e.group), msg_count: e.group.msg_count }, public_now: e.public_now, note: e.note, added: iso(e.added), mcp_readable: e.mcp_readable !== false, web_public: e.web_public !== false })) } };
 		}
 		if (path === '/mcp-admin/tokens') {
 			const tokens = mcpMine(s).sort((a, b) => b.id - a.id);
 			return { route: 'mcp_tokens', status: 200, props: {
-				tokens: tokens.map((t) => ({ id: t.id, name: t.name, owner: mcpPerson(t.owner), minted_by: mcpPerson(t.minted_by), created: iso(t.created), last_used: t.last_used ? iso(t.last_used) : null, revoked: t.revoked ? iso(t.revoked) : null, scope: mcpScopeOf(t, s) })),
+				tokens: tokens.map((t) => ({ id: t.id, name: t.name, owner: mcpPerson(t.owner), minted_by: mcpPerson(t.minted_by), created: iso(t.created), last_used: t.last_used ? iso(t.last_used) : null, revoked: t.revoked ? iso(t.revoked) : null, scope: mcpScopeOf(t, s), policy: mcpPolicyOf(t.id) })),
 				owners: mcpOwners(s).map((a) => mcpPerson(a.id)),
 				scope_options: mcpScopeOptions(s),
+				tool_options: MCP_TOOLS,
 				can_transfer: s.role === 'superadmin',
 			} };
 		}
@@ -1227,6 +1230,27 @@ function managesMcp(s, owner: number) {
 // accounts that may hold tokens and that it manages, by username.
 const mcpOwners = (s) => accounts.filter((a) => a.active && (a.role !== 'member' || a.abilities.includes('mcp_tokens')) && managesMcp(s, a.id)).sort((a, b) => a.username.localeCompare(b.username));
 const mcpMine = (s) => mcpToks.filter((t) => managesMcp(s, t.owner));
+// The tools of /mcp, in the order of tools/list, and each token's
+// policy (decisions/2026-12-21-mcp-token-policy.md); the research
+// agent's reads one chat's history only, as a bot answering in it would.
+const MCP_TOOLS = ['telegram_count_user_messages', 'telegram_get_group', 'telegram_get_group_history',
+	'telegram_get_message_history', 'telegram_get_messages', 'telegram_get_user', 'telegram_get_user_history',
+	'telegram_get_users', 'telegram_list_group_admins', 'telegram_list_group_senders', 'telegram_list_groups',
+	'telegram_list_recent_messages', 'telegram_popular_words', 'telegram_search_messages'];
+type McpPolicy = { tools: string[]; no_file_urls: boolean; hide_deleted: boolean };
+const MCP_POLICIES: Record<number, McpPolicy> = {
+	2: { tools: ['telegram_list_groups', 'telegram_search_messages'], no_file_urls: true, hide_deleted: true },
+};
+const mcpPolicyOf = (id: number): McpPolicy => MCP_POLICIES[id] ?? { tools: [], no_file_urls: false, hide_deleted: false };
+// A policy from a body, as Go checks it: a tool /mcp does not have is
+// 400; each tool once, in the order of tools/list.
+function checkMcpPolicy(p): [number, unknown] {
+	if (p === undefined || p === null) return [200, mcpPolicyOf(0)];
+	const tools: unknown[] = Array.isArray(p.tools) ? p.tools : [];
+	const bad = tools.find((t) => !MCP_TOOLS.includes(String(t)));
+	if (bad !== undefined) return [400, { error: 'bad_request', message: `${String(bad)} is not a tool of the MCP endpoint; a token's policy allows tools by their names in tools/list.` }];
+	return [200, { tools: MCP_TOOLS.filter((t) => tools.includes(t)), no_file_urls: !!p.no_file_urls, hide_deleted: !!p.hide_deleted }];
+}
 
 // Each token's scope (McpScopeEntry): federations, groups and, given by
 // a superadmin, private chats. None reads every exposed group. An entry
@@ -1283,7 +1307,7 @@ const mcpScopeOf = (t, s) => {
 			// (decisions/2026-11-22-mcp-scope-hidden-entries.md).
 			if (g && !s.group(g)) return { ...e, name: '', active: null, inactive_reason: 'hidden_from_viewer' };
 			name = g?.title ?? '';
-			const notExposed = !g || !mcpExposed.some((x) => x.group.id === e.id);
+			const notExposed = !g || !mcpExposed.some((x) => x.group.id === e.id && x.mcp_readable !== false);
 			const outside = (grants && !grants.some((x) => x.groupIds.includes(e.id))) || hidden.includes(e.id);
 			why = notExposed ? 'not_exposed' : outside ? 'outside_owner_grants' : null;
 		} else {
@@ -1299,7 +1323,7 @@ const mcpScopeOf = (t, s) => {
 const mcpScopeOptions = (s) => ({
 	// A federation hidden from the viewer is not offered.
 	federations: allFeds().filter((f) => !fedHiddenFrom(s, f)).map((f) => ({ id: f.id, name: f.name })),
-	groups: mcpExposed.filter((e) => s.group(e.group)).map((e) => ({ id: e.group.id, name: e.group.title })),
+	groups: mcpExposed.filter((e) => s.group(e.group) && e.mcp_readable !== false).map((e) => ({ id: e.group.id, name: e.group.title })),
 	private: s.role === 'superadmin',
 });
 // A scope as written for a token of `owner`: [200, refs], else the
@@ -1660,18 +1684,29 @@ export function adminApi(method: string, p: string, body, persona: Persona): [nu
 		if (!m[1]) {
 			const g = groups.find((x) => x.id === body.group_id);
 			if (!g) return [400, { error: 'bad_request', message: 'Choose a group.' }];
-			g.exposed = true; mcpExposed.push({ group: g, public_now: true, note: clipNote(String(body.note ?? '')), added: '2026-11-17 16:00:00' });
+			// Each property is on unless the body turns it off; never both.
+			const mcp = body.mcp_readable !== false, web = body.web_public !== false;
+			if (!mcp && !web) return [400, { error: 'no_exposure', message: 'An exposed group is readable over MCP, public on the web, or both.' }];
+			g.exposed = web; mcpExposed.push({ group: g, public_now: true, note: clipNote(String(body.note ?? '')), added: '2026-11-17 16:00:00', mcp_readable: mcp, web_public: web });
 			return [201, { group_id: g.id }];
 		}
 		const i = mcpExposed.findIndex((e) => String(e.group.id) === m[1]);
-		// The note alone changes: who exposed the group and when stay. As
-		// in Go, the body is checked first, then that the viewer sees the
-		// group, then that it is exposed.
+		// The note and the two properties change: who exposed the group
+		// and when stay. As in Go, the body is checked first, then that
+		// the viewer sees the group, then that it is exposed, then that a
+		// property is left on.
 		if (method === 'PATCH') {
-			if (typeof body.note !== 'string') return [400, { error: 'bad_request', message: 'A note is required.' }];
+			const has = (k: string) => k in body;
+			if (!has('note') && !has('mcp_readable') && !has('web_public')) return [400, { error: 'bad_request', message: 'Nothing to change.' }];
+			if ((has('note') && typeof body.note !== 'string') || ['mcp_readable', 'web_public'].some((k) => has(k) && typeof body[k] !== 'boolean')) return [400, { error: 'bad_request' }];
 			const g = getGroup(Number(m[1]));
 			if (!g || !s.group(g) || i < 0) return [404, { error: 'not_found' }];
-			mcpExposed[i].note = clipNote(body.note);
+			const x = mcpExposed[i];
+			const mcp = has('mcp_readable') ? body.mcp_readable : x.mcp_readable !== false;
+			const web = has('web_public') ? body.web_public : x.web_public !== false;
+			if (!mcp && !web) return [400, { error: 'no_exposure', message: 'An exposed group is readable over MCP, public on the web, or both.' }];
+			if (has('note')) x.note = clipNote(body.note);
+			x.mcp_readable = mcp; x.web_public = web; x.group.exposed = web;
 			return [204, null];
 		}
 		if (i < 0) return [404, { error: 'not_found' }];
@@ -1689,9 +1724,12 @@ export function adminApi(method: string, p: string, body, persona: Persona): [nu
 			if (!mcpOwners(s).some((a) => a.id === owner)) return [400, { error: 'bad_request', message: 'This account cannot own a token you mint.', field: 'owner_id' }];
 			const [st, scope] = checkMcpScope(s, body.scope ?? [], owner);
 			if (st !== 200) return [st, scope];
+			const [pst, policy] = checkMcpPolicy(body.policy);
+			if (pst !== 200) return [pst, policy];
 			const id = Math.max(...mcpToks.map((t) => t.id)) + 1;
 			mcpToks.push({ id, name, owner, minted_by: s.acct.id, created: '2026-11-17 16:00:00', last_used: '', revoked: null });
 			if ((scope as McpScopeRef[]).length) MCP_SCOPES[id] = scope as McpScopeRef[];
+			MCP_POLICIES[id] = policy as McpPolicy;
 			return [201, { id, token: 'tgmcp_standin_' + id + '_shown_once' }];
 		}
 		// Moving a token to another owner is a superadmin's alone.
@@ -1704,9 +1742,10 @@ export function adminApi(method: string, p: string, body, persona: Persona): [nu
 			t.owner = body.owner_id; return [204, null];
 		}
 		// A revoked token can be renamed too; the name is cut to 64. The
-		// name, the scope or both change; the scope is replaced whole.
+		// name, the scope, the policy or any of them change; the scope and
+		// the policy are replaced whole.
 		if (!m[2]) {
-			if (body.name === undefined && body.scope === undefined) return [400, { error: 'bad_request', message: 'A name or a scope is required.', field: 'name' }];
+			if (body.name === undefined && body.scope === undefined && body.policy === undefined) return [400, { error: 'bad_request', message: 'A name, a scope or a policy is required.', field: 'name' }];
 			// A name is checked only when one is sent: a scope alone may
 			// be written to a token that has none.
 			const name = body.name === undefined ? t.name : String(body.name).trim().slice(0, 64);
@@ -1717,8 +1756,15 @@ export function adminApi(method: string, p: string, body, persona: Persona): [nu
 				if (st !== 200) return [st, out];
 				scope = out as McpScopeRef[];
 			}
+			let policy: McpPolicy | undefined;
+			if (body.policy !== undefined) {
+				const [st, out] = checkMcpPolicy(body.policy);
+				if (st !== 200) return [st, out];
+				policy = out as McpPolicy;
+			}
 			t.name = name;
 			if (scope) MCP_SCOPES[t.id] = scope;
+			if (policy) MCP_POLICIES[t.id] = policy;
 			return [204, null];
 		}
 		t.revoked = '2026-11-17 16:00:00'; return [204, null];

@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// SessionCookie is the session cookie's name in both services.
+// SessionCookie is the session cookie's name, as the Drogon web named it.
 const SessionCookie = "tgw_session"
 
 // neverMaxAge is the cookie lifetime when sessions never expire: ten
@@ -192,7 +192,7 @@ func (c *Cookies) Clear(w http.ResponseWriter) {
 	http.SetCookie(w, c.cookie(SessionCookie, "", "/", -1))
 }
 
-// cookie has the flags both services set on every cookie. maxAge < 0
+// cookie has the flags set on every cookie, as the Drogon web set them. maxAge < 0
 // sends Max-Age=0.
 func (c *Cookies) cookie(name, value, path string, maxAge int) *http.Cookie {
 	return &http.Cookie{

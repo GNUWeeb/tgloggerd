@@ -8,16 +8,13 @@ sections 10 and 11; the daemon side is
 
 ## Which service serves it
 
-Two implementations exist while the web moves to Go
-([../../docs/design/web-go.md](../../docs/design/web-go.md)): the Drogon
-web's (`src/controllers/MediaController.cpp`, `src/media/Fetch.cpp`)
-and the Go service's (`webapi/internal/server/media.go`,
-`webapi/internal/media/`). nginx decides which one answers: `/files/`
-goes to Drogon until a `location /files/` sends it to the Go service
-([../../webapi/README](../../webapi/README), "Routing /files/ through
-nginx"). Both read the same store, TDLib directory, settings and
-tokens, so a link works on either. What follows holds for both, except
-where "Differences" says otherwise.
+The Go service (`webapi/internal/server/media.go`,
+`webapi/internal/media/`), which replaced the Drogon web's
+implementation ([../../docs/design/web-go.md](../../docs/design/web-go.md));
+nginx sends `/files/` to it ([../../webapi/README](../../webapi/README),
+"Routing /files/ through nginx"). Links the Drogon web minted keep
+working: the tokens are the same. "Changes from the Drogon web" below
+lists where it behaves differently.
 
 ## The URL
 
@@ -241,8 +238,8 @@ more query per message table, for the whole page.
 
 ## Files list
 
-Every row of the Drogon files list (`/files`) links to the file's
-`/files/<token>`, stored or not, so opening an unstored one fetches it
+The Drogon files list (`/files`) linked every row to the file's
+`/files/<token>`, stored or not, so opening an unstored one fetched it
 by the rule above. The Go service's files page data (FilesProps,
 FileRow in webapi/openapi.yaml) gives each row `url`, `fetchable` and
 `fetch` as the chat API does (a big unstored file is fetched through
@@ -352,8 +349,7 @@ allowing `GET`, `HEAD` and the `Range`, `If-Range`,
 bundle's files (`/app/assets/...`) carry the same headers, and the
 JSON API's `GET` and `HEAD` answers carry `Access-Control-Allow-Origin:
 *` too, the public chats' live updates included (webapi/README, "The
-API contract"); no other API method and no page does. The Drogon web
-sends no CORS headers.
+API contract"); no other API method and no page does.
 
 ## Access reporting
 
@@ -371,25 +367,25 @@ writes `telegram_files`, so the web tells it which files it serves:
   refuses, one line is logged until a report succeeds again. The Go
   service keeps the ids of the batch that failed and of those not sent
   yet for the next flush (at most 200000 pending ids in all), so a
-  file served once during an outage is still reported; the Drogon web
-  drops that minute's ids. A file viewed again is reported again
-  either way.
+  file served once during an outage is still reported. A file viewed
+  again is reported again either way.
 - With `WEB_TGLOGGERD_API` empty nothing is recorded or sent.
 
-## Differences between the two
+## Changes from the Drogon web
 
 The Go service answers the same URLs with the same status codes and
-headers. Where it does more, it is the standard file serving of Go's
-`http.ServeContent`, which browsers and media players expect:
+headers as the Drogon web did. Where it does more, it is the standard
+file serving of Go's `http.ServeContent`, which browsers and media
+players expect:
 
 - A stored file also carries `Last-Modified` (the blob's), and
   `If-Modified-Since` and `If-Range` are honoured: a browser
-  revalidating its copy gets a 304. Drogon sends no validators.
+  revalidating its copy gets a 304. Drogon sent no validators.
 - Several ranges in one `Range` header get a `multipart/byteranges`
-  206; Drogon serves the first range only. `bytes=0-` is a 206 of the
-  whole file; Drogon makes it a 200.
+  206; Drogon served the first range only. `bytes=0-` is a 206 of the
+  whole file; Drogon made it a 200.
 - A session counts only when it is valid against the account's
-  `session_epoch`, as for every other request; Drogon checks only the
+  `session_epoch`, as for every other request; Drogon checked only the
   cookie's signature and expiry on this route. A session ended by a
   password change is anonymous on the Go service: it fetches small
   files only and writes no audit row.
@@ -400,15 +396,15 @@ headers. Where it does more, it is the standard file serving of Go's
   link it holds answers 404 "File not stored" without asking the
   daemon.
 - Signed-in page views link big unstored files only through the "Fetch
-  from Telegram" action (above); the Drogon chat pages link them
+  from Telegram" action (above); the Drogon chat pages linked them
   directly, behind a "Load from Telegram" box that fetches when
   clicked.
 - A document whose extension the browser can show is previewed
-  ("Documents" above); the Drogon chat pages draw every document as a
+  ("Documents" above); the Drogon chat pages drew every document as a
   download link.
 - Error answers are a bare HTML page with the same heading and text,
   not the Drogon layout.
 - A stored blob cut short or empty is fetched again ("Which bytes"
   above), by `/files/<token>` and by the "Fetch from Telegram" action;
-  Drogon serves any regular file at the blob's path as it is.
+  Drogon served any regular file at the blob's path as it is.
 

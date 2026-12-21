@@ -1,13 +1,13 @@
 # tgloggerd webapi
 
-The Go web service of tgloggerd. The web backend moves from the Drogon
-application in web/ to this service, one feature at a time
-(docs/design/web-go.md). While both run, nginx sends /api/ here and
-everything else to Drogon. Both read the same databases with the same
-users and grants.
+The Go web service of tgloggerd: the web's backend, which replaced the
+Drogon application that web/ used to hold (docs/design/web-go.md).
+nginx sends every path of the site here. The service applies the web's
+own migrations (web/migrations) at every start of its container
+(run.sh), before it starts.
 
-So far it serves a health endpoint and the sign-in endpoints described
-under Authentication:
+It serves a health endpoint and the sign-in endpoints described under
+Authentication:
 
     GET /api/health   200 {"status":"ok","checks":{"ro":"ok","app":"ok"}}
                       503 when a pool does not answer; that pool's check
@@ -80,36 +80,33 @@ does not cover them; TestAPICORS does.
 # Authentication
 
 Sessions, CSRF tokens, file tokens, password hashes and the daemon's
-bearer key are made exactly as the Drogon web makes them
-(web/src/auth, web/src/daemon/Api.cpp), from the same WEB_APP_KEY, so a
-session started on either service is valid on the other, a password
-change on either ends every session on both, and a /files/<token> link
-minted by one opens in the other. Tests check this against values the
-Drogon code produced (internal/auth/testdata).
+bearer key are made exactly as the retired Drogon web made them, from
+the same WEB_APP_KEY, so the sessions, password hashes and
+/files/<token> links it made keep working, and the daemon mints file
+links this service opens (src/tgloggerd/FileToken.cpp). Tests check
+this against values the Drogon code produced (internal/auth/testdata).
 
 The session is the signed cookie tgw_session. Each request with one is
-checked against web_users.session_epoch, as Drogon's AuthFilter does,
-and against is_active, which Drogon does not check (disabling an
-account bumps the epoch as well, so it ends there too). The role and
+checked against web_users.session_epoch and is_active (disabling an
+account bumps the epoch as well). The role and
 the forced password change are read from that row, not from the
 cookie, so a change applies to the next request.
 
 Each session also has a row in web_sessions, keyed by the SHA-256 of
 its cookie value (decisions/2026-11-18-sessions-list.md), read in the
 same query as the account. A sign-in here records it with the device
-(User-Agent) and address; a session signed in by the Drogon web, or
-before the records existed, is recorded the first time it reaches
-this service. A request records the last use and address once a
-minute at most. A session whose row is ended (signed out) is refused
-by both services, so POST /api/logout ends a copied cookie too. As
+(User-Agent) and address; a session signed in before the records
+existed is recorded the first time it reaches this service. A request
+records the last use and address once a minute at most. A session
+whose row is ended (signed out) is refused, so POST /api/logout ends a
+copied cookie too. As
 sessions are told apart by their cookie, a sign-in here picks an
 expiry no other session of the account has (one second earlier per
 clash), and with sessions that never expire the expiry is the end of
 the year 9999 instead of 0.
 State-changing requests carry a CSRF token in the X-CSRF-Token header:
 for a signed-in request the token GET /api/session or POST /api/login
-answers, which is the same token the Drogon pages put in their forms;
-for POST /api/login a pre-login token from GET /api/login, which also
+answers; for POST /api/login a pre-login token from GET /api/login, which also
 sets it as the cookie tgw_csrf (path /api/login) to be sent back.
 
 Errors are {"error": "<code>"}, with "message" (the Drogon login page's
@@ -198,8 +195,8 @@ on is the connection's peer, as in Drogon.
                          Telegram through the daemon
 
 The same URL, status codes and headers as the Drogon web's
-MediaController, which it replaces; web/docs/media.md describes the
-behaviour for both. The route is public, as there: the token is the
+MediaController, which it replaced; web/docs/media.md describes the
+behaviour. The route is public, as there: the token is the
 encrypted file id (internal/auth/filetoken.go), and a token that does
 not open answers 404 like an unknown id. In short:
 
@@ -237,15 +234,12 @@ not filter yet: the token is the authorization, signed in or not
 
 A session counts only when it is valid, epoch included, as for the
 API; one that cannot be checked (a database error) counts as none, and
-the request is served as an anonymous one. The Drogon web checks only
-the cookie's signature and expiry here, so a session ended by a
-password change can still stream big files there, not here.
+the request is served as an anonymous one.
 
 ## Routing /files/ through nginx
 
-While Drogon serves /files/, nothing changes. To move it, add a
-location for the prefix next to the /api/ one (web/README.web), with
-the same upstream:
+nginx routes the prefix here with a location next to the /api/ one
+(web/README.web), with the same upstream:
 
     location /files/ {
         proxy_pass         http://10.0.88.7:8081;
@@ -282,14 +276,12 @@ nginx passes Range and the conditional headers on by default. The
 service logs, audits and throttles logins by the request's client:
 the first X-Forwarded-For hop, read from the right, that is not in
 WEBAPI_TRUSTED_PROXIES (nginx, and the CDN in front of it). Left
-empty, that is the connection's peer, nginx, as in the Drogon web. The
-Drogon route stays in place, so moving back is
-removing the location. Both services read the same store, the same
-TDLib directory and the same env/settings.env (WEB_STORAGE_DIR,
-TG_DATA_DIR, TG_TDLIB_FILES_DIR, TG_MAX_STORE_FILE_SIZE,
-TG_FETCH_TIMEOUT_SECS), and the webapi container mounts the repository
-at /workspace and runs from there, as the daemon does, so the paths the
-daemon answers with open in it.
+empty, that is the connection's peer, nginx. The service reads the
+daemon's store, its TDLib directory and env/settings.env
+(WEB_STORAGE_DIR, TG_DATA_DIR, TG_TDLIB_FILES_DIR,
+TG_MAX_STORE_FILE_SIZE, TG_FETCH_TIMEOUT_SECS), and the webapi
+container mounts the repository at /workspace and runs from there, as
+the daemon does, so the paths the daemon answers with open in it.
 
 # Live updates
 
@@ -371,20 +363,23 @@ live.Source, leaving the fan-out as it is.
 
 Signed-out streams (internal/server/publiclive.go,
 docs/design/decisions/2026-11-21-chat-live-public.md): a visitor
-reading the public chat of an exposed group follows it without a
-session.
+reading the public chat of an exposed group public on the web
+(telegram_public_groups.web_public, migration 000055) follows it
+without a session. A group readable over MCP alone has no public
+chat and no signed-out stream.
 
-  - Only chat:<chat_id> topics of exposed groups, at most
+  - Only chat:<chat_id> topics of groups public on the web, at most
     WEBAPI_LIVE_PUBLIC_TOPICS of them. Any other topic, a group that is
-    not exposed or does not exist, or more chats answer 401
+    not public on the web or does not exist, or more chats answer 401
     unauthenticated alike, as the chat window answers a visitor.
-  - Exposure is matched against a snapshot of telegram_public_groups in
-    memory, read when the first signed-out stream opens, every
-    WEBAPI_LIVE_PUBLIC_EXPOSURE_SECS while one is open, and at once
-    when POST or DELETE /api/mcp/groups changes it. A withdrawn group
-    stops passing events and ends its streams with a session event of
-    reason scope_changed (never revoked, which would send a visitor to
-    the sign-in page).
+  - Exposure is matched against a snapshot of the groups public on the
+    web (web_public) in memory, read when the first signed-out stream
+    opens, every WEBAPI_LIVE_PUBLIC_EXPOSURE_SECS while one is open,
+    and at once when POST, DELETE or a PATCH of web_public on
+    /api/mcp/groups changes it. A withdrawn group, or one whose
+    web_public is turned off, stops passing events and ends its
+    streams with a session event of reason scope_changed (never
+    revoked, which would send a visitor to the sign-in page).
   - No seq: frames have no "id:" line and events no seq, last= and
     Last-Event-ID are ignored, and every stream starts with a resync
     whose refetch_interval is WEBAPI_LIVE_PUBLIC_REFETCH_SECS, the
@@ -454,14 +449,12 @@ docs/design/web-ssr.md specifies both and the render protocol.
 The page table (defaultPages in internal/server/pages.go) maps each
 page path to its route id, shared with the React route registry, and
 to a loader, which reads the page's props through the request scope
-(Server.requestScope). A page whose data the service does not load
-yet has no loader: its document is not served here, and /api/page
-answers {"reload": true} for it, so the browser loads it in full from
-the Drogon web. So far login, dashboard, user, user_history,
-user_chat, group, group_admins, group_history, group_chat and message
-have loaders (internal/server/pagedata.go, reading through
-internal/logdb), and so do the list pages; not_found is the answer for
-paths that are no page and for things the scope hides, 404 either way.
+(Server.requestScope). Every page has a loader
+(internal/server/pagedata.go and the files beside it, reading through
+internal/logdb); a route without one would not be served, and
+/api/page would answer {"reload": true} for it. not_found is the
+answer for paths that are no page and for things the scope hides, 404
+either way.
 
   - The list pages, users, groups, files, group_messages and
     private_messages (internal/server/lists.go), read their list state
@@ -579,8 +572,7 @@ paths that are no page and for things the scope hides, 404 either way.
   - Signed-in answers are private, no-store; a public page asked for
     without a session cookie may be cached for a minute.
 
-nginx sends a page path here once its loader is in place, as it does
-/api/ and /files/.
+nginx sends every page path here, as it does /api/ and /files/.
 
 In the compose deployment the render service is the "render" service,
 and the render-build service builds both it and the client bundle;
@@ -681,10 +673,11 @@ The page /groups/{id}/members (group_members) carries the group's page
 and the same answer. web/docs/group-members.md describes it all. /messages/{group|private}?chat_id=
 redirects to the message list filtered by that chat.
 
-Signed-out visitors may read the chats of exposed groups
-(telegram_public_groups), as the public chat page does, and get 401
-for every other chat; a signed-in viewer sees a group its scope sees,
-or an exposed one, and private chats when the scope sees them, and
+Signed-out visitors may read the chats of exposed groups public on
+the web (telegram_public_groups.web_public), as the public chat page
+does, and get 401 for every other chat, those of groups readable over
+MCP alone included; a signed-in viewer sees a group its scope sees,
+or one public on the web, and private chats when the scope sees them, and
 gets 404 for the rest. A reply quotes another chat's message only to
 a viewer that sees that chat.
 
@@ -738,8 +731,8 @@ meta.deleted_on_recheck.
 
 # Search
 
-    GET /api/search/{entity}   the advanced search of the Drogon web's
-                               GET /v1/search/{entity}
+    GET /api/search/{entity}   the advanced search, ported from the
+                               Drogon web's GET /v1/search/{entity}
     GET /api/search/capabilities  the optional search engine's options
                                (see Search engine)
 
@@ -749,10 +742,7 @@ lists what differs). internal/logdb/search.go is the engine and
 internal/logdb/search_entities.go the five entities (users, groups,
 files, private_messages, group_messages), each with its displayed
 columns and its condition of the request scope. It is under /api/
-rather than at the Drogon path: nginx already sends /api/ here, and the
-Drogon pages keep calling their own /v1/search, which answers a
-signed-out request with a redirect and knows no request scope, until
-they move.
+rather than at the Drogon path, with the rest of the API.
 
   - The scope is in the SQL: the entity's condition (GroupFilter over
     the group column, or EXISTS over the messages of visible groups
@@ -1071,7 +1061,7 @@ sees nothing; a file token is its own authorization.
 
 # Administration
 
-The Drogon web's admin pages as JSON operations (openapi.yaml, tags
+The retired Drogon web's admin pages as JSON operations (openapi.yaml, tags
 forwarding, join-chat, contacts and mcp) and page data; web/docs/
 platform-forwarding.md, join-chat.md, contact-names.md and mcp.md
 describe each, with what differs from the Drogon pages.
@@ -1081,7 +1071,7 @@ describe each, with what differs from the Drogon pages.
     /api/bots[/{id}|/{id}/transfer]                 their bots
     POST /api/join-chat/preview, /api/join-chat/join
     POST /api/users/{id}/lookup-name
-    /api/mcp/groups[/{group_id}], /api/mcp/tokens[/{id}|/{id}/revoke|/{id}/transfer]
+    /api/mcp/groups[/{group_id}], /api/mcp/tokens[/{id}|/{id}/revoke|/{id}/transfer|/{id}/reads]
 
   - Each needs an ability of the request scope (Scope.Can): forward,
     join_chat, lookup_name, mcp (mcp_tokens for the tokens, each also
@@ -1090,8 +1080,8 @@ describe each, with what differs from the Drogon pages.
     hides, through the same queries as the lists (logdb.ChatFilter,
     GroupFilter). Every write takes the session's CSRF token.
   - Every change writes a web_audit row with who made it; chat_join
-    and contact_lookup are worded as the Drogon pages word them, so
-    both services' rows read alike.
+    and contact_lookup are worded as the Drogon pages worded them, so
+    older rows read alike.
   - Secrets are write-only: webhook URLs are answered with their token
     cut off, bots by name and identity, MCP tokens once at creation; no
     answer, log line or audit row carries one. A route names its bots
@@ -1125,7 +1115,7 @@ describe each, with what differs from the Drogon pages.
   - The forwarding tables and telegram_public_groups are the logger's;
     the service writes them through the read-only pool, whose account
     is granted DML on exactly those (web/docs/platform-forwarding.md
-    and mcp.md, Grants), as the Drogon web does.
+    and mcp.md, Grants), as the Drogon web did.
   - The federations a configuration or a joined group may go into
     are the existing ones the viewer administers (fileFederations);
     the accounts and federations pages take their federation data from
@@ -1148,10 +1138,10 @@ describe each, with what differs from the Drogon pages.
     GET  /mcp     405, Allow: POST (no server-to-client stream)
     DELETE /mcp   405, Allow: POST (no sessions)
 
-The port of the Drogon web's MCP endpoint (McpController, the gwmcp
-library and web/src/mcp): the same path, transport, methods, tools,
-arguments and answers, byte for byte, and the same bearer tokens.
-web/docs/mcp.md describes the behaviour for both; internal/mcp is the
+The port of the retired Drogon web's MCP endpoint (its McpController,
+the gwmcp library and its MCP tools): the same path, transport,
+methods, tools, arguments and answers, byte for byte, and the same
+bearer tokens. web/docs/mcp.md describes the behaviour; internal/mcp is the
 engine (JSON-RPC framing, initialize, ping, tools/list, tools/call, the
 fourteen telegram_* tools, the filter tree, the word lists) and
 internal/server/mcp.go the transport. No third-party module: JSON-RPC
@@ -1162,11 +1152,16 @@ over HTTP is a few lines of the standard library.
     malformed, unknown, revoked or a disabled account's: 401 with a
     JSON-RPC error and no WWW-Authenticate header (web/docs/mcp.md says
     why). A use stamps last_used_at. The route takes no session and no
-    CSRF token, and the token's account and its role do not limit the
-    tools: what they read is decided by the exposure list alone, as in
-    the Drogon web.
+    CSRF token. What a token reads is the exposure list narrowed by its
+    scope and its owner's web view (internal/mcp/scope.go); what it may
+    do with it, its policy (web migration 000022: the tools it may call,
+    no file URLs, no deleted messages; internal/mcp/policy.go), is read
+    with the token on every request. A token without a policy answers
+    as in the Drogon web.
   - Exposure: the tools read only the groups on the curated list
-    telegram_public_groups, never one that merely has a public username.
+    telegram_public_groups that are readable over MCP (mcp_readable,
+    migration 000055; whether a group is public on the web, web_public,
+    is never read here), never one that merely has a public username.
     The message tools go through one gate, msgGate (internal/mcp/
     gate.go), which binds the listed ids as constants; the group tools
     carry the list as a condition of their statement; the user tools are
@@ -1178,17 +1173,21 @@ over HTTP is a few lines of the standard library.
     and recent messages are one indexed walk per exposed group, merged
     (listRecent).
   - Answers are written by internal/mcp's own encoder, which spells
-    them as the Drogon web's JSON library does (sorted keys, no HTML
-    escaping, "25.0" for a whole double), so both services give the
+    them as the Drogon web's JSON library did (sorted keys, no HTML
+    escaping, "25.0" for a whole double), so the answers stayed the
     same bytes. internal/server/testdata/mcp/drogon.json holds the
     Drogon web's answers to the requests of cases.json on the "mcp"
-    fixture, captured from it; TestMCPDrogonAnswers wants the same from
-    this service. The one known difference is the text of a JSON parse
-    error, which quotes each JSON parser's own message.
+    fixture, captured from it before it was retired;
+    TestMCPDrogonAnswers still wants the same from this service. The one
+    known difference is the text of a JSON parse error, which quotes
+    each JSON parser's own message; testdata/mcp/overrides.json holds
+    the answers given otherwise on purpose, each with why (tools/list
+    since the message rows' sender_is_bot and telegram_list_groups'
+    include_last_message_date were added).
   - The word lists of telegram_popular_words are the Drogon web's
-    (stopwords.go, generated from web/src/mcp/Stopwords.hpp, keeps that
-    file's MIT attribution; noisewords.go is NoiseWords.hpp); a test
-    compares them with the C++ headers.
+    (stopwords.go, generated from its Stopwords.hpp, keeps that file's
+    MIT attribution; noisewords.go is its NoiseWords.hpp plus one
+    word); a test checks their sizes.
   - At most MCP_THREADS tool calls run at once; the rest wait for a
     turn, so slow queries hold at most that many connections of the
     read-only pool. Every statement carries the 5-second
@@ -1197,11 +1196,33 @@ over HTTP is a few lines of the standard library.
     credential came, never its value; Origin, MCP-Protocol-Version,
     User-Agent) as an "mcp-trace" line. The request log line never has
     the query string, so a ?key= does not reach the log.
+  - The read record: every tools/call that gets an answer queues one
+    web_mcp_reads row (web migration 000021): the token, its owner,
+    the client, the tool, the chat ids of group_id and group_ids, the
+    rows or items returned and whether it failed, never message text,
+    a filter value or the token (web/docs/mcp.md "Read record").
+    internal/mcp/callrecord.go fills it in from callTool alone;
+    MCPReadLog (internal/server/mcpreads.go) writes the queue once a
+    second in batches, flushes it after the server's shutdown, and
+    deletes records older than MCP_READ_LOG_DAYS every hour. A crash
+    loses what is queued; a full queue drops records, counted in a
+    warning; no answer waits for or depends on the write.
+    GET /api/mcp/tokens/{id}/reads pages a token's records, newest
+    first, for whoever manages the token (managedToken, the tokens
+    list's rule); a chat the viewer may not see (Scope.SeesChat) is
+    left out and counted, with what that call got (readJSON).
+  - The policy: POST and PATCH /api/mcp/tokens[/{id}] take "policy"
+    (tools, no_file_urls, hide_deleted; tokenPolicy checks the tools
+    against mcp.Server.ToolNames), the tokens list shows it with
+    tool_options, and a change is audited as mcp_token_policy. /mcp
+    enforces it in internal/mcp: the allowlist in Server, the URLs in
+    telegram.fileURL and messageRow, deleted messages in the gate
+    (liveCond).
 
 ## Routing /mcp through nginx
 
-While Drogon serves /mcp, nothing changes. To move it, add an exact
-location next to the /api/ one, with the same upstream:
+nginx routes /mcp here with an exact location next to the /api/ one,
+with the same upstream:
 
     location = /mcp {
         proxy_pass         http://10.0.88.7:8081;
@@ -1222,22 +1243,67 @@ The query string, ?key= included, is passed on as it is. "location =
 /mcp" matches the path exactly, so /mcp/ and /mcp-admin stay where they
 are. The default log format records the request line, query string
 included; a format without $request, $request_uri and $args can keep
-access_log on.
-The Drogon route stays in place, so moving back is removing the
-location. Both services read the same tokens and the same exposure
-list, so a client notices no change, and WEB_PUBLIC_URL (or
-TG_DISCORD_PUBLIC_URL), MCP_THREADS, MCP_ALLOWED_ORIGINS and
-MCP_LOG_REQUESTS come from the same env/settings.env.
+access_log on. WEB_PUBLIC_URL (or TG_DISCORD_PUBLIC_URL), MCP_THREADS,
+MCP_ALLOWED_ORIGINS, MCP_LOG_REQUESTS and MCP_READ_LOG_DAYS come from
+env/settings.env.
 
-Before the switch, scripts/mcp_compare.py sends the same requests to
-both services, one right after the other, and reports every answer
-that is not the same bytes: the transport and token refusals, and every
-tool on ids it finds through the endpoints (the exposed groups, their
-senders, recent and edited messages). It needs a live token in
-MCP_TOKEN and both services' /mcp URLs:
+scripts/mcp_acceptance.py checks what the tools cost a client (calls
+and bytes) for typical workloads against a live endpoint.
 
-    MCP_TOKEN=tgmcp_... scripts/mcp_compare.py \
-        --a http://<drogon>/mcp --b http://<webapi>/mcp
+## MCP over a Unix socket
+
+A reader on the same host under another Docker daemon cannot join
+tgnet; it can share a host directory. WEBAPI_MCP_SOCKET makes the
+service also serve /mcp on a Unix socket at that path
+(internal/server/mcpsocket.go, decisions/2026-12-22-mcp-socket.md):
+
+  - Only POST /mcp and the 405s of GET and DELETE /mcp; every other
+    path is 404. The socket's router holds those three routes alone
+    (not the service's router behind a filter), so a route added later
+    does not appear on it. The handlers are the TCP ones on the same
+    Server: the same token check, scope, policy, MCP_THREADS slots and
+    read record.
+  - The client of its requests, in the request log ("client" and
+    "remote") and in the read record, is "unix:" and the socket's
+    path. X-Forwarded-For is never read on it, whatever
+    WEBAPI_TRUSTED_PROXIES says.
+  - The socket is made with mode 0660 whatever the umask, and given
+    WEBAPI_MCP_SOCKET_GROUP when set (a numeric gid the service must be
+    in), else it keeps its directory's group. A socket left at the path
+    by a service that is gone is replaced at start; a live socket, a
+    file, a directory or a link there stops the start, untouched. The
+    socket is removed at stop (SIGTERM shuts both listeners down, then
+    the read record is flushed).
+
+The operator's steps, once, on the host:
+
+  1. Pick a group for the reader to share, and put the reader's user
+     in it (the reader's container then runs with that group, e.g.
+     compose group_add with its numeric id). This needs the reader's
+     Docker daemon to map group ids as they are: under a rootless or
+     userns-remapped daemon the container's group is another host
+     group, and connecting fails with EACCES.
+  2. Create the directory: owned by the uid the webapi container runs
+     as (TG_UID), its group the shared one, mode 2750. The
+     set-group-ID bit gives the socket that group; nobody else can
+     reach it.
+
+         install -d -o <tg-uid> -g <shared-group> -m 2750 <dir>
+
+  3. In .env: TG_MCP_SOCKET_DIR=<dir>, and
+     COMPOSE_FILE=docker-compose.yml:docker-compose.mcp-socket.yml (or
+     pass both files with -f to every docker compose command).
+  4. Recreate the service (a restart keeps the old mounts):
+     docker compose up -d webapi. The log shows "listening" with
+     mcp_socket.
+  5. The reader mounts <dir> and posts to /mcp over <dir>/mcp.sock
+     with its token, e.g. curl --unix-socket <dir>/mcp.sock
+     http://localhost/mcp.
+
+docker-compose.mcp-socket.yml sets WEBAPI_MCP_SOCKET to
+/run/tgloggerd-mcp/mcp.sock and bind-mounts TG_MCP_SOCKET_DIR there,
+with create_host_path off: a missing directory is an error, not a new
+one owned by root. Without the file the stack is unchanged.
 
 # Account email
 
@@ -1286,7 +1352,7 @@ web/docs/email.md describes the flows and openapi.yaml the operations
     internal/config/       Settings from the environment.
     internal/server/       Routes and handlers.
     internal/auth/         Sessions, CSRF, file tokens, passwords, the
-                           login throttle, as the Drogon web does them.
+                           login throttle, as the Drogon web did them.
     internal/daemon/       Client of the daemon's internal API.
     internal/live/         Live updates: the daemon's event stream, the
                            hub that fans it out (livetest: a fake
@@ -1336,9 +1402,12 @@ imports of those modules.
 # Build and run
 
 In the compose deployment the "webapi" service (container
-tgloggerd-webapi) runs `run.sh webapi`, which builds this directory into
-webapi/build/webapi with the toolchain pinned in the Dockerfile and
-execs it. The build uses only vendor/ (GOFLAGS=-mod=vendor, GOPROXY=off),
+tgloggerd-webapi) runs `run.sh webapi`, which checks the web
+migrations (web/migrations), builds this directory into
+webapi/build/webapi with the toolchain pinned in the Dockerfile,
+applies the migrations and execs it: the service never starts on a web
+schema older than it needs, and a start whose migrations cannot run
+(migrations/README, "Recovery") exits before the build. The build uses only vendor/ (GOFLAGS=-mod=vendor, GOPROXY=off),
 so it never reaches the network. The container is not published to the
 host; nginx reaches it on its tgnet address (see web/README.web).
 
@@ -1376,7 +1445,7 @@ must be an active superadmin (web/docs/accounts.md, Ownership); MCP
 tokens go to the account that minted each instead. It is
 idempotent: resources that have an owner are left alone, so a second
 run assigns nothing, and a later run assigns only what was made
-without an owner since (by the Drogon pages, say). Each resource
+without an owner since. Each resource
 assigned gets an owner_set row in web_audit, by no account, with the
 owner as its target. It prints what it assigned by type:
 
@@ -1405,6 +1474,29 @@ does not reach. Run it in the webapi container, whose environment
 holds the variable until it is removed from the env files:
 
     docker compose exec webapi webapi/build/webapi import-discord-bot superadmin
+
+    webapi seed-admin <username>
+
+creates that account as an active superadmin, or resets the account
+of that name (compared case-insensitively; the output names the stored
+one) to one: it sets the password (Argon2id, at least 8 bytes),
+re-enables the account, makes it a superadmin, drops what only admins
+and members have (federations, hidden groups, hide_private, join_chat,
+abilities) and bumps session_epoch, ending every session of the
+account, the operator's own included. One transaction, audited by no
+account and from no address, as account_create or account_update with
+a detail ending "seed-admin". MCP tokens are left alone. It is for
+the first administrator, and for an operator locked out of every
+superadmin; further accounts are made through the accounts API. It
+needs only the app pool.
+
+The password is never an argument and never printed. On a terminal it
+is asked for twice, with echo off; otherwise the first line of
+standard input is the password (its line end is not part of it), so it
+can come from a file:
+
+    docker compose exec webapi webapi/build/webapi seed-admin admin
+    docker compose exec -T webapi webapi/build/webapi seed-admin admin <password-file
 
 # Tests
 
@@ -1485,8 +1577,7 @@ To run the tests from the host instead, publish the port:
 
 # Configuration
 
-The database settings are the Drogon web's, with the same defaults, so
-the same env files serve both (env/README):
+The database settings (env/README):
 
     WEB_DB_HOST, WEB_DB_PORT     the MySQL server; fall back to
                                  TG_DB_HOST, TG_DB_PORT
@@ -1497,8 +1588,8 @@ the same env files serve both (env/README):
                                  the read-write pool over the web's own
                                  schema
 
-It reads the Drogon web's authentication and daemon settings as well,
-with the same meaning, since the two must agree:
+The authentication and daemon settings, which the daemon must agree
+with where it mints file links:
 
     WEB_APP_KEY                  required; the service does not start
                                  without a usable one. Base64 of 16 to
@@ -1539,7 +1630,7 @@ with the same meaning, since the two must agree:
                                  without a session fetches only files
                                  under it.
 
-and the Drogon web's MCP settings, with the same meaning:
+and the MCP settings:
 
     WEB_PUBLIC_URL               the site's public base URL, for absolute
                                  /files/<token> links in MCP answers;
@@ -1551,6 +1642,14 @@ and the Drogon web's MCP settings, with the same meaning:
                                  comma-separated, or *; empty allows
                                  any (a token is required anyway)
     MCP_LOG_REQUESTS             "1" logs the shape of /mcp requests
+    MCP_READ_LOG_DAYS            days the MCP read record keeps a call,
+                                 default 90; 0 keeps every call
+    WEBAPI_MCP_SOCKET            an absolute path at which /mcp, and
+                                 nothing else, is also served on a Unix
+                                 socket (MCP over a Unix socket); empty:
+                                 TCP only
+    WEBAPI_MCP_SOCKET_GROUP      the socket's numeric group id; empty
+                                 keeps its directory's
 
 and its own:
 

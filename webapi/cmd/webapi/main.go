@@ -3,17 +3,21 @@
  * Copyright (C) 2026 Alviro Iskandar Setiawan <alviro.iskandar@gnuweeb.org>
  */
 
-// Command webapi is the Go web service of tgloggerd. It serves the JSON
-// API under /api/ beside the Drogon web (docs/design/web-go.md).
+// Command webapi is the Go web service of tgloggerd: the web's pages,
+// their JSON API under /api/, the files and the MCP endpoint
+// (docs/design/web-go.md).
 //
 // With arguments it runs a one-off command instead and exits:
 //
 //	webapi assign-owner <username>
 //	webapi import-discord-bot <username>
+//	webapi seed-admin <username>
 //
 // give every resource without an owner to that account (assign.go),
-// and store the Discord bot of DISCORD_BOT_TOKEN, owned by that
-// account, for the routes that name none (importbot.go).
+// store the Discord bot of DISCORD_BOT_TOKEN, owned by that account,
+// for the routes that name none (importbot.go), and create or reset
+// that account as an active superadmin, with a password read from
+// standard input (seedadmin.go).
 package main
 
 import (
@@ -47,8 +51,9 @@ import (
 )
 
 // shutdownTimeout bounds how long requests in flight may run after
-// SIGTERM. It stays under the 10 seconds docker stop waits before it
-// kills the container.
+// SIGTERM. It stays under the 10 seconds docker stop waits by default
+// before it kills the container; the compose service allows longer,
+// for a web migration run.sh runs before the service starts.
 const shutdownTimeout = 8 * time.Second
 
 // openPool opens one database pool. sql.Open connects lazily, so the
@@ -187,12 +192,18 @@ func run(log *slog.Logger, cfg *config.Config) error {
 	// ctx.
 	go server.NewJoinFiler(log.With("component", "join-filings"), ro, app).Run(ctx)
 
+	// The MCP read record is written in batches by a writer of its
+	// own; what the calls answered during the shutdown queue is
+	// flushed once the server has stopped (below).
+	mcpReads := server.NewMCPReadLog(log.With("component", "mcp-reads"), app, cfg.MCPReadLogDays)
+	go mcpReads.Run(ctx)
+
 	signer := auth.NewSigner(cfg.AppKey)
 	var acctLimiter *auth.RateLimiter
 	if cfg.LoginMaxPerAccount > 0 {
 		acctLimiter = auth.NewRateLimiter(cfg.LoginMaxPerAccount, cfg.LoginWindow)
 	}
-	handler := server.New(server.Deps{
+	handler, mcpSocket := server.NewHandlers(server.Deps{
 		Log:    log,
 		RO:     ro,
 		App:    app,
@@ -225,7 +236,9 @@ func run(log *slog.Logger, cfg *config.Config) error {
 			Threads:        cfg.MCPThreads,
 			AllowedOrigins: cfg.MCPAllowedOrigins,
 			LogRequests:    cfg.MCPLogRequests,
+			Socket:         cfg.MCPSocket,
 		},
+		MCPReads:     mcpReads,
 		SearchEngine: engine,
 		Bots:         bots,
 		Mail:         mailer,
@@ -239,38 +252,101 @@ func run(log *slog.Logger, cfg *config.Config) error {
 	})
 
 	addr := net.JoinHostPort(cfg.ListenAddr, strconv.Itoa(int(cfg.ListenPort)))
-	srv := &http.Server{
-		Addr:              addr,
-		Handler:           handler,
+	srv := newHTTPServer(log, handler)
+	srv.Addr = addr
+
+	// /mcp alone on a Unix socket too, when WEBAPI_MCP_SOCKET names
+	// one (server.ListenMCPSocket). It is bound before the TCP
+	// listener starts, so a socket that cannot be made stops the
+	// service at once.
+	var sock *mcpSocketServer
+	if cfg.MCPSocket != "" {
+		ln, err := server.ListenMCPSocket(cfg.MCPSocket, cfg.MCPSocketGroup)
+		if err != nil {
+			return fmt.Errorf("WEBAPI_MCP_SOCKET: %w", err)
+		}
+		sock = &mcpSocketServer{srv: newHTTPServer(log, mcpSocket), ln: ln, path: cfg.MCPSocket}
+	}
+
+	if err := serve(ctx, log, srv, sock); err != nil {
+		return err
+	}
+	// The servers have stopped: no call can queue a record any more.
+	sctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	if err := mcpReads.Flush(sctx); err != nil {
+		log.Error("mcp read record", "err", err)
+	}
+	log.Info("stopped")
+	return nil
+}
+
+// newHTTPServer is a server of h with the service's timeouts.
+func newHTTPServer(log *slog.Logger, h http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
+}
 
-	errc := make(chan error, 1)
+// mcpSocketServer is /mcp's server on the Unix socket, with the
+// listener ListenMCPSocket bound.
+type mcpSocketServer struct {
+	srv  *http.Server
+	ln   net.Listener
+	path string
+}
+
+// serve runs tcp on its Addr and sock, when not nil, on its socket,
+// until ctx is done (SIGTERM) or one of them fails; then it shuts both
+// down within shutdownTimeout, side by side, as each Shutdown waits for
+// its own requests. Shutting the socket's server down closes its
+// listener, which removes the socket. The error is the failure, or the
+// first one of the shutdown; nil when both stopped cleanly.
+func serve(ctx context.Context, log *slog.Logger, tcp *http.Server, sock *mcpSocketServer) error {
+	servers := []*http.Server{tcp}
+	errc := make(chan error, 2)
 	go func() {
-		log.Info("listening", "addr", addr)
-		errc <- srv.ListenAndServe()
+		log.Info("listening", "addr", tcp.Addr)
+		errc <- tcp.ListenAndServe()
 	}()
-
-	select {
-	case err := <-errc:
-		// The listener failed (address in use, ...) before any signal.
-		return err
-	case <-ctx.Done():
+	if sock != nil {
+		servers = append(servers, sock.srv)
+		go func() {
+			log.Info("listening", "mcp_socket", sock.path)
+			errc <- sock.srv.Serve(sock.ln)
+		}()
 	}
 
-	log.Info("shutting down")
+	var failed error
+	running := len(servers)
+	select {
+	case failed = <-errc:
+		// A listener failed (address in use, ...) before any signal.
+		running--
+	case <-ctx.Done():
+		log.Info("shutting down")
+	}
+
 	sctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	if err := srv.Shutdown(sctx); err != nil {
-		return err
+	shut := make(chan error, len(servers))
+	for _, s := range servers {
+		go func() { shut <- s.Shutdown(sctx) }()
 	}
-	if err := <-errc; !errors.Is(err, http.ErrServerClosed) {
-		return err
+	for range servers {
+		if err := <-shut; err != nil && failed == nil {
+			failed = err
+		}
 	}
-	log.Info("stopped")
-	return nil
+	for ; running > 0; running-- {
+		if err := <-errc; !errors.Is(err, http.ErrServerClosed) && failed == nil {
+			failed = err
+		}
+	}
+	return failed
 }
 
 // startSearchEngine returns the search engine for the searches, nil
@@ -394,11 +470,13 @@ const commandTimeout = 5 * time.Minute
 func command(args []string) int {
 	usage := func() int {
 		fmt.Fprintln(os.Stderr, "usage: webapi assign-owner <username>\n"+
-			"       webapi import-discord-bot <username>")
+			"       webapi import-discord-bot <username>\n"+
+			"       webapi seed-admin <username>")
 		return 2
 	}
 	name := args[0]
-	if name != "assign-owner" && name != "import-discord-bot" || len(args) != 2 || args[1] == "" {
+	if name != "assign-owner" && name != "import-discord-bot" && name != "seed-admin" ||
+		len(args) != 2 || args[1] == "" {
 		return usage()
 	}
 	cfg, err := config.FromEnv()
@@ -407,6 +485,9 @@ func command(args []string) int {
 		return 2
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	if name == "seed-admin" {
+		return seedAdminCommand(log, cfg, args[1])
+	}
 	ro, err := openPool(log, cfg.RO)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, name+":", err)

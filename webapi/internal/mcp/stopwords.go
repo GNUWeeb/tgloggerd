@@ -10,13 +10,11 @@
  * apply to this file. See LICENSE at the repository root.
  */
 
-// Code generated from web/src/mcp/Stopwords.hpp; DO NOT EDIT.
-
 package mcp
 
 // Indonesian and English stopwords, merged and de-duplicated, for the
-// word frequency tool: the same list as the Drogon web's Stopwords.hpp,
-// so both count the same words. Vendored rather than fetched at run
+// word frequency tool: the list of the retired Drogon web's
+// Stopwords.hpp, which this file was generated from. Vendored rather than fetched at run
 // time: a tool must not depend on a third-party URL being reachable,
 // and a word list that changes under you silently changes your results.
 //

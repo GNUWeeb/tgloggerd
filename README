@@ -58,37 +58,40 @@ first start. The full setup is:
 
        docker compose up -d
 
-The web interface is then reachable at its private address on the tgnet
-network, http://10.0.88.4:8080 (it is not published to the host; put a
-reverse proxy in front of it, see web/README.web). Create its first
-superadmin (prompts for the password twice):
+The web interface (the webapi service) is then reachable at its private
+address on the tgnet network, http://10.0.88.7:8081 (it is not
+published to the host; put a reverse proxy in front of it, see
+web/README.web). Its pages need the React application built once
+(`docker compose run --rm render-build`; webapi/README, Pages). Create
+its first superadmin (prompts for the password twice):
 
-       docker compose exec web web/build/tgloggerd_web --seed-admin admin
+       docker compose exec webapi webapi/build/webapi seed-admin admin
 
 # How the build works
 
-The daemon and the web app share one toolchain image, built from
-`Dockerfile` (Ubuntu with the compiler, the MySQL client the daemon's
-connector needs, and golang-migrate). The image contains no project
-source: docker-compose.yml bind-mounts the repository into each
+The daemon, discordd and the web service share one toolchain image,
+built from `Dockerfile` (Ubuntu with the compiler, the MySQL client the
+daemon's connector needs, and golang-migrate). The image contains no
+project source: docker-compose.yml bind-mounts the repository into each
 container, and `run.sh` initializes the vendored git submodules, runs
 `cmake`, applies the pending migrations, and execs the binary. Because
 the source and the `build/` output are bind-mounted, editing the source
 and re-running `docker compose up` recompiles incrementally without
 rebuilding the image.
 
-`run.sh <daemon|web|discord|webapi>` is the entrypoint for every
-service but two; the compose file selects the mode per service. The
-render service runs the React application's build, and the stills
-service has an image of its own (`docker/stills/`: Debian's ffmpeg and
-a small Python socket server), which `docker compose up` builds once. The daemon and
-web modes apply their migrations on every start, which is idempotent
-(`up` is a no-op once applied). Before building, they check that the
-migrations can run at all; when they cannot (a dirty version after a
-failed or interrupted migration, a database newer than the checkout),
-the container exits at once and keeps restarting until the state is
-repaired by hand. How to write migrations, how to repair that state
-(`run.sh migrate`) and how to roll back are in `migrations/README`.
+`run.sh <daemon|discord|webapi>` is the entrypoint for every service but
+two; the compose file selects the mode per service. The render service
+runs the React application's build, and the stills service has an image
+of its own (`docker/stills/`: Debian's ffmpeg and a small Python socket
+server), which `docker compose up` builds once. The daemon and webapi
+modes apply their migrations (the logger's and the web's) on every
+start, which is idempotent (`up` is a no-op once applied). Before
+building, they check that the migrations can run at all; when they
+cannot (a dirty version after a failed or interrupted migration, a
+database newer than the checkout), the container exits at once and keeps
+restarting until the state is repaired by hand. How to write migrations,
+how to repair that state (`run.sh migrate`) and how to roll back are in
+`migrations/README`.
 
 # Configuration
 
@@ -103,6 +106,40 @@ docker-compose.yml's own settings (TG_UID, TG_GID). The daemon
 variables are prefixed `TG_`, the web variables `WEB_`, and the MySQL
 image is configured through `MYSQL_`. A deployment that still has
 everything in one `.env` splits it once with `scripts/split-env.py`.
+
+# Upgrade notes
+
+Changes a running deployment needs to know about when it upgrades,
+newest first.
+
+- The webapi service can also serve /mcp, and nothing else, on a Unix
+  socket in a host directory (WEBAPI_MCP_SOCKET), for an MCP client
+  on the same host under another Docker daemon. It is off unless
+  turned on; nothing changes otherwise. To turn it on: create the
+  directory, owned by the uid the webapi container runs as (TG_UID),
+  its group one shared with the client, mode 2750; set
+  TG_MCP_SOCKET_DIR to it in .env and add
+  docker-compose.mcp-socket.yml (COMPOSE_FILE in .env, or -f); then
+  recreate the webapi service (webapi/README, "MCP over a Unix
+  socket").
+- Web migration 000022 adds a policy to each MCP token
+  (web_mcp_tokens: allowed_tools, no_file_urls, hide_deleted), whose
+  defaults keep every token answering as before. The webapi service
+  applies it when it starts; there is no step by hand. Rolling it back
+  drops the policies, so every token may again call every tool and see
+  file URLs and deleted messages: revoke a token whose policy matters
+  before a rollback.
+- Migration 000055 splits each exposed group (telegram_public_groups)
+  into "readable over MCP" (mcp_readable) and "public on the web"
+  (web_public), both on for every group exposed today, so nothing
+  changes until an administrator turns one off. The web's database
+  account needs UPDATE on the two new columns:
+  docker/mysql/web-grants.sql grants it, and the daemon applies that
+  file after its migrations on every start, so there is no step by
+  hand. Recreate the daemon first
+  (it migrates and grants), then the webapi service: a webapi of this
+  version reads the new columns and fails its exposure queries until
+  the migration has run.
 
 # Project structure
 
@@ -131,27 +168,26 @@ everything in one `.env` splits it once with `scripts/split-env.py`.
                                below and web/docs/db-naming.md before adding
                                tables.
     submodules/                Third-party dependencies vendored as git
-                               submodules: TDLib (td), MySQL Connector/C++
-                               (mysql-connector-cpp), Drogon, and MariaDB
-                               Connector/C (the last two for the web app).
+                               submodules: TDLib (td) and MySQL Connector/C++
+                               (mysql-connector-cpp).
     data/                      Runtime data (git-ignored contents):
       users/                     Per-account TDLib data directories.
       mysql/                     MySQL server data (docker volume).
       storage/files/             Downloaded files, named by SHA-256.
-    Dockerfile                 Toolchain image for both components.
-    docker-compose.yml         mysql, tgloggerd, web, discordd, webapi,
-                               render and stills services.
+    Dockerfile                 Toolchain image for the daemons and webapi.
+    docker-compose.yml         mysql, tgloggerd, discordd, webapi, render
+                               and stills services.
     docker/mysql/init/         MySQL first-init hook (web database/users).
     docker/stills/             The stills service's image: ffmpeg behind a
                                socket, for the stills of stored videos.
     run.sh                     Container entrypoint: build, migrate, run.
     .env.example               Compose's own settings; copy to .env.
     env/                       The services' settings and secrets.
-    web/                       Optional server-rendered web interface for
-                               browsing the database (a separate Drogon
-                               application; see web/README.web).
-    webapi/                    The Go web service that is replacing the
-                               Drogon web, serving the JSON API under /api/
+    web/                       The web interface's React application
+                               (web/app), the web's own migrations and its
+                               docs; see web/README.web.
+    webapi/                    The Go web service: the web interface's
+                               backend, its JSON API under /api/ and /mcp
                                (see webapi/README).
 
 # Database table naming

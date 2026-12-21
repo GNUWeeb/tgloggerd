@@ -1208,8 +1208,8 @@ towards it; nothing in the schema bounds their number.
 
 ## 5. Web impact (Go port)
 
-Done in the Go service (web/docs/message-kinds.md); the Drogon web
-shows the new kinds like `unknown`, as it already fell back to.
+Done in the Go service (web/docs/message-kinds.md); the retired Drogon
+web showed the new kinds like `unknown`, as it already fell back to.
 
 - The search API's `content_type` field takes the new values, and
   `tdlib_type` and `service_type` are filters within one chat

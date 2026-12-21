@@ -23,9 +23,10 @@ import (
 )
 
 // The MCP administration (web/docs/mcp.md), the Drogon
-// McpAdminController as JSON operations: which groups the MCP endpoint
-// exposes (telegram_public_groups, which also makes their chats
-// public), and its bearer tokens (web_mcp_tokens). The groups need the
+// McpAdminController as JSON operations: which groups are exposed
+// (telegram_public_groups), each readable over MCP, public on the web
+// to signed-out visitors, or both (logdb.Exposure), and the endpoint's
+// bearer tokens (web_mcp_tokens). The groups need the
 // mcp ability, the tokens mcp_tokens (see below); a group the scope
 // hides can be neither exposed nor withdrawn, as if it did not exist
 // (web-accounts.md section 4).
@@ -51,14 +52,24 @@ func (s *Server) exposeMcpGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		GroupID *int64  `json:"group_id"`
-		Note    *string `json:"note"`
+		GroupID     *int64  `json:"group_id"`
+		Note        *string `json:"note"`
+		MCPReadable *bool   `json:"mcp_readable"`
+		WebPublic   *bool   `json:"web_public"`
 	}
 	if !decodeBody(w, r, &in) {
 		return
 	}
 	if in.GroupID == nil || *in.GroupID >= 0 {
 		s.refuse(w, r, v, http.StatusBadRequest, "bad_request", "mcp.group_required")
+		return
+	}
+	// Each property is on unless the body turns it off, so a body
+	// without them exposes the group as before they existed.
+	x := logdb.Exposure{MCPReadable: in.MCPReadable == nil || *in.MCPReadable,
+		WebPublic: in.WebPublic == nil || *in.WebPublic}
+	if !x.MCPReadable && !x.WebPublic {
+		s.refuse(w, r, v, http.StatusBadRequest, "no_exposure", "mcp.no_exposure")
 		return
 	}
 	ctx := r.Context()
@@ -75,7 +86,7 @@ func (s *Server) exposeMcpGroup(w http.ResponseWriter, r *http.Request) {
 	if in.Note != nil {
 		note = clip(*in.Note, mcpNoteMax)
 	}
-	added, err := logdb.ExposeGroup(ctx, s.ro, *in.GroupID, note, v.ID)
+	added, err := logdb.ExposeGroup(ctx, s.ro, *in.GroupID, note, x, v.ID)
 	if err != nil {
 		s.internalError(w, "expose group", err)
 		return
@@ -87,7 +98,7 @@ func (s *Server) exposeMcpGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.public().expo.refresh(ctx)
-	s.auditAdmin(r, v.ID, "mcp_expose", "group "+strconv.FormatInt(*in.GroupID, 10)+" "+note)
+	s.auditAdmin(r, v.ID, "mcp_expose", "group "+strconv.FormatInt(*in.GroupID, 10)+" "+exposureTag(x)+note)
 	s.recordOwner(r, webdb.Resource{Type: webdb.ResMCPGroup, ID: *in.GroupID}, v.ID)
 	writeJSON(w, http.StatusCreated, map[string]int64{"group_id": *in.GroupID})
 }
@@ -132,11 +143,28 @@ func (s *Server) unexposeMcpGroup(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// exposureTag is what the mcp_expose audit row says of the properties
+// before the note: nothing for both, as before they existed, else
+// which one alone.
+func exposureTag(x logdb.Exposure) string {
+	switch {
+	case x.MCPReadable && x.WebPublic:
+		return ""
+	case x.MCPReadable:
+		return "(mcp_readable only) "
+	default:
+		return "(web_public only) "
+	}
+}
+
 // setMcpGroupNote answers PATCH /api/mcp/groups/{group_id}: the note
-// of an exposed group is reworded in place, under the same permission
-// as exposing it. Who exposed the group and when stay as they are; the
-// audit row keeps the old and the new note, so the earlier reason is
-// not lost. An unchanged note answers 204 and audits nothing.
+// of an exposed group is reworded in place, and its two properties
+// turned on or off, under the same permission as exposing it. Who
+// exposed the group and when stay as they are. The audit rows keep the
+// old and the new note (mcp_note), so the earlier reason is not lost,
+// and each property that changed (mcp_exposure). A change that would
+// leave neither property is refused: the group is withdrawn instead.
+// What does not change answers 204 and audits nothing.
 func (s *Server) setMcpGroupNote(w http.ResponseWriter, r *http.Request) {
 	sc, v, ok := s.adminWrite(w, r, scope.ManageMCP)
 	if !ok {
@@ -148,12 +176,14 @@ func (s *Server) setMcpGroupNote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Note *string `json:"note"`
+		Note        *string `json:"note"`
+		MCPReadable *bool   `json:"mcp_readable"`
+		WebPublic   *bool   `json:"web_public"`
 	}
 	if !decodeBody(w, r, &in) {
 		return
 	}
-	if in.Note == nil {
+	if in.Note == nil && in.MCPReadable == nil && in.WebPublic == nil {
 		s.refuse(w, r, v, http.StatusBadRequest, "bad_request", "mcp.note_required")
 		return
 	}
@@ -167,20 +197,45 @@ func (s *Server) setMcpGroupNote(w http.ResponseWriter, r *http.Request) {
 		notFound(w)
 		return
 	}
-	note := clip(*in.Note, mcpNoteMax)
-	old, found, err := logdb.SetExposedNote(ctx, s.ro, id, note)
-	if err != nil {
-		s.internalError(w, "group note", err)
-		return
+	c := logdb.ExposureChange{MCPReadable: in.MCPReadable, WebPublic: in.WebPublic}
+	if in.Note != nil {
+		note := clip(*in.Note, mcpNoteMax)
+		c.Note = &note
 	}
-	if !found {
+	old, found, err := logdb.SetExposure(ctx, s.ro, id, c)
+	if !found && err == nil {
 		notFound(w)
 		return
 	}
-	if old != note {
-		s.auditAdmin(r, v.ID, "mcp_note", noteChange("group "+strconv.FormatInt(id, 10)+" ", old, note))
+	if errors.Is(err, logdb.ErrNoExposure) {
+		s.refuse(w, r, v, http.StatusBadRequest, "no_exposure", "mcp.no_exposure")
+		return
+	}
+	if err != nil {
+		s.internalError(w, "group exposure", err)
+		return
+	}
+	group := "group " + strconv.FormatInt(id, 10) + " "
+	if c.Note != nil && old.Note != *c.Note {
+		s.auditAdmin(r, v.ID, "mcp_note", noteChange(group, old.Note, *c.Note))
+	}
+	if c.MCPReadable != nil && old.MCPReadable != *c.MCPReadable {
+		s.auditAdmin(r, v.ID, "mcp_exposure", group+"mcp_readable "+onOff(old.MCPReadable)+" -> "+onOff(*c.MCPReadable))
+	}
+	if c.WebPublic != nil && old.WebPublic != *c.WebPublic {
+		// A signed-out stream of a group no longer public ends at
+		// once, as when the group is withdrawn.
+		s.public().expo.refresh(ctx)
+		s.auditAdmin(r, v.ID, "mcp_exposure", group+"web_public "+onOff(old.WebPublic)+" -> "+onOff(*c.WebPublic))
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func onOff(b bool) string {
+	if b {
+		return "on"
+	}
+	return "off"
 }
 
 // noteChange is the audit detail of a reworded note, prefix then
@@ -341,11 +396,16 @@ func (s *Server) createMcpToken(w http.ResponseWriter, r *http.Request) {
 		Name    *string      `json:"name"`
 		OwnerID *uint64      `json:"owner_id"`
 		Scope   []mcpScopeIn `json:"scope"`
+		Policy  *mcpPolicyIn `json:"policy"`
 	}
 	if !decodeBody(w, r, &in) {
 		return
 	}
 	name, ok := s.tokenName(w, r, v, in.Name)
+	if !ok {
+		return
+	}
+	policy, ok := s.tokenPolicy(w, r, v, in.Policy)
 	if !ok {
 		return
 	}
@@ -365,7 +425,8 @@ func (s *Server) createMcpToken(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "mint token", err)
 		return
 	}
-	id, err := webdb.CreateMCPToken(r.Context(), s.app, v.ID, owner, name, sum, tscope, webdb.By(v.ID, clientIP(r)))
+	id, err := webdb.CreateMCPToken(r.Context(), s.app, v.ID, owner, name, sum, tscope, policy,
+		webdb.By(v.ID, clientIP(r)))
 	if err != nil {
 		s.internalError(w, "store token", err)
 		return
@@ -378,7 +439,67 @@ func (s *Server) createMcpToken(w http.ResponseWriter, r *http.Request) {
 	if len(tscope) > 0 {
 		s.auditAdmin(r, v.ID, "mcp_token_scope", scopeDetail(id, tscope))
 	}
+	if !policy.IsZero() {
+		s.auditAdmin(r, v.ID, "mcp_token_policy", policyDetail(id, policy))
+	}
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "token": tok})
+}
+
+// mcpPolicyIn is a token's policy as a body gives it
+// (decisions/2026-12-21-mcp-token-policy.md); a field left out is its
+// default.
+type mcpPolicyIn struct {
+	Tools       []string `json:"tools"`
+	NoFileURLs  bool     `json:"no_file_urls"`
+	HideDeleted bool     `json:"hide_deleted"`
+}
+
+// mcpPolicyJSON is a token's policy in the tokens list
+// (McpTokenPolicy); tools is empty for every tool.
+type mcpPolicyJSON struct {
+	Tools       []string `json:"tools"`
+	NoFileURLs  bool     `json:"no_file_urls"`
+	HideDeleted bool     `json:"hide_deleted"`
+}
+
+func policyJSON(p webdb.MCPTokenPolicy) mcpPolicyJSON {
+	tools := p.Tools
+	if tools == nil {
+		tools = []string{}
+	}
+	return mcpPolicyJSON{Tools: tools, NoFileURLs: p.NoFileURLs, HideDeleted: p.HideDeleted}
+}
+
+// tokenPolicy checks a policy from a request body: every tool it names
+// must be one /mcp has. The tools are kept once each, in the order of
+// tools/list. nil is the default policy. It answers 400 itself
+// otherwise.
+func (s *Server) tokenPolicy(w http.ResponseWriter, r *http.Request, v scope.Viewer,
+	in *mcpPolicyIn) (webdb.MCPTokenPolicy, bool) {
+	var p webdb.MCPTokenPolicy
+	if in == nil {
+		return p, true
+	}
+	names := s.mcp.ToolNames()
+	for _, t := range in.Tools {
+		if !slices.Contains(names, t) {
+			s.refuse(w, r, v, http.StatusBadRequest, "bad_request", "mcp.policy_bad_tool",
+				"tool", clip(t, mcp.ToolNameMax))
+			return p, false
+		}
+	}
+	for _, n := range names {
+		if slices.Contains(in.Tools, n) {
+			p.Tools = append(p.Tools, n)
+		}
+	}
+	p.NoFileURLs, p.HideDeleted = in.NoFileURLs, in.HideDeleted
+	return p, true
+}
+
+// policyDetail is the audit detail of a token's policy as written.
+func policyDetail(id uint64, p webdb.MCPTokenPolicy) string {
+	return clip("token "+strconv.FormatUint(id, 10)+": "+webdb.MCPPolicyText(p), webdb.MaxAuditDetail)
 }
 
 // scopeDetail is the audit detail of a token's scope as written.
@@ -387,8 +508,9 @@ func scopeDetail(id uint64, es []webdb.MCPScopeEntry) string {
 }
 
 // renameMcpToken answers PATCH /api/mcp/tokens/{id}: a new name, a new
-// scope, or both, each checked before either is written. An unchanged
-// name or scope answers 204 and audits nothing.
+// scope, a new policy, or any of them, each checked before any is
+// written. An unchanged name, scope or policy answers 204 and audits
+// nothing.
 func (s *Server) renameMcpToken(w http.ResponseWriter, r *http.Request) {
 	sc, v, ok := s.adminWrite(w, r, scope.MCPTokens)
 	if !ok {
@@ -399,11 +521,18 @@ func (s *Server) renameMcpToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Name  *string       `json:"name"`
-		Scope *[]mcpScopeIn `json:"scope"`
+		Name   *string       `json:"name"`
+		Scope  *[]mcpScopeIn `json:"scope"`
+		Policy *mcpPolicyIn  `json:"policy"`
 	}
 	if !decodeBody(w, r, &in) {
 		return
+	}
+	var policy webdb.MCPTokenPolicy
+	if in.Policy != nil {
+		if policy, ok = s.tokenPolicy(w, r, v, in.Policy); !ok {
+			return
+		}
 	}
 	var tscope []webdb.MCPScopeEntry
 	if in.Scope != nil {
@@ -417,9 +546,23 @@ func (s *Server) renameMcpToken(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var name string
-	if in.Name != nil || in.Scope == nil {
+	if in.Name != nil || in.Scope == nil && in.Policy == nil {
 		if name, ok = s.tokenName(w, r, v, in.Name); !ok {
 			return
+		}
+	}
+	if in.Policy != nil {
+		changed, err := webdb.SetMCPTokenPolicy(r.Context(), s.app, t.ID, policy)
+		if errors.Is(err, webdb.ErrNoToken) {
+			notFound(w)
+			return
+		}
+		if err != nil {
+			s.internalError(w, "token policy", err)
+			return
+		}
+		if changed {
+			s.auditAdmin(r, v.ID, "mcp_token_policy", policyDetail(t.ID, policy))
 		}
 	}
 	if in.Scope != nil {
@@ -435,10 +578,10 @@ func (s *Server) renameMcpToken(w http.ResponseWriter, r *http.Request) {
 		if changed {
 			s.auditAdmin(r, v.ID, "mcp_token_scope", scopeDetail(t.ID, tscope))
 		}
-		if in.Name == nil {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
+	}
+	if in.Name == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
 	}
 	old, err := webdb.RenameMCPToken(r.Context(), s.app, t.ID, name)
 	if errors.Is(err, webdb.ErrNoToken) {
@@ -588,6 +731,10 @@ type mcpGroupJSON struct {
 	PublicNow bool             `json:"public_now"`
 	Note      string           `json:"note"`
 	Added     string           `json:"added"`
+	// The exposure's two properties (logdb.Exposure); at least one is
+	// on.
+	MCPReadable bool `json:"mcp_readable"`
+	WebPublic   bool `json:"web_public"`
 }
 
 type mcpGroupsProps struct {
@@ -616,7 +763,7 @@ func loadMcpGroups(ctx context.Context, pr *pageRequest) (any, error) {
 		n := g.Group.MsgCount
 		j.MsgCount = &n
 		p.Groups = append(p.Groups, mcpGroupJSON{Group: j, PublicNow: g.PublicNow,
-			Note: g.Note, Added: iso(g.Added)})
+			Note: g.Note, Added: iso(g.Added), MCPReadable: g.MCPReadable, WebPublic: g.WebPublic})
 	}
 	return p, nil
 }
@@ -632,6 +779,8 @@ type mcpTokenJSON struct {
 	// Scope is what the token reads, empty for every exposed group
 	// (decisions/2026-11-20-mcp-token-scope.md).
 	Scope []mcpScopeJSON `json:"scope"`
+	// Policy is what it may do (decisions/2026-12-21-mcp-token-policy.md).
+	Policy mcpPolicyJSON `json:"policy"`
 }
 
 type mcpTokensProps struct {
@@ -639,6 +788,9 @@ type mcpTokensProps struct {
 	Owners       []fwdPerson     `json:"owners"`
 	CanTransfer  bool            `json:"can_transfer"`
 	ScopeOptions mcpScopeOptions `json:"scope_options"`
+	// ToolOptions is every tool a policy may allow, in the order of
+	// tools/list.
+	ToolOptions []string `json:"tool_options"`
 }
 
 // managedTokens is the tokens the viewer manages, newest first, and
@@ -683,7 +835,7 @@ func loadMcpTokens(ctx context.Context, pr *pageRequest) (any, error) {
 		return shared
 	}
 	p := mcpTokensProps{Tokens: []mcpTokenJSON{}, Owners: []fwdPerson{},
-		CanTransfer: pr.scope.TransfersMCPTokens()}
+		CanTransfer: pr.scope.TransfersMCPTokens(), ToolOptions: s.mcp.ToolNames()}
 	if p.ScopeOptions, err = s.scopeOptions(ctx, pr.scope, v); err != nil {
 		return nil, err
 	}
@@ -706,7 +858,7 @@ func loadMcpTokens(ctx context.Context, pr *pageRequest) (any, error) {
 		p.Tokens = append(p.Tokens, mcpTokenJSON{ID: t.ID, Name: t.Name, Owner: person(t.OwnerID),
 			MintedBy: person(t.MinterID), Created: t.Created.Format(time.RFC3339),
 			LastUsed: timePtr(t.LastUsed), Revoked: timePtr(t.Revoked),
-			Scope: sv.entries(scopes[t.ID], privateOK, owner)})
+			Scope: sv.entries(scopes[t.ID], privateOK, owner), Policy: policyJSON(t.Policy)})
 	}
 	for _, a := range tokenOwners(pr.scope, accts) {
 		p.Owners = append(p.Owners, personOf(a))

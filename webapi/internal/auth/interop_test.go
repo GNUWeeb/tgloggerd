@@ -17,15 +17,12 @@ import (
 	"time"
 )
 
-// testdata/drogon.json holds values the Drogon web's own code made:
-// testdata/fixgen, linked against web/src/auth and
-// web/src/daemon/Api.cpp, run with the test key in "app_key", wrote it
-// ("testdata/fixgen/run.sh gen"). These tests check that
-// the Go code reads, makes and refuses the same values.
-//
-// With WEBAPI_GO_MINTED set to a path, TestGoMinted also writes values
-// the Go code made there, for the same program to check in the other
-// direction ("testdata/fixgen/run.sh verify").
+// testdata/drogon.json holds values the retired Drogon web's own code
+// made (its auth code and its client of the daemon's API, linked into
+// a small program run with the test key in "app_key"), captured
+// before that code was removed. Sessions, file links and password
+// hashes it made are still in use, so these tests check that the Go
+// code reads, makes and refuses the same values.
 
 type sessionFix struct {
 	UID      string `json:"uid"`
@@ -301,76 +298,5 @@ func TestDrogonPasswords(t *testing.T) {
 		if VerifyPassword(p.Hash, pw+"x") != p.VerifyWrong || p.VerifyWrong {
 			t.Errorf("VerifyPassword(%q, wrong) disagrees with libsodium", p.Hash)
 		}
-	}
-}
-
-// TestGoMinted writes values the Go code made for the Drogon code to
-// check: tokens, sessions with their CSRF tokens, login tokens, file
-// tokens and password hashes.
-func TestGoMinted(t *testing.T) {
-	out := os.Getenv("WEBAPI_GO_MINTED")
-	if out == "" {
-		t.Skip("WEBAPI_GO_MINTED is not set")
-	}
-	f, key := loadFixtures(t)
-	s := NewSigner(key)
-	c := &Cookies{Signer: s, Timeout: 43200}
-	ft := NewFileTokens(key)
-
-	type tok struct {
-		PayloadHex string `json:"payload_hex"`
-		Token      string `json:"token"`
-	}
-	type sess struct {
-		sessionFix
-		Cookie string `json:"cookie"`
-		CSRF   string `json:"csrf"`
-	}
-	type file struct {
-		ID    string `json:"id"`
-		Token string `json:"token"`
-	}
-	type pass struct {
-		PasswordHex string `json:"password_hex"`
-		Hash        string `json:"hash"`
-	}
-	m := struct {
-		AppKey      string              `json:"app_key"`
-		Tokens      []tok               `json:"tokens"`
-		Sessions    []sess              `json:"sessions"`
-		LoginTokens []map[string]string `json:"login_tokens"`
-		FileTokens  []file              `json:"file_tokens"`
-		Passwords   []pass              `json:"passwords"`
-	}{AppKey: f.AppKey}
-
-	for _, p := range []string{"", "go", "\x00\xff binary\n", strings.Repeat("y", 300)} {
-		m.Tokens = append(m.Tokens, tok{hex.EncodeToString([]byte(p)), s.Make(p)})
-	}
-	for _, x := range []Session{
-		c.NewSession(1, "admin", "admin", 0),
-		c.NewSession(1<<64-1, "we\nird \"go\" ;=", "viewer", 1<<32-1),
-		{UID: 3, Username: "never", Role: "viewer", Exp: 0, Epoch: 9},
-	} {
-		raw := s.EncodeSession(x)
-		m.Sessions = append(m.Sessions, sess{
-			sessionFix{strconv.FormatUint(x.UID, 10), x.Username, x.Role, x.Exp, x.Epoch},
-			raw, s.SessionCSRF(raw)})
-	}
-	for i := 0; i < 3; i++ {
-		m.LoginTokens = append(m.LoginTokens, map[string]string{"token": s.NewLoginToken()})
-	}
-	for _, id := range []uint64{0, 1, 7, 99999, 1 << 40, 1<<64 - 1} {
-		m.FileTokens = append(m.FileTokens, file{strconv.FormatUint(id, 10), ft.Encrypt(id)})
-	}
-	for _, p := range []string{"hunter2", "", "päss wörd ✓", strings.Repeat("z", 300)} {
-		h, err := HashPassword(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		m.Passwords = append(m.Passwords, pass{hex.EncodeToString([]byte(p)), h})
-	}
-	b, _ := json.MarshalIndent(m, "", "\t")
-	if err := os.WriteFile(out, b, 0o644); err != nil {
-		t.Fatal(err)
 	}
 }

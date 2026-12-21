@@ -13,7 +13,7 @@ textentities.go and rich.go.
 
 ## Content types
 
-`content_type` is the stored kind: the ten the Drogon web knows
+`content_type` is the stored kind: the ten the first schema had
 (`text`, `photo`, `video`, `document`, `audio`, `voice`, `sticker`,
 `animation`, `service`, `unknown`) and the seventeen the daemon
 appended (`video_note`, `location`, `venue`, `contact`, `dice`, `game`,

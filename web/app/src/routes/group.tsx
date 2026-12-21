@@ -235,7 +235,7 @@ function Group({ page }: { page: PageData<GroupTabProps> }) {
 				</div>
 				<div className="a-head-actions"><PinButton id={g.id} title={g.title} /><Btn primary to={`${base}/chat`} icon={MessageCircle}>Open chat</Btn></div>
 			</div>
-			{g.exposed && <div className="a-banner"><Globe size={15} /><span>This group is exposed through MCP, so its chat and files are also readable on the web without signing in.</span></div>}
+			{g.exposed && <div className="a-banner"><Globe size={15} /><span>This group is public on the web: its chat and files are readable without signing in.</span></div>}
 			<Tabs items={[
 				['Overview', base, tab === 'group'],
 				// Only viewers who see users in full get the list (else 404).

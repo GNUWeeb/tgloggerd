@@ -930,7 +930,7 @@ func (s *Server) afterUpdate(ctx context.Context, a webdb.Account, c webdb.Accou
 }
 
 // disableAccount answers POST /api/accounts/{id}/disable. Its sessions
-// end on both services, and the account is told.
+// end, and the account is told.
 func (s *Server) disableAccount(w http.ResponseWriter, r *http.Request) {
 	s.simpleChange(w, r, "account_disable", func(c *webdb.AccountChange) {
 		f := false
@@ -950,7 +950,7 @@ func (s *Server) enableAccount(w http.ResponseWriter, r *http.Request) {
 
 // signOutAccountEverywhere answers POST
 // /api/accounts/{id}/sign-out-everywhere: every session of the
-// account ends on both services, the viewer's own too when it is the
+// account ends, the viewer's own too when it is the
 // viewer's account.
 func (s *Server) signOutAccountEverywhere(w http.ResponseWriter, r *http.Request) {
 	s.simpleChange(w, r, "account_signout_everywhere", func(c *webdb.AccountChange) {

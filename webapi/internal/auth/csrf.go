@@ -7,10 +7,9 @@ package auth
 
 import "net/http"
 
-// CSRF protection as web/src/auth/Csrf.cpp does it, with no server-side
-// store. A signed-in request's token is a keyed tag over its session
-// cookie, so it is the same in both services and changes with every
-// new session. The login form has no session yet; it uses a signed
+// CSRF protection as the Drogon web's Csrf.cpp did it, with no
+// server-side store. A signed-in request's token is a keyed tag over its
+// session cookie, so it changes with every new session. The login form has no session yet; it uses a signed
 // random token, set as a cookie and echoed in the request (double
 // submit).
 

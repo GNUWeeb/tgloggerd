@@ -21,9 +21,9 @@ import (
 // and answers.
 
 type telegram struct {
-	db      *sql.DB
-	fileURL func(id int64) string
-	now     func() time.Time
+	db       *sql.DB
+	fileLink func(id int64) string // through fileURL only
+	now      func() time.Time
 	// self is the logging account's Telegram user id, 0 while unknown
 	// (private.go).
 	self    func() int64
@@ -45,7 +45,7 @@ const Instructions = "Read-only access to a Telegram message archive. Only " +
 // the private messages it sent; nil knows none.
 func NewTelegramServer(db *sql.DB, fileURL func(id uint64) string, self func() int64) *Server {
 	t := &telegram{db: db, now: time.Now, self: self}
-	t.fileURL = func(id int64) string {
+	t.fileLink = func(id int64) string {
 		if id == 0 || fileURL == nil {
 			return ""
 		}
@@ -57,6 +57,16 @@ func NewTelegramServer(db *sql.DB, fileURL func(id uint64) string, self func() i
 		Version:      "0.1.0",
 		Instructions: Instructions,
 	}, t.tools())
+}
+
+// fileURL is the absolute /files link of stored file id, "" when no
+// public base URL is configured or when the token's policy allows no
+// URLs (policy.go): every file link of every answer is made here.
+func (t *telegram) fileURL(ctx context.Context, id int64) string {
+	if !urlsAllowed(ctx) {
+		return ""
+	}
+	return t.fileLink(id)
 }
 
 func (t *telegram) tools() []Tool {
@@ -111,7 +121,9 @@ func addRowShapeProps(props map[string]any) {
 			"text, is_forwarded, is_channel_post, reply_to_message_id, " +
 			"is_edited, is_deleted, edit_date, deleted_at, " +
 			"previous_version_count, history_available_via, media, " +
-			"link_preview. " +
+			"link_preview, sender_is_bot. " +
+			"sender_is_bot (whether the sender is a bot account) is " +
+			"returned only when named here. " +
 			"reply_to_message_id is a message of the same chat; a reply " +
 			"to another chat carries reply_is_cross_chat: true instead. " +
 			"message_id is always included -- it is the handle every " +
@@ -263,6 +275,7 @@ func (t *telegram) histList(ctx context.Context, out map[string]any, key, stmt, 
 
 func (t *telegram) listGroups(ctx context.Context, args map[string]any) (any, error) {
 	limit := clampLimit(args)
+	fresh, _ := boolArg(args, "include_last_message_date")
 	rd, err := t.readable(ctx)
 	if err != nil {
 		return nil, err
@@ -292,6 +305,17 @@ func (t *telegram) listGroups(ctx context.Context, args map[string]any) (any, er
 			"username":      r.str("username"),
 			"message_count": r.i64("msg_count"),
 		}
+		// The freshness value, only when asked, so every other answer
+		// stays as it was: telegram_get_group's last_message_date.
+		if fresh {
+			d, err := t.spanEnd(ctx, strconv.FormatInt(r.i64("id"), 10), true)
+			if err != nil {
+				return nil, err
+			}
+			if d != 0 {
+				j["last_message_date"] = d
+			}
+		}
 		if d := r.str("description"); d != "" {
 			j["description"] = d
 		}
@@ -299,7 +323,7 @@ func (t *telegram) listGroups(ctx context.Context, args map[string]any) (any, er
 			pid := r.i64("photo_file_id")
 			j["photo_file_id"] = pid
 			if r.i64("photo_on_disk") != 0 {
-				if u := t.fileURL(pid); u != "" {
+				if u := t.fileURL(ctx, pid); u != "" {
 					j["photo_url"] = u
 				}
 			}
@@ -334,8 +358,17 @@ func (t *telegram) listGroupsTool() Tool {
 			"not listed -- including every private group and every " +
 			"direct message -- are invisible and cannot be reached " +
 			"by any filter.",
-		InputSchema: objectSchema(map[string]any{"limit": propLimit("")}),
-		Handler:     t.listGroups,
+		InputSchema: objectSchema(map[string]any{
+			"limit": propLimit(""),
+			"include_last_message_date": map[string]any{
+				"type": "boolean",
+				"description": "Default false. Set true to add each group's " +
+					"last_message_date: the unix date of its newest stored " +
+					"message, absent when it has none -- when the archive of " +
+					"the group last grew.",
+			},
+		}),
+		Handler: t.listGroups,
 	}
 }
 
@@ -451,7 +484,7 @@ func (t *telegram) getGroupOne(ctx context.Context, gid int64, rd readable) (map
 		pid := r.i64("photo_file_id")
 		out["photo_file_id"] = pid
 		if r.i64("photo_on_disk") != 0 {
-			if u := t.fileURL(pid); u != "" {
+			if u := t.fileURL(ctx, pid); u != "" {
 				out["photo_url"] = u
 			}
 		}
@@ -493,25 +526,17 @@ func (t *telegram) getGroupOne(ctx context.Context, gid int64, rd readable) (map
 		out["distinct_senders"] = sr[0].i64("n")
 	}
 
-	// The span from the two ends of (chat_id, message_id), not an
-	// aggregate over date, which no index serves.
-	for end := 0; end < 2; end++ {
-		dir, key := "ASC", "first_message_date"
-		if end == 1 {
-			dir, key = "DESC", "last_message_date"
+	for _, last := range []bool{false, true} {
+		key := "first_message_date"
+		if last {
+			key = "last_message_date"
 		}
-		dr, err := execTool(ctx, t.db,
-			"SELECT m.date FROM "+
-				"telegram_group_messages m "+
-				"WHERE m.chat_id = ? "+
-				"ORDER BY m.message_id "+dir+" LIMIT 1",
-			[]any{bind}, queryFailed)
+		d, err := t.spanEnd(ctx, bind, last)
 		if err != nil {
 			return nil, err
 		}
-		// date 0 is a real stored value for some rows, not a bound.
-		if len(dr) > 0 && dr[0].i64("date") != 0 {
-			out[key] = dr[0].i64("date")
+		if d != 0 {
+			out[key] = d
 		}
 	}
 
@@ -526,6 +551,31 @@ func (t *telegram) getGroupOne(ctx context.Context, gid int64, rd readable) (map
 		out["admin_count"] = ar[0].i64("n")
 	}
 	return out, nil
+}
+
+// spanEnd is the date of group bind's first message, or its last one,
+// by message id; 0 for none. It is an end of (chat_id, message_id),
+// walked from that end and stopped at the first row, not an aggregate
+// over date. A token that does not see deleted messages gets the live
+// ones' (liveCond). The chat id is bound as a constant: as a column of
+// an outer statement MySQL reads and sorts every message of the group
+// instead. date 0 is a real stored value for some rows, not a bound,
+// so it reads as none.
+func (t *telegram) spanEnd(ctx context.Context, bind string, last bool) (int64, error) {
+	dir := "ASC"
+	if last {
+		dir = "DESC"
+	}
+	dr, err := execTool(ctx, t.db,
+		"SELECT m.date FROM "+
+			"telegram_group_messages m "+
+			"WHERE m.chat_id = ?"+liveCond(ctx)+" "+
+			"ORDER BY m.message_id "+dir+" LIMIT 1",
+		[]any{bind}, queryFailed)
+	if err != nil || len(dr) == 0 {
+		return 0, err
+	}
+	return dr[0].i64("date"), nil
 }
 
 func (t *telegram) getGroupTool() Tool {
@@ -620,7 +670,7 @@ func (t *telegram) getGroupHistory(ctx context.Context, args map[string]any) (an
 		if err != nil {
 			return nil, err
 		}
-		out["photos"] = t.photoList(rows)
+		out["photos"] = t.photoList(ctx, rows)
 	}
 	if want[4] {
 		rows, err := execTool(ctx, t.db,
@@ -662,13 +712,13 @@ func (t *telegram) getGroupHistory(ctx context.Context, args map[string]any) (an
 
 // photoList is a photo history: the file, a URL when its bytes are
 // stored, and when it was observed.
-func (t *telegram) photoList(rows []row) []any {
+func (t *telegram) photoList(ctx context.Context, rows []row) []any {
 	list := []any{}
 	for _, r := range rows {
 		fid := r.i64("file_id")
 		j := map[string]any{"file_id": fid, "observed_at": r.str("created_at")}
 		if r.i64("on_disk") != 0 {
-			if u := t.fileURL(fid); u != "" {
+			if u := t.fileURL(ctx, fid); u != "" {
 				j["url"] = u
 			}
 		}
@@ -838,7 +888,7 @@ func (t *telegram) listRecentMessages(ctx context.Context, args map[string]any) 
 	if err != nil {
 		return nil, err
 	}
-	out, err := t.listRecent(ctx, g.src, groups, limit, offset, &o)
+	out, err := t.listRecent(ctx, g.src, groups, g.live, limit, offset, &o)
 	if err != nil {
 		return nil, err
 	}
@@ -1461,7 +1511,7 @@ func (t *telegram) editsForRows(ctx context.Context, src *msgSource, rowIDs []in
 			v["edit_date"] = d
 		}
 		if !e.null("file_id") {
-			v["media"] = t.mediaJSON(e, false)
+			v["media"] = t.mediaJSON(ctx, e, false)
 		}
 		out[owner] = append(out[owner], v)
 	}
@@ -1524,7 +1574,7 @@ func (t *telegram) getMessages(ctx context.Context, args map[string]any) (any, e
 		}
 		for _, r := range rows {
 			seen[r.i64("message_id")] = true
-			j := t.messageRow(r, &o)
+			j := t.messageRow(ctx, r, &o)
 			if o.hoistGroup && !has(out, "group_title") {
 				out["group_title"] = r.str("group_title")
 			}
@@ -1659,7 +1709,7 @@ func (t *telegram) getMessageHistory(ctx context.Context, args map[string]any) (
 		"date":         r.i64("date"),
 	}
 	if !r.null("file_id") {
-		cur["media"] = t.mediaJSON(r, false)
+		cur["media"] = t.mediaJSON(ctx, r, false)
 	}
 	edited := r.i64("edit_date") != 0
 	deleted := !r.null("deleted_at")
@@ -1738,7 +1788,7 @@ func (t *telegram) msgHistVersions(ctx context.Context, src *msgSource, out map[
 			v.meta["edit_date"] = d
 		}
 		if !e.null("file_id") {
-			v.meta["media"] = t.mediaJSON(e, false)
+			v.meta["media"] = t.mediaJSON(ctx, e, false)
 		}
 		vers = append(vers, v)
 	}
@@ -1925,7 +1975,7 @@ func (t *telegram) getUser(ctx context.Context, args map[string]any) (any, error
 	if photo := r.i64("profile_photo_file_id"); photo != 0 {
 		out["profile_photo_file_id"] = photo
 		if r.i64("photo_on_disk") != 0 {
-			if u := t.fileURL(photo); u != "" {
+			if u := t.fileURL(ctx, photo); u != "" {
 				out["profile_photo_url"] = u
 			}
 		}
@@ -2063,7 +2113,7 @@ func (t *telegram) getUserHistory(ctx context.Context, args map[string]any) (any
 		if err != nil {
 			return nil, err
 		}
-		out["photos"] = t.photoList(rows)
+		out["photos"] = t.photoList(ctx, rows)
 	}
 	return out, nil
 }

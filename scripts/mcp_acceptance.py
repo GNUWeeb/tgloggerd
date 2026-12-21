@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# Acceptance tests for the Telegram MCP tools (web/src/mcp/telegram/Tools.cpp).
+# Acceptance tests for the Telegram MCP tools (webapi/internal/mcp/tools.go).
 #
 # These check the API's COST, not just its correctness. The tools exist to be
 # driven by a language model with a finite budget, so "can it answer this?" is
@@ -16,7 +16,7 @@
 # It is now two calls, which is what test 1 and test 2 pin down.
 #
 # Usage:
-#   scripts/mcp_acceptance.py --url http://10.0.88.4:8080/mcp --token tgmcp_... \
+#   scripts/mcp_acceptance.py --url http://10.0.88.7:8081/mcp --token tgmcp_... \
 #                             --group -1001483770714
 #
 # Exits non-zero if any test fails. Read-only: it never writes to the archive.

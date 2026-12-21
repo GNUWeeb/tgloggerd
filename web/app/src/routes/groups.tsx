@@ -50,7 +50,7 @@ function Groups({ page }: { page: PageData<GroupsProps> }) {
 		{ key: 'msg_count', label: 'Messages', sort: true, align: 'right', render: (g) => <><Bar value={g.msg_count} max={max} /><span className="num a-numcell">{fmt(g.msg_count)}</span></> },
 		{ key: 'admin_count', label: 'Admins', sort: true, align: 'right', cls: 'a-hide-md', render: (g) => <span className="num">{g.admin_count}</span> },
 		{ key: 'description', label: 'Description', cls: 'a-hide-md', render: (g) => hl(g) ?? (g.description ? <LongText text={g.description} title={`Description of ${g.title}`} /> : <span className="a-muted">-</span>) },
-		{ key: 'exposed', label: '', render: (g) => g.exposed && <span className="a-public" title="Exposed through MCP: readable without signing in"><Globe size={13} />public</span> },
+		{ key: 'exposed', label: '', render: (g) => g.exposed && <span className="a-public" title="Public on the web: readable without signing in"><Globe size={13} />public</span> },
 		{ key: 'created_at', label: 'First seen', sort: true, render: (g) => <span title={g.created_at}>{ago(g.created_at, v)}</span> },
 		{ key: 'updated_at', label: 'Updated', sort: true, cls: 'a-hide-md', render: (g) => <span title={g.updated_at}>{ago(g.updated_at, v)}</span> },
 	];

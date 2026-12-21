@@ -73,6 +73,9 @@ type Deps struct {
 	Defaults settings.Defaults
 	// MCP is the /mcp endpoint's settings.
 	MCP MCPConfig
+	// MCPReads is the MCP read record's writer (mcpreads.go); nil
+	// records nothing.
+	MCPReads *MCPReadLog
 	// Mail sends the account links and notices; nil turns mail off,
 	// which is allowed: nothing is sent then (email.go). MailCfg is the
 	// site's URL for the links and their lifetimes; zero lifetimes are
@@ -166,6 +169,8 @@ type Server struct {
 	mcp      *mcp.Server
 	mcpCfg   MCPConfig
 	mcpSlots chan struct{}
+	// mcpReads queues the read record (Deps.MCPReads).
+	mcpReads *MCPReadLog
 	// mail, mailCfg, forgotLimiter and forgotAcct: see Deps.
 	mail          *mail.Mailer
 	mailCfg       MailConfig
@@ -199,6 +204,15 @@ type Server struct {
 // New returns the service's handler: the routes wrapped in request
 // logging.
 func New(d Deps) http.Handler {
+	h, _ := NewHandlers(d)
+	return h
+}
+
+// NewHandlers returns New's handler and, when d.MCP.Socket names a
+// Unix socket, the handler for it, which serves /mcp alone
+// (mcpSocketHandler); nil otherwise. The two share one Server, so
+// /mcp's slots (MCP_THREADS) and read record are the same on both.
+func NewHandlers(d Deps) (web, mcpSocket http.Handler) {
 	s := &Server{
 		log:         d.Log,
 		ro:          d.RO,
@@ -247,6 +261,7 @@ func New(d Deps) http.Handler {
 		s.pages = defaultPages()
 	}
 	s.mcpCfg = d.MCP
+	s.mcpReads = d.MCPReads
 	s.mcpSlots = make(chan struct{}, max(d.MCP.Threads, 1))
 	s.mcp = mcp.NewTelegramServer(d.RO, s.mcpFileURL, func() int64 { return s.logger.id() })
 	if d.state != nil {
@@ -307,7 +322,11 @@ func New(d Deps) http.Handler {
 	}
 	s.registerPages(mux)
 
-	return s.withClient(s.logRequests(withCounts(d.Counts, apiCORS(mux))))
+	web = s.withClient(s.logRequests(withCounts(d.Counts, apiCORS(mux))))
+	if d.MCP.Socket != "" {
+		mcpSocket = s.mcpSocketHandler(d.MCP.Socket, d.Counts)
+	}
+	return web, mcpSocket
 }
 
 // route is one entry of the route table.
@@ -390,6 +409,7 @@ func (s *Server) routes() []route {
 		{"PATCH /api/mcp/tokens/{id}", s.RequireSession(s.renameMcpToken)},
 		{"POST /api/mcp/tokens/{id}/revoke", s.RequireSession(s.revokeMcpToken)},
 		{"POST /api/mcp/tokens/{id}/transfer", s.RequireSession(s.transferMcpToken)},
+		{"GET /api/mcp/tokens/{id}/reads", s.RequireSession(s.getMcpTokenReads)},
 		{"POST /mcp", s.postMCP},
 		{"GET /mcp", s.getMCP},
 		{"DELETE /mcp", s.deleteMCP},

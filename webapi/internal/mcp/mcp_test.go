@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -332,47 +331,21 @@ func TestWords(t *testing.T) {
 	}
 }
 
-// The word lists are the Drogon web's, word for word.
-func TestWordListsMatchDrogon(t *testing.T) {
+// The word lists keep the words they were ported with from the
+// retired Drogon web (885 stopwords, 384 noise words), plus
+// goNoiseExtra: words that only now result from collapsing a run to
+// one character ("hmmm" -> "hm").
+func TestWordLists(t *testing.T) {
 	t.Parallel()
-	quoted := regexp.MustCompile(`"([^"]*)"`)
-	read := func(file, from string) map[string]bool {
-		b, err := os.ReadFile(filepath.Join("../../../web/src/mcp", file))
-		if err != nil {
-			t.Fatal(err)
-		}
-		s := string(b)
-		s = s[strings.Index(s, from):]
-		s = s[:strings.Index(s, "};")]
-		out := map[string]bool{}
-		for _, m := range quoted.FindAllStringSubmatch(s, -1) {
-			out[m[1]] = true
-		}
-		return out
+	if len(stopwords) != 885 {
+		t.Errorf("%d stopwords, want 885", len(stopwords))
 	}
-	sw := read("Stopwords.hpp", "kStopwords[] = {")
-	if len(sw) != 885 || len(stopwords) != len(sw) {
-		t.Errorf("stopwords: %d here, %d in Drogon", len(stopwords), len(sw))
-	}
-	for w := range sw {
-		if !isStopword(w) {
-			t.Errorf("stopword %q missing", w)
-		}
-	}
-	// The Go list is Drogon's plus goNoiseExtra: words that only now
-	// result from collapsing a run to one character ("hmmm" -> "hm").
-	nw := read("NoiseWords.hpp", "kNoise = {")
-	if len(nw) != 384 || len(noiseWords) != len(nw)+len(goNoiseExtra) {
-		t.Errorf("noise words: %d here, %d in Drogon plus %d", len(noiseWords), len(nw), len(goNoiseExtra))
+	if len(noiseWords) != 384+len(goNoiseExtra) {
+		t.Errorf("%d noise words, want 384 plus %d", len(noiseWords), len(goNoiseExtra))
 	}
 	for _, w := range goNoiseExtra {
 		if !isNoiseWord(w) {
 			t.Errorf("extra noise word %q missing", w)
-		}
-	}
-	for w := range nw {
-		if !isNoiseWord(w) {
-			t.Errorf("noise word %q missing", w)
 		}
 	}
 }
@@ -458,6 +431,30 @@ func TestNoPrivateMessages(t *testing.T) {
 	}
 	if !named {
 		t.Errorf("private.go does not name %s: is the check still checking?", table)
+	}
+}
+
+// Every file link goes through telegram.fileURL, which applies the
+// token's policy (policy.go): nothing else calls the link maker, and
+// the policy's URL check is made in fileURL and messageRow only.
+func TestFileLinksThroughPolicy(t *testing.T) {
+	t.Parallel()
+	files, _ := filepath.Glob("*.go")
+	calls := map[string]int{}
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls["fileLink("] += strings.Count(string(b), "t.fileLink(")
+		calls["urlsAllowed("] += strings.Count(string(b), "urlsAllowed(ctx)")
+	}
+	if calls["fileLink("] != 1 || calls["urlsAllowed("] != 1 {
+		t.Errorf("t.fileLink( called %d times, urlsAllowed(ctx) %d; want 1 and 1 "+
+			"(fileURL)", calls["fileLink("], calls["urlsAllowed("])
 	}
 }
 

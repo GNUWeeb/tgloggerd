@@ -10,8 +10,10 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"tgloggerd/webapi/internal/mcp"
+	"tgloggerd/webapi/internal/webdb"
 )
 
 // The MCP endpoint, /mcp: the Streamable HTTP transport of
@@ -47,6 +49,10 @@ type MCPConfig struct {
 	// LogRequests is MCP_LOG_REQUESTS: log the shape of each request
 	// (never a credential's value) and its status.
 	LogRequests bool
+	// Socket is WEBAPI_MCP_SOCKET, the Unix socket /mcp is also served
+	// on (mcpsocket.go); "" for none. Its requests' client is
+	// "unix:" and this path.
+	Socket string
 }
 
 // mcpMaxBody bounds a request body, as Drogon's default
@@ -216,8 +222,16 @@ func (s *Server) postMCP(w http.ResponseWriter, r *http.Request) {
 	case <-r.Context().Done():
 		return
 	}
-	reply, ok := s.mcp.HandleRaw(mcp.WithReach(r.Context(), reach), body)
+	var rec mcp.CallRecord
+	start := time.Now()
+	ctx := mcp.WithPolicy(mcp.WithReach(r.Context(), reach), owner.Policy)
+	reply, ok := s.mcp.HandleRaw(mcp.WithCallRecord(ctx, &rec), body)
 	<-s.mcpSlots
+	if rec.Called {
+		s.mcpReads.add(webdb.MCPRead{CalledAt: start, TokenID: owner.TokenID, OwnerID: owner.OwnerID,
+			Client: clientIP(r), Tool: rec.Tool, ChatIDs: rec.ChatIDs, Items: rec.Items,
+			Outcome: string(rec.Outcome), Duration: time.Since(start)})
+	}
 
 	s.log.Debug("mcp call", "token", owner.TokenID, "account", owner.Username)
 	if !ok {
