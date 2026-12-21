@@ -23,10 +23,10 @@ import (
 //   - Tools: the tools the token may call, none for every tool. Server
 //     (protocol.go) lists only those in tools/list and answers any
 //     other exactly as a tool that does not exist.
-//   - NoFileURLs: no answer carries a fetchable URL. Every /files link
-//     is made by telegram.fileURL, which asks urlsAllowed; the link
-//     preview's own url and display_url (messageRow) ask it too. The
-//     metadata stays: file ids, type, size, name, stored.
+//   - NoFileURLs: no answer carries a /files link. Every one is made
+//     by telegram.fileURL, which asks urlsAllowed. The metadata stays:
+//     file ids, type, size, name, stored; so does the address of the
+//     page a link preview shows, which is no file of the archive.
 //   - HideDeleted: deleted messages do not exist for the token. The
 //     gate (gate.go, liveCond) adds "m.deleted_at IS NULL" to every
 //     message statement, whatever the filter says, so their rows,
@@ -65,7 +65,7 @@ func policyOf(ctx context.Context) Policy {
 	return p
 }
 
-// urlsAllowed is whether an answer under ctx may carry a fetchable URL.
+// urlsAllowed is whether an answer under ctx may carry a /files link.
 func urlsAllowed(ctx context.Context) bool { return !policyOf(ctx).NoFileURLs }
 
 // ToolNames is every tool the server has, in the order of tools/list:

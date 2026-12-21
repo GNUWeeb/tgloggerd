@@ -452,9 +452,9 @@ func TestFileLinksThroughPolicy(t *testing.T) {
 		calls["fileLink("] += strings.Count(string(b), "t.fileLink(")
 		calls["urlsAllowed("] += strings.Count(string(b), "urlsAllowed(ctx)")
 	}
-	if calls["fileLink("] != 1 || calls["urlsAllowed("] != 2 {
-		t.Errorf("t.fileLink( called %d times, urlsAllowed(ctx) %d; want 1 (fileURL) and 2 "+
-			"(fileURL, messageRow's link preview)", calls["fileLink("], calls["urlsAllowed("])
+	if calls["fileLink("] != 1 || calls["urlsAllowed("] != 1 {
+		t.Errorf("t.fileLink( called %d times, urlsAllowed(ctx) %d; want 1 and 1 "+
+			"(fileURL)", calls["fileLink("], calls["urlsAllowed("])
 	}
 }
 

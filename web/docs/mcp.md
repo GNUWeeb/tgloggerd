@@ -142,12 +142,14 @@ such as a bot that answers in a chat. Its three settings are independent:
   another answers exactly as an unknown tool (`-32602`, `Unknown tool: <name>`),
   whatever its arguments, and is recorded as one (`rpc_error`). An allowlist naming no
   current tool allows nothing.
-- **No file URLs** (`no_file_urls`): no answer carries a fetchable URL: not `url` of
-  `media` (messages, earlier versions, a message's history), not the link preview's
-  `url`, `display_url` or `image.url`, not `photo_url` (`telegram_list_groups`,
+- **No file URLs** (`no_file_urls`): no answer carries a `/files` link: not `url` of
+  `media` (messages, earlier versions, a message's history), not a link preview's
+  `image.url`, not `photo_url` (`telegram_list_groups`,
   `telegram_get_group`), `profile_photo_url` (`telegram_get_user`) or the photo
   histories' `url`. File ids, type, size, file name, extension and `stored` stay, and
-  so does the message text, URLs written in it included.
+  so do the message text, URLs written in it included, and a link preview's `url` and
+  `display_url`, the address of the page it shows
+  ([decision](../../docs/design/decisions/2026-12-22-mcp-preview-address.md)).
 - **Hide deleted** (`hide_deleted`): deleted messages do not exist for it. The gate
   leaves them out of every message tool whatever the filter says (`deleted = true`,
   `deleted_at`, `order_by: "deleted_at"` find nothing); their edit history, link

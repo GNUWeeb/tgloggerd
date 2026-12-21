@@ -538,21 +538,15 @@ func (t *telegram) messageRow(ctx context.Context, r row, o *rowOpts) map[string
 		j["media"] = t.mediaJSON(ctx, r, true)
 	}
 	if o.wants("link_preview") && !r.null("lp_url") {
-		// The page's own address is a URL too: a token allowed none
-		// (policy.go) gets the preview without it.
-		urls := urlsAllowed(ctx)
-		lp := map[string]any{}
-		if urls {
-			lp["url"] = r.str("lp_url")
-		}
+		// The linked page's own address, not a file URL: a token
+		// allowed no file URLs (policy.go) gets it, as it gets the
+		// link in the message text.
+		lp := map[string]any{"url": r.str("lp_url")}
 		for _, k := range [][2]string{
 			{"display_url", "lp_display_url"}, {"site_name", "lp_site_name"},
 			{"title", "lp_title"}, {"description", "lp_description"},
 			{"author", "lp_author"},
 		} {
-			if k[0] == "display_url" && !urls {
-				continue
-			}
 			if v := r.str(k[1]); v != "" {
 				lp[k[0]] = v
 			}

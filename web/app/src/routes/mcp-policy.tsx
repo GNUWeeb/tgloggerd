@@ -37,7 +37,7 @@ export function PolicyEditor({ value, onChange, options }: { value: Policy; onCh
 				{options.map((t) => <Switch key={t} checked={value.tools.includes(t)} onChange={(on) => tick(t, on)} label={<code>{t}</code>} />)}
 			</div>
 			<span className="a-field-hint">{value.tools.length ? 'Any other tool does not exist for this token.' : 'None ticked: every tool.'}</span>
-			<Switch checked={value.no_file_urls} onChange={(on) => onChange({ ...value, no_file_urls: on })} label="No file links: answers carry no URL of a file, photo or link preview" />
+			<Switch checked={value.no_file_urls} onChange={(on) => onChange({ ...value, no_file_urls: on })} label="No file links: answers carry no URL of a file or photo" />
 			<Switch checked={value.hide_deleted} onChange={(on) => onChange({ ...value, hide_deleted: on })} label="Hide deleted messages, with their earlier versions" />
 		</div>
 	);

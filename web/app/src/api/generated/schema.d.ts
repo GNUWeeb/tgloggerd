@@ -4387,7 +4387,7 @@ export interface components {
             };
             tool_options: string[];
         };
-        /** @description What a token may do (web/docs/mcp.md "Token policy", decisions/2026-12-21-mcp-token-policy.md). tools is the tools it may call, by name, each once in the order of tools/list; empty for every tool. Any other tool is, for this token, a tool that does not exist: tools/list leaves it out and a call answers as an unknown tool. no_file_urls leaves every fetchable URL out of its answers (file links, photo links, a link preview's address and image), keeping the metadata. hide_deleted leaves deleted messages out of every message tool, with their edit history and deletion details. A field left out when writing is its default: empty, false, false, which is a token's behaviour without a policy. */
+        /** @description What a token may do (web/docs/mcp.md "Token policy", decisions/2026-12-21-mcp-token-policy.md). tools is the tools it may call, by name, each once in the order of tools/list; empty for every tool. Any other tool is, for this token, a tool that does not exist: tools/list leaves it out and a call answers as an unknown tool. no_file_urls leaves every file link out of its answers (media, photos, a link preview's image), keeping the metadata and the address of the page a link preview shows. hide_deleted leaves deleted messages out of every message tool, with their edit history and deletion details. A field left out when writing is its default: empty, false, false, which is a token's behaviour without a policy. */
         McpTokenPolicy: {
             tools: string[];
             no_file_urls: boolean;

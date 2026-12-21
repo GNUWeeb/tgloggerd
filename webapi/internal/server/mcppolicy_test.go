@@ -231,9 +231,10 @@ func urlKeys(path string, v any) []string {
 	return out
 }
 
-// With no file URLs no answer of any tool carries a URL: not media's,
-// not a link preview's own or its image's, not a group's, profile or
-// history photo's. The metadata stays.
+// With no file URLs no answer of any tool carries a file's URL: not
+// media's, not a link preview's image's, not a group's, profile or
+// history photo's. The metadata stays, and so does the address of the
+// page a link preview shows.
 func TestMCPPolicyNoFileURLs(t *testing.T) {
 	t.Parallel()
 	e, _ := readsEnv(t)
@@ -273,8 +274,16 @@ func TestMCPPolicyNoFileURLs(t *testing.T) {
 
 	e.setPolicy(nil, true, false)
 	after := answers()
-	if k := keys(after); len(k) != 0 {
-		t.Errorf("URLs with no_file_urls: %v", k)
+	pages := 0
+	for _, k := range keys(after) {
+		if strings.HasSuffix(k, "link_preview.url") || strings.HasSuffix(k, "link_preview.display_url") {
+			pages++
+			continue
+		}
+		t.Errorf("a file URL with no_file_urls: %s", k)
+	}
+	if pages == 0 {
+		t.Error("no link preview kept its page's address")
 	}
 	for name, a := range after {
 		if strings.Contains(a, mcpPublic) || strings.Contains(a, "/files/") {
@@ -282,8 +291,8 @@ func TestMCPPolicyNoFileURLs(t *testing.T) {
 		}
 	}
 
-	// The metadata stays: the document's, and the preview's but for
-	// its address.
+	// The metadata stays: the document's, and the whole preview but
+	// for its image's URL.
 	r := sc(e.call("telegram_search_messages", map[string]any{"group_id": mcpG1,
 		"fields": []any{"media", "link_preview"}}))
 	var media, preview map[string]any
@@ -299,8 +308,9 @@ func TestMCPPolicyNoFileURLs(t *testing.T) {
 	if got := fmt.Sprint(media); got != "map[extension:pdf file_id:770004 filename:patch-v2.pdf size:204800 stored:true type:document]" {
 		t.Errorf("media %s", got)
 	}
-	if got := fmt.Sprint(preview); got != "map[author:kernel.org image:map[file_id:770006 size:81920 stored:true type:photo] "+
-		"instant_view_version:2 site_name:kernel.org title:The Linux Kernel Archives type:photo]" {
+	if got := fmt.Sprint(preview); got != "map[author:kernel.org display_url:kernel.org "+
+		"image:map[file_id:770006 size:81920 stored:true type:photo] instant_view_version:2 "+
+		"site_name:kernel.org title:The Linux Kernel Archives type:photo url:https://kernel.org]" {
 		t.Errorf("link_preview %s", got)
 	}
 }

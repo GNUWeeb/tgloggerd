@@ -1,5 +1,10 @@
 # Decision log: 2026-12-21, a policy for each MCP token
 
+Amended on 2026-12-22 by
+[2026-12-22-mcp-preview-address.md](2026-12-22-mcp-preview-address.md):
+a link preview keeps its page's address under `no_file_urls`, and a
+member may change a policy an administrator set on its token.
+
 For the mcp-token-policy item. A token's scope says which chats it
 reads; its policy says what it may do with them, so that a token given
 to a program exposed to hostile text (a bot answering in a chat) is
