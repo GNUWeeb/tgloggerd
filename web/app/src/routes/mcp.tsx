@@ -2,7 +2,7 @@
 // (web/docs/mcp.md). An exposed group is readable over MCP, public on
 // the web (its chat readable without signing in), or both.
 import { useState } from 'react';
-import { ArrowRight, ArrowRightLeft, Check, Copy, Globe, KeyRound, ListFilter, Pencil, Plus, ShieldAlert, Trash2, TriangleAlert } from 'lucide-react';
+import { ArrowRight, ArrowRightLeft, Check, Copy, Globe, KeyRound, ListFilter, Pencil, Plus, ShieldAlert, ShieldCheck, Trash2, TriangleAlert } from 'lucide-react';
 import Shell from '../ui/Shell.tsx';
 import { Link, useNav } from '../nav.tsx';
 import { Avatar, Btn, Card, PageHead, Pill } from '../ui/primitives.tsx';
@@ -15,6 +15,7 @@ import type { PageData } from '../page.ts';
 import type { GroupSummary } from '../types.ts';
 import type { RouteDef } from './index.tsx';
 import { ScopeEditor, ScopeNotice, ScopeSummary, blockedPrivate, sameScope, scopeRefs, type ScopeEntry } from './mcp-scope.tsx';
+import { NO_POLICY, PolicyEditor, PolicySummary, isNoPolicy, samePolicy, type Policy } from './mcp-policy.tsx';
 import type { S } from '../api/schema.ts';
 
 export type McpIndexProps = S['McpIndexProps'];
@@ -175,6 +176,12 @@ function McpTokens({ page }: { page: PageData<McpTokensProps> }) {
 	const [scoping, setScoping] = useState<Token | null>(null);
 	const [scopeDraft, setScopeDraft] = useState<ScopeEntry[]>([]);
 	const opts = page.props.scope_options;
+	// The new token's policy, and the token whose policy is being
+	// edited with its draft.
+	const [policy, setPolicy] = useState<Policy>(NO_POLICY);
+	const [policing, setPolicing] = useState<Token | null>(null);
+	const [policyDraft, setPolicyDraft] = useState<Policy>(NO_POLICY);
+	const tools = page.props.tool_options;
 	// The new token's owner as a person: whether it may hold private chats.
 	const ownerOf = (id: number) => owners.find((o) => o.id === id) ?? { id, name: '', role: v.account?.role };
 	const refresh = () => navigate(page.url, { replace: true, scroll: false });
@@ -192,12 +199,18 @@ function McpTokens({ page }: { page: PageData<McpTokensProps> }) {
 		if (sameScope(scopeDraft, scoping!.scope)) { setScoping(null); return; }
 		try { await ok(api.PATCH('/api/mcp/tokens/{id}', { params: { path: { id: scoping!.id } }, body: { scope: scopeRefs(scopeDraft) } })); setScoping(null); refresh(); } catch (x) { setErr(errText(x)); }
 	};
+	// Sent only when it changed, as a whole.
+	const savePolicy = async () => {
+		setErr('');
+		if (samePolicy(policyDraft, policing!.policy)) { setPolicing(null); return; }
+		try { await ok(api.PATCH('/api/mcp/tokens/{id}', { params: { path: { id: policing!.id } }, body: { policy: policyDraft } })); setPolicing(null); refresh(); } catch (x) { setErr(errText(x)); }
+	};
 	const mint = async () => {
 		setErr('');
 		try {
-			const body = { name, ...(owner === me ? {} : { owner_id: owner }), ...(scope.length ? { scope: scopeRefs(scope) } : {}) };
+			const body = { name, ...(owner === me ? {} : { owner_id: owner }), ...(scope.length ? { scope: scopeRefs(scope) } : {}), ...(isNoPolicy(policy) ? {} : { policy }) };
 			const r = await ok(api.POST('/api/mcp/tokens', { body }));
-			setMinting(false); setCopied(false); setMinted(r.token); setName(''); setOwner(me); setScope([]); refresh();
+			setMinting(false); setCopied(false); setMinted(r.token); setName(''); setOwner(me); setScope([]); setPolicy(NO_POLICY); refresh();
 		} catch (x) { setErr(errText(x)); }
 	};
 	const revoke = async (id: number) => { try { await ok(api.POST('/api/mcp/tokens/{id}/revoke', { params: { path: { id } } })); refresh(); } catch (x) { setErr(errText(x)); } };
@@ -205,7 +218,7 @@ function McpTokens({ page }: { page: PageData<McpTokensProps> }) {
 		<Shell crumbs={[['MCP', '/mcp-admin'], ['Access tokens', null]]}>
 			<PageHead title="Access tokens" sub="A token reads every exposed group unless its scope narrows it, so treat one like a password."
 				actions={<Btn primary icon={Plus} onClick={() => setMinting(true)}>Mint a token</Btn>} />
-			{err && !minting && !renaming && !moving && !scoping && <div className="a-banner warn" role="alert"><TriangleAlert size={15} /><span>{err}</span></div>}
+			{err && !minting && !renaming && !moving && !scoping && !policing && <div className="a-banner warn" role="alert"><TriangleAlert size={15} /><span>{err}</span></div>}
 			{minted && (
 				<div className="a-card a-minted">
 					<div className="a-cardhead"><h2><KeyRound size={15} /> Copy this token now</h2></div>
@@ -219,16 +232,17 @@ function McpTokens({ page }: { page: PageData<McpTokensProps> }) {
 			<div className="a-card a-tablecard">
 				<div className="a-tablescroll">
 					<table className="a-table">
-						<thead><tr><th>Name</th><th>Owner</th><th>Reads</th><th>Created</th><th>Last used</th><th>Status</th><th /></tr></thead>
+						<thead><tr><th>Name</th><th>Owner</th><th>Reads</th><th>May</th><th>Created</th><th>Last used</th><th>Status</th><th /></tr></thead>
 						<tbody>{page.props.tokens.map((t) => (
 							<tr key={t.id} className={t.revoked ? 'a-off' : ''}>
 								<td>{t.name ? <b>{t.name}</b> : <span className="a-muted">(unnamed)</span>}</td>
 								<td><OwnerCell t={t} /></td>
 								<td className="a-tokscope-cell"><ScopeSummary scope={t.scope} owner={t.owner} /></td>
+								<td className="a-tokscope-cell"><PolicySummary policy={t.policy} /></td>
 								<td title={t.created}>{ago(t.created, v)}</td>
 								<td>{t.last_used ? ago(t.last_used, v) : <span className="a-muted">never</span>}</td>
 								<td>{t.revoked ? <span className="a-muted">revoked {ago(t.revoked, v)}</span> : <Pill tone="ok">active</Pill>}</td>
-								<td className="a-rowactions"><Btn ghost icon={Pencil} onClick={() => { setErr(''); setDraft(t.name); setRenaming(t); }}>Rename</Btn>{!t.revoked && <Btn ghost icon={ListFilter} onClick={() => { setErr(''); setScopeDraft(t.scope); setScoping(t); }}>Scope</Btn>}{page.props.can_transfer && <Btn ghost icon={ArrowRightLeft} onClick={() => { setErr(''); setTo(''); setMoving(t); }}>Transfer</Btn>}{!t.revoked && <Btn ghost danger onClick={() => { if (confirm(`Revoke ${t.name || 'this token'}? Clients using it stop working at once.`)) void revoke(t.id); }}>Revoke</Btn>}</td>
+								<td className="a-rowactions"><Btn ghost icon={Pencil} onClick={() => { setErr(''); setDraft(t.name); setRenaming(t); }}>Rename</Btn>{!t.revoked && <Btn ghost icon={ListFilter} onClick={() => { setErr(''); setScopeDraft(t.scope); setScoping(t); }}>Scope</Btn>}{!t.revoked && <Btn ghost icon={ShieldCheck} onClick={() => { setErr(''); setPolicyDraft(t.policy); setPolicing(t); }}>Policy</Btn>}{page.props.can_transfer && <Btn ghost icon={ArrowRightLeft} onClick={() => { setErr(''); setTo(''); setMoving(t); }}>Transfer</Btn>}{!t.revoked && <Btn ghost danger onClick={() => { if (confirm(`Revoke ${t.name || 'this token'}? Clients using it stop working at once.`)) void revoke(t.id); }}>Revoke</Btn>}</td>
 							</tr>
 						))}</tbody>
 					</table>
@@ -248,6 +262,15 @@ function McpTokens({ page }: { page: PageData<McpTokensProps> }) {
 						</Field>
 					)}
 					<ScopeEditor value={scope} onChange={setScope} options={opts} owner={ownerOf(owner)} />
+					<PolicyEditor value={policy} onChange={setPolicy} options={tools} />
+				</Modal>
+			)}
+			{policing && (
+				<Modal title={`Policy of ${policing.name || 'this token'}`} onClose={() => setPolicing(null)}
+					footer={<><span className="a-grow" /><Btn ghost onClick={() => setPolicing(null)}>Cancel</Btn><Btn primary onClick={() => void savePolicy()}>Save</Btn></>}>
+					{err && <div className="a-banner warn" role="alert"><TriangleAlert size={15} /><span>{err}</span></div>}
+					<p className="a-muted sm">What the token may do with what it reads, from its next request on. Clients keep their token.</p>
+					<PolicyEditor value={policyDraft} onChange={setPolicyDraft} options={tools} />
 				</Modal>
 			)}
 			{scoping && (

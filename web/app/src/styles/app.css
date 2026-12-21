@@ -760,6 +760,8 @@
 .app .a-tokscope-cell { max-width: 320px; }
 .app .a-tokscope { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .app .a-tokscope .a-pill { margin-right: 0; }
+.app .a-tokpolicy-tools { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 2px 12px; }
+.app .a-tokpolicy-tools code { font-size: 12px; }
 .app .a-tokscope-e.off { background: var(--hover); color: var(--fg-3); text-decoration: line-through; }
 .app .a-tokscope-e.hidden { background: var(--hover); color: var(--fg-3); font-style: italic; }
 .app .a-tokscope-none.unknown { color: var(--fg-3); }
