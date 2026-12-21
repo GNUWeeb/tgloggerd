@@ -1284,6 +1284,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mcp/tokens/{id}/reads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An MCP token's read record
+         * @description One record per tools/call the token made that got an answer (McpRead), newest first, a page at a time: limit records (1 to 200, default 50), those older than the record before names when it is given. next_before is the before of the next page, null on the last. For whoever manages the token, by the rule of the tokens list (see revokeMcpToken); a token the viewer does not manage is 404 like an unknown one, and every token is 404 to an account without mcp_tokens. A revoked token's record is shown too. A bad limit or before is 400 bad_request. Records are written within about a second of the call and kept MCP_READ_LOG_DAYS days (web/docs/mcp.md "Read record").
+         */
+        get: operations["getMcpTokenReads"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/mcp": {
         parameters: {
             query?: never;
@@ -4360,6 +4380,36 @@ export interface components {
             };
         };
         /**
+         * @description One tools/call of the token (web/docs/mcp.md "Read record"): what it named and got, never message text, filter values or the token. called_at is when the call started running; owner_id the token's owner at the call, null for a token without an owner record (the superadmins'); client where the call came from, as the request log names it; tool the tool asked for, an unknown tool's name as sent (at most 64 characters), empty when the call named none; chat_ids the call's group_id and group_ids, each once, at most 100; items the answer's count when it has one, 1 for a single object, 0 on an error; outcome ok, tool_error (an isError result) or rpc_error (a JSON-RPC error, such as an unknown tool), and error whether it is not ok.
+         *
+         *     A chat the viewer may not see (a group hidden from an admin, a group not granted to a member, a private chat to a viewer who sees none) is left out of chat_ids and counted in hidden_chats, and such a record's items, outcome, error and duration_ms are null: what the call got would tell whether the chat is there and how much of it the token reads, which the token list keeps from such a viewer too (hidden_from_viewer).
+         */
+        McpRead: {
+            /** Format: int64 */
+            id: number;
+            /** Format: date-time */
+            called_at: string;
+            /** Format: int64 */
+            owner_id: number | null;
+            client: string;
+            tool: string;
+            chat_ids: number[];
+            hidden_chats: number;
+            items: number | null;
+            /** @enum {string|null} */
+            outcome: "ok" | "tool_error" | "rpc_error" | null;
+            error: boolean | null;
+            /** Format: int64 */
+            duration_ms: number | null;
+        };
+        McpReadPage: {
+            /** Format: int64 */
+            token_id: number;
+            reads: components["schemas"]["McpRead"][];
+            /** Format: int64 */
+            next_before: number | null;
+        };
+        /**
          * @description federation (a federation's id, 0 for Default), group (a group's negative chat id) or private (a one-to-one chat: the peer user's id).
          * @enum {string}
          */
@@ -7217,6 +7267,36 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Csrf"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getMcpTokenReads: {
+        parameters: {
+            query?: {
+                /** @description A record id; the page holds the records before it. */
+                before?: number;
+                /** @description Records per page, 1 to 200, default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the record. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpReadPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
         };
     };

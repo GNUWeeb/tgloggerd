@@ -706,6 +706,40 @@ At most `MCP_THREADS` tool calls (default 2) run at once and the others wait for
 which bounds the read-only connections MCP holds. (The Drogon web ran the tools on an
 event-loop pool of that size, to keep its HTTP threads free.)
 
+## Read record
+
+Every `tools/call` that gets an answer leaves one row in the web's
+`web_mcp_reads` (web migration 000021,
+[decision](../../docs/design/decisions/2026-12-21-mcp-read-log.md)),
+so whoever manages a token can see what the program holding it read:
+
+| Column | What it holds |
+|---|---|
+| `called_at` | When the call started running (after its wait for a turn). |
+| `token_id` | The token. |
+| `owner_id` | The token's owner at the call; null without an owner record. |
+| `client` | Where the call came from, as the request log names it. |
+| `tool` | The tool asked for; an unknown tool's name as sent (64 characters at most), empty without one. |
+| `chat_ids` | The call's `group_id` and `group_ids`, each once, at most 100. |
+| `items` | The answer's `count` when it has one; 1 for a single object; 0 on an error. |
+| `outcome` | `ok`, `tool_error` (an `isError` result) or `rpc_error` (a JSON-RPC error). |
+| `duration_ms` | How long the call ran. |
+
+- Not recorded: notifications (a `tools/call` without an id is one),
+  `initialize`, `ping`, `tools/list`, and requests refused before a
+  call (a bad or revoked token, a refused `Origin`).
+- Never recorded: message text, filter values, error messages (they
+  quote the filter), any other argument, the token or a header. A
+  chat named only inside a filter is not in `chat_ids`.
+- The record is written in batches, once a second, after the answers
+  went out: no call waits for it, and a record that cannot be
+  written is lost without changing any answer. A stop by SIGTERM
+  writes what is queued once the last call is answered; a crash loses
+  about the last second of records, and a full queue (4096 records)
+  drops new ones, counted in a warning.
+- Records older than `MCP_READ_LOG_DAYS` days (default 90) are deleted
+  at start and every hour; 0 keeps them all.
+
 ## Administration through the JSON API (Go service)
 
 The Go service serves the administration as JSON operations
@@ -722,6 +756,7 @@ The Go service serves the administration as JSON operations
     PATCH  /api/mcp/tokens/{id}          {"name": "...", "scope": [...]}, either or both; 204
     POST   /api/mcp/tokens/{id}/revoke
     POST   /api/mcp/tokens/{id}/transfer {"owner_id": n}; 204
+    GET    /api/mcp/tokens/{id}/reads    ?before=<record id>&limit=1..200; the read record
 
 - Who, for the groups: viewers with the `mcp` ability (superadmins
   and admins); to anyone else they do not exist (404).
@@ -808,6 +843,22 @@ The Go service serves the administration as JSON operations
   [decision](../../docs/design/decisions/2026-11-22-mcp-scope-federation-options.md)),
   the groups readable over MCP the viewer sees, and `private`, true
   for a superadmin.
+- Read record ([Read record](#read-record)): `GET
+  /api/mcp/tokens/{id}/reads` gives a token's records to whoever
+  manages the token, by the tokens list's rule (404 to anyone else, as
+  for an unknown token), a revoked token's too: `{token_id, reads,
+  next_before}`, newest first, `limit` records (default 50, at most
+  200), those before the record id `before`; `next_before` is the
+  `before` of the next page, null on the last. Each record is `{id,
+  called_at, owner_id, client, tool, chat_ids, hidden_chats, items,
+  outcome, error, duration_ms}`, the columns above, with `error` true
+  unless `outcome` is `ok`. A chat the viewer may not see (a group
+  hidden from an admin or not granted to a member, a private chat to
+  a viewer who sees none) is left out of `chat_ids` and counted in
+  `hidden_chats`, and that record's `items`, `outcome`, `error` and
+  `duration_ms` are null: next to the chat they would tell whether it
+  is there and how much of it the token reads, which the token list
+  keeps from such a viewer too (`hidden_from_viewer`).
 - Only groups the viewer may see are exposed, listed, counted or
   withdrawn; a hidden group is 404 like an unknown one
   (web-accounts.md section 4). Exposing a group twice is 409
@@ -866,6 +917,7 @@ The Go service serves the administration as JSON operations
 | `MCP_ALLOWED_ORIGINS` | Comma-separated browser origins, or `*`. Unset allows any origin (see `Origin` above); non-browser clients are unaffected. |
 | `WEB_PUBLIC_URL` | Base of the absolute `/files/<token>` links; falls back to `TG_DISCORD_PUBLIC_URL`. |
 | `MCP_LOG_REQUESTS` | `1` logs the shape of each request, never a credential's value. |
+| `MCP_READ_LOG_DAYS` | Days the [read record](#read-record) keeps a call (default 90); 0 keeps every call. |
 
 No grants beyond those in `migrations/000022` and `web/migrations/000003` are needed.
 

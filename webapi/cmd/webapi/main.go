@@ -192,6 +192,12 @@ func run(log *slog.Logger, cfg *config.Config) error {
 	// ctx.
 	go server.NewJoinFiler(log.With("component", "join-filings"), ro, app).Run(ctx)
 
+	// The MCP read record is written in batches by a writer of its
+	// own; what the calls answered during the shutdown queue is
+	// flushed once the server has stopped (below).
+	mcpReads := server.NewMCPReadLog(log.With("component", "mcp-reads"), app, cfg.MCPReadLogDays)
+	go mcpReads.Run(ctx)
+
 	signer := auth.NewSigner(cfg.AppKey)
 	var acctLimiter *auth.RateLimiter
 	if cfg.LoginMaxPerAccount > 0 {
@@ -231,6 +237,7 @@ func run(log *slog.Logger, cfg *config.Config) error {
 			AllowedOrigins: cfg.MCPAllowedOrigins,
 			LogRequests:    cfg.MCPLogRequests,
 		},
+		MCPReads:     mcpReads,
 		SearchEngine: engine,
 		Bots:         bots,
 		Mail:         mailer,
@@ -273,6 +280,9 @@ func run(log *slog.Logger, cfg *config.Config) error {
 	}
 	if err := <-errc; !errors.Is(err, http.ErrServerClosed) {
 		return err
+	}
+	if err := mcpReads.Flush(sctx); err != nil {
+		log.Error("mcp read record", "err", err)
 	}
 	log.Info("stopped")
 	return nil

@@ -286,7 +286,12 @@ func toolFailure(text string) map[string]any {
 	}
 }
 
-func (s *Server) callTool(ctx context.Context, params map[string]any) (any, error) {
+func (s *Server) callTool(ctx context.Context, params map[string]any) (res any, err error) {
+	// The read record (callrecord.go): every tools/call that gets an
+	// answer, an unknown tool's included.
+	if rec := callRecordFrom(ctx); rec != nil {
+		defer func() { rec.record(params, res, err) }()
+	}
 	name, ok := params["name"].(string)
 	if !ok {
 		return nil, &RPCError{InvalidParams, `tools/call requires a string "name"`}
