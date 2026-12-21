@@ -268,6 +268,45 @@ Claude Desktop — with a **403 raised before authentication was even considered
 surfaced to the user as an unexplained sign-in failure. It broke real clients to defend
 against an attack the token already prevents.
 
+### Over a Unix socket
+
+For a client on the same host that cannot reach the service's network (a container under
+another Docker daemon), `WEBAPI_MCP_SOCKET` makes the Go service also serve `/mcp` on a
+Unix socket in a host directory both share
+([decision](../../docs/design/decisions/2026-12-22-mcp-socket.md)). Unset, nothing changes.
+
+- The socket serves `POST /mcp` and the `405`s of `GET` and `DELETE /mcp`, exactly as
+  above, and **nothing else**: every other path (the pages, `/api/...`, `/files/...`,
+  `/mcp-admin`) is `404`.
+- The same token, scope, policy, `MCP_THREADS` turns and [read record](#read-record) as
+  over TCP. A request needs its token here as anywhere.
+- Its client, in the request log and the read record, is `unix:` and the socket's path.
+  `X-Forwarded-For` sent over the socket is ignored.
+- The socket is `0660`; who can connect is decided by the directory's owner and group.
+
+The operator's steps, once (webapi/README, "MCP over a Unix socket"):
+
+1. Put the reader's user in a group shared with tgloggerd for this purpose. Its container
+   must run with that host group, which a rootless or userns-remapped Docker daemon does
+   not give it (connecting then fails with `EACCES`).
+2. Create the host directory, owned by the uid the webapi container runs as (`TG_UID`),
+   its group the shared one, mode `2750` (the set-group-ID bit gives the socket that
+   group): `install -d -o <tg-uid> -g <shared-group> -m 2750 <dir>`.
+3. In `.env`: `TG_MCP_SOCKET_DIR=<dir>` and
+   `COMPOSE_FILE=docker-compose.yml:docker-compose.mcp-socket.yml` (or pass both files
+   with `-f`). The override mounts `<dir>` at `/run/tgloggerd-mcp` and sets
+   `WEBAPI_MCP_SOCKET=/run/tgloggerd-mcp/mcp.sock`.
+4. Recreate the webapi service (`docker compose up -d webapi`; a restart keeps the old
+   mounts).
+5. The reader mounts `<dir>`, runs with the shared group, and posts to
+   `<dir>/mcp.sock`:
+   `curl --unix-socket <dir>/mcp.sock -H "Authorization: Bearer $TOKEN"
+   -H 'Content-Type: application/json' -d @call.json http://localhost/mcp` (the host
+   name is not used).
+
+The service makes the socket at start, replacing one a stopped service left behind (it
+refuses a file, a directory or a live socket at that path), and removes it at stop.
+
 ## Filter grammar
 
 A node is exactly one of:
@@ -733,6 +772,10 @@ Authorization: Bearer tgmcp_<64 hex>
 Content-Type: application/json
 ```
 
+Over HTTP to the service, or over its [Unix socket](#over-a-unix-socket) when the program
+runs on the same host under another Docker daemon; the request and the answer are the
+same on both.
+
 ```json
 {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
   "name": "telegram_search_messages",
@@ -916,7 +959,7 @@ so whoever manages a token can see what the program holding it read:
 | `called_at` | When the call started running (after its wait for a turn). |
 | `token_id` | The token. |
 | `owner_id` | The token's owner at the call; null without an owner record. |
-| `client` | Where the call came from, as the request log names it. |
+| `client` | Where the call came from, as the request log names it: an address, or `unix:` and the path for the [Unix socket](#over-a-unix-socket). |
 | `tool` | The tool asked for; an unknown tool's name as sent (64 characters at most), empty without one. |
 | `chat_ids` | The call's `group_id` and `group_ids`, each once, at most 100. |
 | `items` | The answer's `count` when it has one; 1 for a single object; 0 on an error. |
@@ -1133,6 +1176,8 @@ The Go service serves the administration as JSON operations
 | `WEB_PUBLIC_URL` | Base of the absolute `/files/<token>` links; falls back to `TG_DISCORD_PUBLIC_URL`. |
 | `MCP_LOG_REQUESTS` | `1` logs the shape of each request, never a credential's value. |
 | `MCP_READ_LOG_DAYS` | Days the [read record](#read-record) keeps a call (default 90); 0 keeps every call. |
+| `WEBAPI_MCP_SOCKET` | An absolute path at which `/mcp`, and nothing else, is also served on a [Unix socket](#over-a-unix-socket); unset serves TCP only. |
+| `WEBAPI_MCP_SOCKET_GROUP` | The socket's numeric group id; unset keeps its directory's (the documented set-group-ID directory's group). The service must be in the group. |
 
 No grants beyond those in `migrations/000022` and `web/migrations/000003` are needed.
 
