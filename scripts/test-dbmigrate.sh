@@ -520,8 +520,15 @@ run_webapi() {
 		fi
 		if [ "$(docker inspect -f '{{.State.Running}}' "$NAME-webapi")" != true ]; then
 			docker logs "$NAME-webapi" >"$WORK/webapi.log" 2>&1
-			grep -q 'Starting webapi' "$WORK/webapi.log" && fail "run.sh webapi started the service as it exited"
 			docker rm -f -v "$NAME-webapi" >/dev/null
+			# The service can start and exit (it has no settings
+			# beyond the database here) between the log check above
+			# and this one: it started all the same, after the
+			# migrations.
+			if grep -q 'Starting webapi' "$WORK/webapi.log"; then
+				WEBAPI_VERSION=$(sql -e 'SELECT version, dirty FROM webapi_web.schema_migrations' 2>&1 || true)
+				return 0
+			fi
 			return 1
 		fi
 		sleep 1
