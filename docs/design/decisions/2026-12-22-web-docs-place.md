@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Decision log: 2026-12-22, web/docs stays where it is
 
 Decided by the project owner on 2026-12-22, closing the last question

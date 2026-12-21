@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Live updates
 
 Status: built and in service since 2026-11-18. The daemon's stream

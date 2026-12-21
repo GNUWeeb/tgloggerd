@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Decision log: 2026-12-21, Readable over MCP and public on the web
 
 Decided by the project owner on 2026-12-21, for the exposure list,

@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Decision log: 2026-11-19, Message effects get a table of their own
 
 Decided by the project owner on 2026-11-19, for the

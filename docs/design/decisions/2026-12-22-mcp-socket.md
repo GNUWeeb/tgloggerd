@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Decision log: 2026-12-22, /mcp on a Unix socket
 
 For the mcp-socket item: how a program on the same host, under another

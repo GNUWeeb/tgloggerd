@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Message types: storing every kind of Telegram message faithfully
 
 Status: approved and built 2026-11-18: the daemon stores every kind

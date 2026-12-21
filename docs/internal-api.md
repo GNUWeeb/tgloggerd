@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # tgloggerd internal API
 
 A small HTTP/1.1 + JSON API inside the tgloggerd daemon, for the web.

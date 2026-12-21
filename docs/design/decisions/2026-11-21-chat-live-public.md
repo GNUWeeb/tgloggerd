@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Decision log: 2026-11-21, Live chat events for signed-out viewers
 
 Decided by the project owner on 2026-11-21, for the

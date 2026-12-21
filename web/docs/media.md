@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Media: `/files/<token>`
 
 How the web serves files, from the store or fetched from Telegram

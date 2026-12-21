@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Group members: counts and lists (daemon side)
 
 Status: built 2026-11-19 on the daemon side; the web (Go) and the React

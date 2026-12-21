@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Decision log: 2026-11-20, MCP tokens go to superadmin, and who manages them
 
 Decided with the project owner on 2026-11-20, for the

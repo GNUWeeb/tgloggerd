@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Live updates in the React application
 
 Status: built in `web/app/` and in service since 2026-11-18, against

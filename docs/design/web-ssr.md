@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Server rendering of web pages
 
 Status: decided 2026-11-18; the Go side is built (webapi/README

@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Decision log: 2026-12-22, What a token's policy leaves open
 
 Decided by the project owner on 2026-12-22, amending

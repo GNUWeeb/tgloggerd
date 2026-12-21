@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Decision log: 2026-11-19, Old rich rows are re-read, not re-mapped
 
 Decided on 2026-11-19, for

@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Decision log: 2026-11-19, A photo history row is a photo that became current
 
 Decided by the TDLib session on 2026-11-19, for the profile-photo-lists

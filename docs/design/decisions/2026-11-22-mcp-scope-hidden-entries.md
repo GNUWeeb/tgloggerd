@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Decision log: 2026-11-22, Scope entries a viewer cannot see
 
 Decided by the project owner on 2026-11-22, for the MCP token list,

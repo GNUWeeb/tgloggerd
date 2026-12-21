@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Joining a chat (`/join-chat`)
 
 An admin can make the logging account join a group or channel from the

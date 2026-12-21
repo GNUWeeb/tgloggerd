@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # The group page's Files and Polls tabs
 
 Beside its Overview, Admins and History, a group's page has a Files tab
