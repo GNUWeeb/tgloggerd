@@ -6,7 +6,7 @@
 // Package mcp is the Model Context Protocol endpoint's engine: JSON-RPC
 // 2.0 framing, the MCP methods a tools-only server answers, and the
 // curated Telegram tools. It is the port of the Drogon web's gwmcp
-// library (src/gwmcp) and of web/src/mcp, with the same methods, tools,
+// library and of its Telegram tools (both removed since), with the same methods, tools,
 // arguments, answers and error messages; web/docs/mcp.md describes
 // them. The HTTP transport and the bearer tokens are in
 // internal/server/mcp.go and token.go.
