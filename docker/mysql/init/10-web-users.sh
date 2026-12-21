@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 #
 # MySQL first-initialization hook: create the web interface's own database and
 # its two restricted users from the credentials in env/ (env/README).

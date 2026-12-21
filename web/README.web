@@ -203,3 +203,5 @@ nginx").
   - A big file that is not in the store streams one chunk per request
     (TG_FETCH_CHUNK, 16 MiB), each waiting for Telegram; seeking far
     ahead in a long video waits for that range to download first.
+
+SPDX-License-Identifier: GPL-2.0-or-later

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 [submodule "submodules/td"]
 	path = submodules/td
 	url = https://github.com/tdlib/td.git

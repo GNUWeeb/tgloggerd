@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Table-level privileges for the web's read-only user on logger tables.
 --
 -- MySQL refuses a table-level GRANT on a table that does not exist yet

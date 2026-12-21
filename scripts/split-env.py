@@ -130,11 +130,16 @@ def split(lines):
     return out
 
 
-def write(path, intro, body, mode):
+# The examples are files of the repository and carry its licence tag; an
+# operator's own env files do not need one.
+EXAMPLE_TAG = "# SPDX-License-Identifier: GPL-2.0-or-later\n#\n"
+
+
+def write(path, intro, body, mode, tag=""):
     with open(path, "w") as f:
         os.fchmod(f.fileno(), mode)
         if intro:
-            f.write("# " + intro + "\n\n")
+            f.write(tag + "# " + intro + "\n\n")
         f.write("\n".join(body).strip("\n") + "\n")
 
 
@@ -165,7 +170,8 @@ def main():
         for d, body in parts.items():
             if d == ".env":
                 continue
-            write(os.path.join(envdir, d + ".env.example"), INTRO[d], body, 0o644)
+            write(os.path.join(envdir, d + ".env.example"), INTRO[d], body, 0o644,
+                  EXAMPLE_TAG)
         return
     if args:
         sys.exit("usage: split-env.py [--example | --check]")

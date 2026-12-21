@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Restore drill for a set written by scripts/backup.sh: checks the
 # set's sha256 sums against its MANIFEST, restores the MySQL dump into
