@@ -155,7 +155,8 @@ such as a bot that answers in a chat. Its three settings are independent:
   `telegram_get_messages` is in `missing_ids` and `telegram_get_message_history`
   answers as for an unknown id; popular words, the senders' leaderboard and
   `telegram_count_user_messages` do not count them, and `telegram_get_group`'s first
-  and last message dates are the live messages'. The stored counters
+  and last message dates and `telegram_list_groups`' `last_message_date` are the live
+  messages'. The stored counters
   (`message_count` of groups and users, `messages_total`, `distinct_senders`) still
   count them.
 
@@ -364,11 +365,16 @@ noise can be excluded without first discovering any bot's id:
 `text_length` compares the character count, for skipping megaposts during a scan
 (`{"field": "text_length", "op": "<", "value": 500}`).
 
+`sender_is_bot` is also a message row key, returned only when `fields` names it (a full
+row and every other projection leave it out, so their answers are as before): `true` for
+a bot's message, `false` for a person's and for a message without a sender, such as a
+channel post. `compact` drops it when `false`.
+
 ## Tools
 
 | Tool | Notes |
 |---|---|
-| `telegram_list_groups` | Start here — the others take a `group_id`, and only these are queryable. |
+| `telegram_list_groups` | Start here — the others take a `group_id`, and only these are queryable. `include_last_message_date: true` adds each group's `last_message_date`. |
 | `telegram_list_recent_messages` | Newest first, optionally one group. |
 | `telegram_search_messages` | Full filter tree. `include_total` is off by default. |
 | `telegram_get_users` | By `user_id`, `username`, `phone_number` or name. Requires a filter. |
@@ -382,6 +388,12 @@ noise can be excluded without first discovering any bot's id:
 | `telegram_get_message_history` | ONE message's earlier versions and its deletion record. `format: "diff"` for unified diffs. |
 | `telegram_get_messages` | **Batch.** Up to 100 messages of a group by id; `include_history` inlines every revision. |
 | `telegram_popular_words` | A group's most-used words, noise filtered. Defaults to the last 30 days. |
+
+`last_message_date`, in `telegram_list_groups` when asked and always in
+`telegram_get_group`, is the unix `date` of the group's newest stored message (the one
+with the highest message id), so it says when the group's archive last grew. It is
+absent for a group without messages. Each is one indexed lookup per group, the newest
+end of `(chat_id, message_id)`. Under hide deleted it is the newest live message's.
 
 A user's `first_name`, `last_name` and a message's `sender_name` are `''`
 where the stored name may be the logging account's address-book label
@@ -684,6 +696,157 @@ Errors use MCP's two channels correctly: an unknown tool or malformed params is 
 error, while a filter the caller can fix is a result with `isError: true` and a message
 written to be self-correcting (`unknown field "nope"`, `"banana" is not valid for field
 "content_type"; expected one of: …`).
+
+## Reading a chat's history (stable use)
+
+A program that answers in a chat (a bot) may read that chat's earlier messages from
+here instead of keeping a log of its own: the archive sees every message and every
+deletion it observed. This section is the **contract** such a reader relies on; what
+it names is kept working, and a change to it is a breaking change
+([decision](../../docs/design/decisions/2026-12-22-mcp-reader-fields.md)). The
+program, never a model, builds the calls; the model never holds the token or writes a
+filter. Every id below is a placeholder.
+
+### The token
+
+Bound in tgloggerd, not by the program's good behaviour, since a program exposed to
+hostile text may be compromised:
+
+- owned by a **member** account holding only `mcp_tokens`, granted the groups it reads;
+- **scoped** to one federation holding those groups (Token scopes);
+- with the **policy** (Token policy) `{"tools": ["telegram_search_messages",
+  "telegram_list_groups"], "no_file_urls": true, "hide_deleted": true}`;
+- the groups exposed **`mcp_readable`** only, not `web_public`, unless their chat is
+  meant to be public on the web too (Exposure).
+
+With it the user tools (phone numbers), edit history, deleted messages and file URLs
+are out of reach, and the groups stay closed to signed-out visitors.
+
+### The request
+
+One HTTP request per page of history, a single JSON-RPC `tools/call`. The transport is
+stateless: **no `initialize`** before it, no session, nothing kept between requests.
+
+```
+POST /mcp
+Authorization: Bearer tgmcp_<64 hex>
+Content-Type: application/json
+```
+
+```json
+{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+  "name": "telegram_search_messages",
+  "arguments": {
+    "group_id": -1009999999999,
+    "filter": {"and": [
+      {"field": "deleted", "op": "=", "value": false},
+      {"field": "date", "op": ">=", "value": 1767225600},
+      {"field": "date", "op": "<", "value": 1767312000},
+      {"field": "message_id", "op": "<", "value": 123456789012},
+      {"field": "sender_user_id", "op": "=", "value": 1000000001},
+      {"field": "text", "op": "match", "value": "\"exact phrase\""}
+    ]},
+    "order_by": "date", "order": "desc", "limit": 50, "truncate_text": 2000,
+    "fields": ["message_id", "date", "sender_user_id", "sender_name", "sender_username",
+               "sender_is_bot", "text", "reply_to_message_id", "media"]
+  }}}
+```
+
+- `group_id`: the one supergroup's chat id, as a JSON **integer**. Always pass it: it is
+  what bounds the call to the chat, and `message_id` conditions need it. A call without
+  one, or with one that is not an integer (a string such as `"-100..."`), is not refused:
+  it searches every group the token reaches. tgloggerd bounds a token to its scope, not
+  to one chat; keeping each call to the chat being answered is the program's job, or
+  give each chat a token of its own scoped to that one group.
+- `filter`: an `and` of any of these conditions, each optional (with none, leave
+  `filter` out or keep only `deleted`):
+  - `deleted = false`. Redundant under hide deleted, harmless, and correct for a token
+    without it.
+  - `date` `>=` and `<`, unix seconds: a window of send time. (`YYYY-MM-DD` works too, as
+    a whole UTC day; see Filter grammar.)
+  - `message_id` `>` and `<`: the ids exactly as answers return them (the archive's
+    stored id, not Telegram's short server id); never compute one.
+  - `sender_user_id =`: one author's messages.
+  - `text match`: full text, the **only** operator `text` has (`contains` on `text` is
+    an `isError` result). The value is MySQL boolean-mode syntax, so a literal phrase
+    goes in **double quotes** (`"\"exact phrase\""`), which keeps the `+ - * ( ) < > ~`
+    of the phrase from acting as operators; strip `"` from the phrase itself. Words
+    shorter than 3 characters are ignored, so a phrase made only of such words matches
+    nothing. At most 10 terms (a quoted phrase counts once) and 2 wildcards (`word*`,
+    3 or more characters before the `*`), and at most 4 `match` conditions per filter;
+    more is an `isError` result (see `match` under Filter grammar).
+- `order_by: "date"`, `order: "desc"`: newest first. Give `order_by` explicitly: a
+  `match` without it orders by relevance, which has no cursor.
+- `limit`: up to 50 is what a reader asks for (the server takes 1-200, default 50).
+- `truncate_text`: bytes of text per message, cut on a UTF-8 boundary.
+- `include_media`: left out (on), so `media` is there.
+- `fields`: exactly these. `message_id` is always returned.
+
+To page back, ask again with `message_id <` the oldest id of the last page, or pass its
+`next_cursor` back as `cursor` (same `order_by`). To read what arrived since, use
+`message_id >` the newest id seen.
+
+### The answer
+
+`result.structuredContent` (and the same JSON as text in `result.content[0].text`),
+with `result.isError: false`:
+
+```json
+{"count": 2, "limit": 50, "offset": 0, "order": "desc", "order_by": "date",
+ "messages": [
+  {"message_id": 123456700000, "date": 1767225900, "sender_user_id": 1000000002,
+   "sender_name": "Some Bot", "sender_username": "some_bot", "sender_is_bot": true,
+   "text": "Build passed", "reply_to_message_id": 123455600000},
+  {"message_id": 123455600000, "date": 1767225700, "sender_user_id": 1000000001,
+   "sender_name": "Some One", "sender_username": "someone", "sender_is_bot": false,
+   "text": "patch attached",
+   "media": {"file_id": 7001, "type": "document", "size": 204800,
+             "filename": "patch.pdf", "extension": "pdf", "stored": true}}
+ ]}
+```
+
+- `messages` newest first; `count` is how many. `next_cursor` only after a full page.
+- `sender_user_id` is `0` and the names `""` for a message without a sender (a channel
+  post, an anonymous admin); `sender_is_bot` is then `false`. `sender_name` is `""`
+  where the stored name may be an address-book label (see Tools).
+- `text_truncated: true` on a row whose text was cut.
+- `reply_to_message_id` only for a reply within the chat; a reply to another chat has
+  `reply_is_cross_chat: true` instead (Replies).
+- `media` only on a message with a file: `file_id`, `type`, `size`, `stored`, and
+  `filename` and `extension` when known (a photo usually has no file name). With no
+  file URLs it never has `url`.
+
+### Freshness
+
+```json
+{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+  "name": "telegram_list_groups", "arguments": {"include_last_message_date": true}}}
+```
+
+lists the groups the token reads, each with `last_message_date`: the unix date of its
+newest stored message (live messages only, under hide deleted), absent for a group with
+none. Compare it with the time of the message being answered to tell whether the
+archive has caught up. Without the parameter the answer has no such key.
+
+### Errors and the unreachable
+
+- A group the token does not reach (not exposed, not readable over MCP, outside the
+  scope or the owner's grants) answers **as an empty group**: `count: 0`, never an
+  error that would confirm the group exists.
+- A filter to fix (a wrong operator, a `match` over its limits, a bad date): a result
+  with `isError: true` and a message saying what to change.
+- An unknown tool, a tool outside the policy, a missing `name` or `arguments` that are
+  not an object: a JSON-RPC error, `-32602`.
+- A bad, revoked or refused token (its owner deactivated or no longer holding
+  `mcp_tokens`): HTTP **401**.
+
+### What does not change under it
+
+- A token with no scope entries reads every MCP-readable group its owner may see; an
+  entry that reaches nothing never widens to everything.
+- Scope, grants, exposure and policy are read on every request.
+- The token goes in the header. `?key=` still works but is weaker (see the caveat
+  under Authentication); a reader never needs it.
 
 ## Performance notes
 

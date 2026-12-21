@@ -46,7 +46,8 @@ import (
 // gate.live. A message's edit history and link preview are read only
 // for rows the gate let through. The group tools' aggregates
 // (message_count, distinct_senders) count every stored row; get_group's
-// first and last message dates add liveCond.
+// first and last message dates, and list_groups' last_message_date, add
+// liveCond.
 //
 // Direct messages are out of reach but through the scope: only
 // private.go names their table, which a grep for its name checks

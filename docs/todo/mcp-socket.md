@@ -33,7 +33,7 @@ host directory can be shared between the two.
 
 ## Depends on
 
-- mcp-reader-fields
+Nothing.
 
 ## Done when
 
