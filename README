@@ -107,6 +107,23 @@ variables are prefixed `TG_`, the web variables `WEB_`, and the MySQL
 image is configured through `MYSQL_`. A deployment that still has
 everything in one `.env` splits it once with `scripts/split-env.py`.
 
+# Upgrade notes
+
+Changes a running deployment needs to know about when it upgrades,
+newest first.
+
+- Migration 000055 splits each exposed group (telegram_public_groups)
+  into "readable over MCP" (mcp_readable) and "public on the web"
+  (web_public), both on for every group exposed today, so nothing
+  changes until an administrator turns one off. The web's database
+  account needs UPDATE on the two new columns:
+  docker/mysql/web-grants.sql grants it, and the daemon applies that
+  file after its migrations on every start, so there is no step by
+  hand. Recreate the daemon first
+  (it migrates and grants), then the webapi service: a webapi of this
+  version reads the new columns and fails its exposure queries until
+  the migration has run.
+
 # Project structure
 
     src/                       Main tgloggerd source code.

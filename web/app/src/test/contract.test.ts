@@ -345,7 +345,7 @@ describe('stand-in answers against webapi/openapi.yaml', () => {
 		ok(...adminApi('PATCH', 'federations/1', { description: 'For the contract' }, 'superadmin'), '/api/federations/{id}', 'patch');
 	});
 
-	it('a change of an exposed group\'s note', () => {
+	it('a change of an exposed group\'s note or properties', () => {
 		const op = spec.paths['/api/mcp/groups/{group_id}']?.patch as { requestBody: { content: { 'application/json': { schema: Schema } } }; responses: Record<string, unknown> };
 		const body = op.requestBody.content['application/json'].schema;
 		const id = (pageData('/mcp-admin/groups', 'superadmin').props as { groups: { group: { id: number } }[] }).groups[0]!.group.id;
@@ -354,6 +354,9 @@ describe('stand-in answers against webapi/openapi.yaml', () => {
 			expect(adminApi('PATCH', `mcp/groups/${id}`, { note }, 'superadmin')).toEqual([204, null]);
 		}
 		expect(validate(spec, body, {})).not.toEqual([]);
+		expect(validate(spec, body, { web_public: false })).toEqual([]);
+		expect(adminApi('PATCH', `mcp/groups/${id}`, { web_public: false }, 'superadmin')).toEqual([204, null]);
+		expect(adminApi('PATCH', `mcp/groups/${id}`, { web_public: true }, 'superadmin')).toEqual([204, null]);
 		const answers = [adminApi('PATCH', `mcp/groups/${id}`, {}, 'superadmin')[0], adminApi('PATCH', 'mcp/groups/-1', { note: '' }, 'superadmin')[0]];
 		expect(answers).toEqual([400, 404]);
 		for (const st of [204, ...answers]) expect(op.responses).toHaveProperty(String(st));

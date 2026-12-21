@@ -363,20 +363,23 @@ live.Source, leaving the fan-out as it is.
 
 Signed-out streams (internal/server/publiclive.go,
 docs/design/decisions/2026-11-21-chat-live-public.md): a visitor
-reading the public chat of an exposed group follows it without a
-session.
+reading the public chat of an exposed group public on the web
+(telegram_public_groups.web_public, migration 000055) follows it
+without a session. A group readable over MCP alone has no public
+chat and no signed-out stream.
 
-  - Only chat:<chat_id> topics of exposed groups, at most
+  - Only chat:<chat_id> topics of groups public on the web, at most
     WEBAPI_LIVE_PUBLIC_TOPICS of them. Any other topic, a group that is
-    not exposed or does not exist, or more chats answer 401
+    not public on the web or does not exist, or more chats answer 401
     unauthenticated alike, as the chat window answers a visitor.
-  - Exposure is matched against a snapshot of telegram_public_groups in
-    memory, read when the first signed-out stream opens, every
-    WEBAPI_LIVE_PUBLIC_EXPOSURE_SECS while one is open, and at once
-    when POST or DELETE /api/mcp/groups changes it. A withdrawn group
-    stops passing events and ends its streams with a session event of
-    reason scope_changed (never revoked, which would send a visitor to
-    the sign-in page).
+  - Exposure is matched against a snapshot of the groups public on the
+    web (web_public) in memory, read when the first signed-out stream
+    opens, every WEBAPI_LIVE_PUBLIC_EXPOSURE_SECS while one is open,
+    and at once when POST, DELETE or a PATCH of web_public on
+    /api/mcp/groups changes it. A withdrawn group, or one whose
+    web_public is turned off, stops passing events and ends its
+    streams with a session event of reason scope_changed (never
+    revoked, which would send a visitor to the sign-in page).
   - No seq: frames have no "id:" line and events no seq, last= and
     Last-Event-ID are ignored, and every stream starts with a resync
     whose refetch_interval is WEBAPI_LIVE_PUBLIC_REFETCH_SECS, the
@@ -670,10 +673,11 @@ The page /groups/{id}/members (group_members) carries the group's page
 and the same answer. web/docs/group-members.md describes it all. /messages/{group|private}?chat_id=
 redirects to the message list filtered by that chat.
 
-Signed-out visitors may read the chats of exposed groups
-(telegram_public_groups), as the public chat page does, and get 401
-for every other chat; a signed-in viewer sees a group its scope sees,
-or an exposed one, and private chats when the scope sees them, and
+Signed-out visitors may read the chats of exposed groups public on
+the web (telegram_public_groups.web_public), as the public chat page
+does, and get 401 for every other chat, those of groups readable over
+MCP alone included; a signed-in viewer sees a group its scope sees,
+or one public on the web, and private chats when the scope sees them, and
 gets 404 for the rest. A reply quotes another chat's message only to
 a viewer that sees that chat.
 
@@ -1152,7 +1156,9 @@ over HTTP is a few lines of the standard library.
     tools: what they read is decided by the exposure list alone, as in
     the Drogon web.
   - Exposure: the tools read only the groups on the curated list
-    telegram_public_groups, never one that merely has a public username.
+    telegram_public_groups that are readable over MCP (mcp_readable,
+    migration 000055; whether a group is public on the web, web_public,
+    is never read here), never one that merely has a public username.
     The message tools go through one gate, msgGate (internal/mcp/
     gate.go), which binds the listed ids as constants; the group tools
     carry the list as a condition of their statement; the user tools are

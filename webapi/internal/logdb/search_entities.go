@@ -384,7 +384,7 @@ var Groups = &Entity{
 		"(SELECT COUNT(*) FROM telegram_group_admins ga " +
 		"WHERE ga.group_id = g.id) AS admin_count",
 	pageSel: "EXISTS (SELECT 1 FROM telegram_public_groups pg " +
-		"WHERE pg.group_id = g.id) AS exposed",
+		"WHERE pg.group_id = g.id AND pg.web_public = 1) AS exposed",
 	idCol:    "g.id",
 	exFK:     "group_id",
 	defSort:  "g.id",
@@ -411,10 +411,10 @@ var Groups = &Entity{
 			"x.description", "", existsPos),
 		exists("hist_username", "Username (ever)", "telegram_group_hist_usernames_events x",
 			"x.username", "", existsOps),
-		// The groups page's: exposed through MCP, and the admin count
-		// to sort by.
+		// The groups page's: public on the web (its chat readable
+		// without signing in), and the admin count to sort by.
 		internal(col("exposed", "(EXISTS (SELECT 1 FROM telegram_public_groups pg "+
-			"WHERE pg.group_id = g.id))", Bool, "Public (MCP)", boolOps, false)),
+			"WHERE pg.group_id = g.id AND pg.web_public = 1))", Bool, "Public", boolOps, false)),
 		internal(col("admin_count", "(SELECT COUNT(*) FROM telegram_group_admins ga "+
 			"WHERE ga.group_id = g.id)", Int, "Admins", 0, true)),
 	},

@@ -355,7 +355,7 @@ resource, so more relations (sharing) can be added later:
 
 | `resource_type` | `resource_id` |
 |---|---|
-| `mcp_group` | an exposed group, `telegram_public_groups.group_id` |
+| `mcp_group` | an exposed group, `telegram_public_groups.group_id` (whichever of its two properties it has) |
 | `mcp_token` | an MCP token, `web_mcp_tokens.id` |
 | `telegram_bot` | a Telegram bot, `telegram_bots.id` |
 | `discord_bot` | a Discord bot (reserved for the Discord bots table) |

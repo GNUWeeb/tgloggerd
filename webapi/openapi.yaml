@@ -666,8 +666,9 @@ paths:
 
 
         Signed out: a visitor reading the public chat of an exposed
-        group (MCP exposure) may open a stream without a session, for
-        `chat:<chat_id>` topics of exposed groups only, at most 4 per
+        group public on the web (web_public; a group readable over MCP
+        alone is not) may open a stream without a session, for
+        `chat:<chat_id>` topics of such groups only, at most 4 per
         stream (WEBAPI_LIVE_PUBLIC_TOPICS). Any other topic, a group
         that is not exposed or does not exist, or more chats than that
         answer 401 unauthenticated alike, as the chat window answers a
@@ -850,7 +851,8 @@ paths:
         exactly like something that does not exist; so does a path that
         is no page at all. A signed-out visitor gets 401 for every path
         but login, the three link pages and the public pages of exposed
-        groups (group, group_chat, group_files and group_polls).
+        groups public on the web (web_public: group, group_chat,
+        group_files and group_polls).
 
 
         So far the service loads the data of login, dashboard, user,
@@ -866,7 +868,7 @@ paths:
         and mcp_tokens but not mcp_groups), of the three
         link pages (whose props are empty), and not_found. A signed-out
         visitor asking for the group_chat, group_files or group_polls
-        of a group that is not exposed is asked to sign in (401 here, the redirect for the
+        of a group that is not public on the web (web_public) is asked to sign in (401 here, the redirect for the
         document), whether or not the group exists. A list page reads
         its list state from its query string (q, f the filters as a
         JSON array of Cond, sort, dir, page, per) through the advanced
@@ -1037,9 +1039,10 @@ paths:
 
 
         Visibility: a group the viewer's scope sees, or any exposed
-        group (MCP exposure), whose chat is public; a private chat to a
-        viewer that sees private messages. A signed-out visitor may
-        read the chats of exposed groups and gets 401 for anything
+        group public on the web (web_public), whose chat is public; a
+        private chat to a viewer that sees private messages. A
+        signed-out visitor may read the chats of such groups (not of
+        those readable over MCP alone) and gets 401 for anything
         else, whether it exists or not; a signed-in viewer gets 404 for
         what it may not see. A reply quotes a message of another chat
         only when the viewer sees that chat (reply_to.chat_id names
@@ -3678,14 +3681,20 @@ paths:
     post:
       operationId: exposeMcpGroup
       tags: [mcp]
-      summary: Expose a group through the MCP endpoint
+      summary: Expose a group through the MCP endpoint, on the web, or both
       description: >-
         For viewers with the mcp ability (superadmins and admins
         today), and only groups the viewer may see (web-accounts.md
         section 4): a hidden or unknown group is 404. The note is cut
         to 255 characters. A group already exposed is 409
-        already_exposed; its note changes by setMcpGroupNote. Exposing also makes the group's chat public on the web
-        (web/docs/mcp.md). Audited as mcp_expose.
+        already_exposed; its note and properties change by
+        setMcpGroupNote. An exposed group has two properties
+        (web/docs/mcp.md, Exposure): mcp_readable, the MCP endpoint
+        reads it, and web_public, its chat is public on the web to
+        signed-out visitors. Each is true when left out, so a body
+        without them exposes the group both ways; both false is 400
+        no_exposure. Audited as mcp_expose, whose detail names the one
+        property when only one is set.
       security:
         - session: []
           csrf: []
@@ -3702,6 +3711,12 @@ paths:
                   format: int64
                 note:
                   type: string
+                mcp_readable:
+                  type: boolean
+                  default: true
+                web_public:
+                  type: boolean
+                  default: true
       responses:
         '201':
           description: Exposed.
@@ -3750,14 +3765,20 @@ paths:
     patch:
       operationId: setMcpGroupNote
       tags: [mcp]
-      summary: Change the note of an exposed group
+      summary: Change the note or the properties of an exposed group
       description: >-
         Under the same permission as exposeMcpGroup. The note is
-        trimmed and cut to 255 characters; an empty one clears it. Who
-        exposed the group and when stay as they are. A group the
-        viewer may not see, or one not exposed, is 404; a body without
-        note is 400. Audited as mcp_note, with the old and the new
-        note; an unchanged note is not audited.
+        trimmed and cut to 255 characters; an empty one clears it.
+        mcp_readable and web_public turn the group's two properties on
+        or off; a field left out keeps its value. Who exposed the
+        group and when stay as they are. A group the viewer may not
+        see, or one not exposed, is 404; a body with none of the three
+        fields is 400; a change that would leave neither property is
+        400 no_exposure and changes nothing (withdraw the group
+        instead, unexposeMcpGroup). Audited as mcp_note, with the old
+        and the new note, and as mcp_exposure, one row per property
+        that changed ("group <id> web_public on -> off"); what is
+        unchanged is not audited.
       security:
         - session: []
           csrf: []
@@ -3769,13 +3790,17 @@ paths:
           application/json:
             schema:
               type: object
-              required: [note]
+              minProperties: 1
               properties:
                 note:
                   type: string
+                mcp_readable:
+                  type: boolean
+                web_public:
+                  type: boolean
       responses:
         '204':
-          description: The note is saved.
+          description: The change is saved.
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -4481,8 +4506,8 @@ paths:
         following ones (before = next_before). Each page is one query
         on the group's messages, the senders and the videos' pictures
         in one batch each. For a viewer whose scope sees the group.
-        Public for an exposed group (telegram_public_groups), as its
-        chat is: a viewer whose scope does not see it (signed out, a
+        Public for an exposed group public on the web
+        (telegram_public_groups.web_public), as its chat is: a viewer whose scope does not see it (signed out, a
         member not granted it, an admin it is hidden from) gets the same
         list as the public chat shows the group, with its senders named
         and its file links given by the same anonymous rules (a chat
@@ -5703,6 +5728,9 @@ components:
           type: integer
         exposed:
           type: boolean
+          description: >-
+            The group's chat is public on the web (an exposed group with
+            web_public); a group readable over MCP alone is false.
         member_count:
           type: [integer, 'null']
           description: >-
@@ -9366,7 +9394,8 @@ components:
       type: object
       description: >-
         The group route (/groups/{id}, not its admins or history tabs)
-        for an exposed group the viewer's scope does not see: signed
+        for an exposed group public on the web (web_public) the
+        viewer's scope does not see: signed
         out, a member without it, an admin it is hidden from. As public
         as the group's chat: its summary and counts, with none of its
         admins, history, posters, activity or files. A group neither
@@ -11144,8 +11173,8 @@ components:
     McpIndexProps:
       type: object
       description: >-
-        exposed_groups and exposed_messages count the exposed groups the
-        viewer sees; active_tokens and last_used are over the tokens
+        exposed_groups and exposed_messages count the groups readable
+        over MCP (mcp_readable) the viewer sees; active_tokens and last_used are over the tokens
         not revoked that the viewer manages (McpTokensProps).
       required: [exposed_groups, exposed_messages, active_tokens, last_used, endpoint]
       properties:
@@ -11168,16 +11197,28 @@ components:
           type: array
           items:
             type: object
-            required: [group, public_now, note, added]
+            required: [group, public_now, note, added, mcp_readable, web_public]
             properties:
               group:
                 $ref: '#/components/schemas/GroupCounted'
               public_now:
                 type: boolean
+                description: >-
+                  The group has an active public username on Telegram: a
+                  hint, never what exposes it.
               note:
                 type: string
               added:
                 type: string
+              mcp_readable:
+                type: boolean
+                description: The MCP endpoint reads the group.
+              web_public:
+                type: boolean
+                description: >-
+                  The group's chat, its JSON feed, its live stream and its
+                  public tabs are open to signed-out visitors. At least
+                  one of the two properties is true.
     McpTokensProps:
       type: object
       description: >-
@@ -11201,9 +11242,9 @@ components:
 
 
         A token's scope is what it reads (McpScopeEntry), empty for
-        every exposed group. scope_options is what the token form may
-        offer: the federations the viewer can see, the exposed groups
-        the viewer can see, and private, true for a superadmin (who may
+        every group readable over MCP. scope_options is what the token
+        form may offer: the federations the viewer can see, the groups
+        readable over MCP (mcp_readable) the viewer can see, and private, true for a superadmin (who may
         give a private chat to a token a superadmin owns, or one
         without an owner record).
       required: [tokens, owners, can_transfer, scope_options]
@@ -11258,7 +11299,7 @@ components:
                 $ref: '#/components/schemas/FedRef'
             groups:
               type: array
-              description: The exposed groups the viewer can see, by title.
+              description: The groups readable over MCP the viewer can see, by title.
               items:
                 $ref: '#/components/schemas/FedRef'
             private:

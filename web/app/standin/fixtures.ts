@@ -845,12 +845,14 @@ export function load(url: string, persona: Persona): Loaded {
 		const ex = mcpExposed.filter((e) => s.group(e.group));
 		if (path === '/mcp-admin') {
 			const live = mcpMine(s).filter((t) => !t.revoked);
-			return { route: 'mcp', status: 200, props: { exposed_groups: ex.length, exposed_messages: ex.reduce((a, e) => a + e.group.msg_count, 0), active_tokens: live.length, last_used: live[0]?.last_used ? iso(live[0].last_used) : null, endpoint: 'https://tgd.example.org/mcp' } };
+			// The groups readable over MCP.
+			const rd = ex.filter((e) => e.mcp_readable !== false);
+			return { route: 'mcp', status: 200, props: { exposed_groups: rd.length, exposed_messages: rd.reduce((a, e) => a + e.group.msg_count, 0), active_tokens: live.length, last_used: live[0]?.last_used ? iso(live[0].last_used) : null, endpoint: 'https://tgd.example.org/mcp' } };
 		}
 		if (path === '/mcp-admin/groups') {
 			// The allowlist takes the mcp ability, which members never hold.
 			if (s.role === 'member') return notFound;
-			return { route: 'mcp_groups', status: 200, props: { groups: ex.map((e) => ({ group: { ...groupSummary(e.group), msg_count: e.group.msg_count }, public_now: e.public_now, note: e.note, added: iso(e.added) })) } };
+			return { route: 'mcp_groups', status: 200, props: { groups: ex.map((e) => ({ group: { ...groupSummary(e.group), msg_count: e.group.msg_count }, public_now: e.public_now, note: e.note, added: iso(e.added), mcp_readable: e.mcp_readable !== false, web_public: e.web_public !== false })) } };
 		}
 		if (path === '/mcp-admin/tokens') {
 			const tokens = mcpMine(s).sort((a, b) => b.id - a.id);
@@ -1283,7 +1285,7 @@ const mcpScopeOf = (t, s) => {
 			// (decisions/2026-11-22-mcp-scope-hidden-entries.md).
 			if (g && !s.group(g)) return { ...e, name: '', active: null, inactive_reason: 'hidden_from_viewer' };
 			name = g?.title ?? '';
-			const notExposed = !g || !mcpExposed.some((x) => x.group.id === e.id);
+			const notExposed = !g || !mcpExposed.some((x) => x.group.id === e.id && x.mcp_readable !== false);
 			const outside = (grants && !grants.some((x) => x.groupIds.includes(e.id))) || hidden.includes(e.id);
 			why = notExposed ? 'not_exposed' : outside ? 'outside_owner_grants' : null;
 		} else {
@@ -1299,7 +1301,7 @@ const mcpScopeOf = (t, s) => {
 const mcpScopeOptions = (s) => ({
 	// A federation hidden from the viewer is not offered.
 	federations: allFeds().filter((f) => !fedHiddenFrom(s, f)).map((f) => ({ id: f.id, name: f.name })),
-	groups: mcpExposed.filter((e) => s.group(e.group)).map((e) => ({ id: e.group.id, name: e.group.title })),
+	groups: mcpExposed.filter((e) => s.group(e.group) && e.mcp_readable !== false).map((e) => ({ id: e.group.id, name: e.group.title })),
 	private: s.role === 'superadmin',
 });
 // A scope as written for a token of `owner`: [200, refs], else the
@@ -1660,18 +1662,29 @@ export function adminApi(method: string, p: string, body, persona: Persona): [nu
 		if (!m[1]) {
 			const g = groups.find((x) => x.id === body.group_id);
 			if (!g) return [400, { error: 'bad_request', message: 'Choose a group.' }];
-			g.exposed = true; mcpExposed.push({ group: g, public_now: true, note: clipNote(String(body.note ?? '')), added: '2026-11-17 16:00:00' });
+			// Each property is on unless the body turns it off; never both.
+			const mcp = body.mcp_readable !== false, web = body.web_public !== false;
+			if (!mcp && !web) return [400, { error: 'no_exposure', message: 'An exposed group is readable over MCP, public on the web, or both.' }];
+			g.exposed = web; mcpExposed.push({ group: g, public_now: true, note: clipNote(String(body.note ?? '')), added: '2026-11-17 16:00:00', mcp_readable: mcp, web_public: web });
 			return [201, { group_id: g.id }];
 		}
 		const i = mcpExposed.findIndex((e) => String(e.group.id) === m[1]);
-		// The note alone changes: who exposed the group and when stay. As
-		// in Go, the body is checked first, then that the viewer sees the
-		// group, then that it is exposed.
+		// The note and the two properties change: who exposed the group
+		// and when stay. As in Go, the body is checked first, then that
+		// the viewer sees the group, then that it is exposed, then that a
+		// property is left on.
 		if (method === 'PATCH') {
-			if (typeof body.note !== 'string') return [400, { error: 'bad_request', message: 'A note is required.' }];
+			const has = (k: string) => k in body;
+			if (!has('note') && !has('mcp_readable') && !has('web_public')) return [400, { error: 'bad_request', message: 'Nothing to change.' }];
+			if ((has('note') && typeof body.note !== 'string') || ['mcp_readable', 'web_public'].some((k) => has(k) && typeof body[k] !== 'boolean')) return [400, { error: 'bad_request' }];
 			const g = getGroup(Number(m[1]));
 			if (!g || !s.group(g) || i < 0) return [404, { error: 'not_found' }];
-			mcpExposed[i].note = clipNote(body.note);
+			const x = mcpExposed[i];
+			const mcp = has('mcp_readable') ? body.mcp_readable : x.mcp_readable !== false;
+			const web = has('web_public') ? body.web_public : x.web_public !== false;
+			if (!mcp && !web) return [400, { error: 'no_exposure', message: 'An exposed group is readable over MCP, public on the web, or both.' }];
+			if (has('note')) x.note = clipNote(body.note);
+			x.mcp_readable = mcp; x.web_public = web; x.group.exposed = web;
 			return [204, null];
 		}
 		if (i < 0) return [404, { error: 'not_found' }];

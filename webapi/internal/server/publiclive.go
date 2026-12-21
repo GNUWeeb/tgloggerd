@@ -117,7 +117,8 @@ func (s *Server) public() *publicLive {
 	return s.publicState
 }
 
-// exposedSet is one reading of telegram_public_groups. changed is
+// exposedSet is one reading of the groups public on the web
+// (telegram_public_groups.web_public). changed is
 // closed when a newer reading that differs replaces it.
 type exposedSet struct {
 	ids     map[int64]bool
@@ -144,7 +145,7 @@ type exposure struct {
 func newExposure(s *Server, interval time.Duration) *exposure {
 	x := &exposure{s: s, interval: interval}
 	x.load = func(ctx context.Context) (map[int64]bool, error) {
-		ids, err := logdb.AllExposedGroupIDs(ctx, s.ro)
+		ids, err := logdb.AllWebPublicGroupIDs(ctx, s.ro)
 		if err != nil {
 			return nil, err
 		}

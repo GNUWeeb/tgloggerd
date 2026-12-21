@@ -16,18 +16,33 @@ minter (see [Authentication](#authentication)).
 ## Exposure — the part that matters
 
 **Nothing is readable until an admin adds it.** `/mcp-admin/groups` manages
-`telegram_public_groups`; every message query is ANDed with
+`telegram_public_groups`. Each exposed group has two properties, set independently
+(migration 000055, [decision](../../docs/design/decisions/2026-12-21-mcp-exposure-split.md)):
 
-```sql
-AND m.chat_id IN (SELECT group_id FROM telegram_public_groups)
-```
+- `mcp_readable`: the MCP endpoint reads the group. Every message query is ANDed with
+  the groups that have it (bound as constants, see Performance notes):
 
-**The same allowlist also makes a group's chat public on the web.** For a listed group,
-`/groups/<id>/chat` and the JSON feed behind it (`/v1/chats/group/<id>/messages`) answer
-without a session, and the media they link (`/files/<token>`) was already public by
-design. Nothing else opens up: `/users/<id>`, the group's detail and admin pages, search
-and every list page still require signing in, and an unlisted group's chat still redirects
-to `/login` -- the same answer whether or not the group exists. In the anonymous view a
+  ```sql
+  AND m.chat_id IN (SELECT group_id FROM telegram_public_groups WHERE mcp_readable = 1)
+  ```
+
+- `web_public`: the group's chat is public on the web to signed-out visitors.
+
+Both are on for a group exposed without saying otherwise, and for every group exposed
+before the split, so such a group is read over MCP and public on the web as before. A
+group can be given to an MCP reader without publishing it (`web_public` off), or
+published without being read over MCP (`mcp_readable` off). A group with both off is not
+stored: withdraw it instead. The MCP gate never reads `web_public`, and no signed-out
+path reads `mcp_readable`.
+
+**`web_public` makes a group's chat public on the web.** For such a group,
+`/groups/<id>/chat` and the JSON feed behind it (`/v1/chats/group/<id>/messages`), its
+signed-out live stream and its public Files and Polls tabs answer without a session, and
+the media they link (`/files/<token>`) was already public by design. Nothing else opens
+up: `/users/<id>`, the group's detail and admin pages, search
+and every list page still require signing in, and an unlisted group's chat (or that of
+a group readable over MCP only) still redirects to `/login` -- the same answer whether
+or not the group exists. In the anonymous view a
 reply quoting a message from *another* chat shows no preview, since that chat may not be
 listed. A signed-in session takes precedence: it sees any group, as before.
 
@@ -698,9 +713,11 @@ The Go service serves the administration as JSON operations
 `X-CSRF-Token`, and the pages' data (`/mcp-admin`, `/mcp-admin/groups`,
 `/mcp-admin/tokens`):
 
-    POST   /api/mcp/groups               {"group_id": -100..., "note": "..."}; 201
+    POST   /api/mcp/groups               {"group_id": -100..., "note": "...",
+                                          "mcp_readable": b, "web_public": b}; 201
     DELETE /api/mcp/groups/{group_id}
-    PATCH  /api/mcp/groups/{group_id}    {"note": "..."}; 204
+    PATCH  /api/mcp/groups/{group_id}    {"note": "...", "mcp_readable": b, "web_public": b},
+                                         any of them; 204
     POST   /api/mcp/tokens               {"name": "...", "owner_id": n, "scope": [...]}; 201 {id, token}
     PATCH  /api/mcp/tokens/{id}          {"name": "...", "scope": [...]}, either or both; 204
     POST   /api/mcp/tokens/{id}/revoke
@@ -759,7 +776,8 @@ The Go service serves the administration as JSON operations
   inactive_reason}` (federations, then groups, then private chats).
   `active` is false, and `inactive_reason` says why (null while
   active), the first that applies: `not_exposed` for a group not
-  exposed, `federation_deleted` for a deleted federation,
+  readable over MCP (not exposed, or exposed on the web only),
+  `federation_deleted` for a deleted federation,
   `private_not_superadmin` for a private chat on a token whose owner is
   not a superadmin, `user_unknown` for a private chat with a user the
   archive does not know, and `outside_owner_grants` for an entry of a
@@ -788,22 +806,36 @@ The Go service serves the administration as JSON operations
   exposed or not, and none the viewer sees is left out; for Default,
   the groups in no other federation; one with no group stays offered;
   [decision](../../docs/design/decisions/2026-11-22-mcp-scope-federation-options.md)),
-  the exposed groups the viewer sees, and `private`, true for a
-  superadmin.
+  the groups readable over MCP the viewer sees, and `private`, true
+  for a superadmin.
 - Only groups the viewer may see are exposed, listed, counted or
   withdrawn; a hidden group is 404 like an unknown one
   (web-accounts.md section 4). Exposing a group twice is 409
   `already_exposed`. A note is trimmed and cut to 255 characters;
-  PATCH rewords it in place (an empty note clears it, a body without
-  `note` is 400) and leaves who exposed the group and when as they
-  are. The web's database account may update that column and no
-  other (`docker/mysql/web-grants.sql`).
+  PATCH rewords it in place (an empty note clears it) and leaves who
+  exposed the group and when as they are. `mcp_readable` and
+  `web_public` (see Exposure) are each true when POST leaves them
+  out; PATCH turns each on or off, and a field it leaves out keeps
+  its value. A body with neither property on, or a PATCH that would
+  leave neither, is 400 `no_exposure` and changes nothing: withdraw
+  the group instead. A PATCH body with none of the three fields is
+  400. The page `/mcp-admin/groups` gives both for each group, and
+  `/mcp-admin` counts the groups readable over MCP and their
+  messages. Turning `web_public` off ends the group's signed-out live
+  streams at once, as withdrawing it does; a signed-out window
+  already cached (`WEBAPI_LIVE_PUBLIC_CACHE`) is served until it
+  expires, as after a withdrawal. The web's database account may
+  update these three columns and no other
+  (`docker/mysql/web-grants.sql`).
 - A token is minted as here, `tgmcp_` and 32 random bytes in hex,
   answered once and stored as its SHA-256; its name is 1 to 64
   characters (renaming cuts and refuses an empty name alike). Revoking
   stamps `revoked_at`; revoking twice is a no-op.
-- Every change writes a `web_audit` row: `mcp_expose`,
-  `mcp_unexpose`, `mcp_note`, `mcp_token_create` (with `for <owner
+- Every change writes a `web_audit` row: `mcp_expose` (`group <id>
+  <note>`, with `(mcp_readable only) ` or `(web_public only) ` before
+  the note when only one property is on), `mcp_unexpose`, `mcp_note`,
+  `mcp_exposure` (one row per property that changed: `group <id>
+  web_public on -> off`), `mcp_token_create` (with `for <owner
   id>` when minted for another account), `mcp_token_rename`,
   `mcp_token_revoke`, `mcp_token_transfer` (`from <id> to <id>`, 0 for
   no owner record), `mcp_token_scope` (`token <id>: <entries>`, or

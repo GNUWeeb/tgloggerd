@@ -23,9 +23,10 @@ import (
 )
 
 // The MCP administration (web/docs/mcp.md), the Drogon
-// McpAdminController as JSON operations: which groups the MCP endpoint
-// exposes (telegram_public_groups, which also makes their chats
-// public), and its bearer tokens (web_mcp_tokens). The groups need the
+// McpAdminController as JSON operations: which groups are exposed
+// (telegram_public_groups), each readable over MCP, public on the web
+// to signed-out visitors, or both (logdb.Exposure), and the endpoint's
+// bearer tokens (web_mcp_tokens). The groups need the
 // mcp ability, the tokens mcp_tokens (see below); a group the scope
 // hides can be neither exposed nor withdrawn, as if it did not exist
 // (web-accounts.md section 4).
@@ -51,14 +52,24 @@ func (s *Server) exposeMcpGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		GroupID *int64  `json:"group_id"`
-		Note    *string `json:"note"`
+		GroupID     *int64  `json:"group_id"`
+		Note        *string `json:"note"`
+		MCPReadable *bool   `json:"mcp_readable"`
+		WebPublic   *bool   `json:"web_public"`
 	}
 	if !decodeBody(w, r, &in) {
 		return
 	}
 	if in.GroupID == nil || *in.GroupID >= 0 {
 		s.refuse(w, r, v, http.StatusBadRequest, "bad_request", "mcp.group_required")
+		return
+	}
+	// Each property is on unless the body turns it off, so a body
+	// without them exposes the group as before they existed.
+	x := logdb.Exposure{MCPReadable: in.MCPReadable == nil || *in.MCPReadable,
+		WebPublic: in.WebPublic == nil || *in.WebPublic}
+	if !x.MCPReadable && !x.WebPublic {
+		s.refuse(w, r, v, http.StatusBadRequest, "no_exposure", "mcp.no_exposure")
 		return
 	}
 	ctx := r.Context()
@@ -75,7 +86,7 @@ func (s *Server) exposeMcpGroup(w http.ResponseWriter, r *http.Request) {
 	if in.Note != nil {
 		note = clip(*in.Note, mcpNoteMax)
 	}
-	added, err := logdb.ExposeGroup(ctx, s.ro, *in.GroupID, note, v.ID)
+	added, err := logdb.ExposeGroup(ctx, s.ro, *in.GroupID, note, x, v.ID)
 	if err != nil {
 		s.internalError(w, "expose group", err)
 		return
@@ -87,7 +98,7 @@ func (s *Server) exposeMcpGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.public().expo.refresh(ctx)
-	s.auditAdmin(r, v.ID, "mcp_expose", "group "+strconv.FormatInt(*in.GroupID, 10)+" "+note)
+	s.auditAdmin(r, v.ID, "mcp_expose", "group "+strconv.FormatInt(*in.GroupID, 10)+" "+exposureTag(x)+note)
 	s.recordOwner(r, webdb.Resource{Type: webdb.ResMCPGroup, ID: *in.GroupID}, v.ID)
 	writeJSON(w, http.StatusCreated, map[string]int64{"group_id": *in.GroupID})
 }
@@ -132,11 +143,28 @@ func (s *Server) unexposeMcpGroup(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// exposureTag is what the mcp_expose audit row says of the properties
+// before the note: nothing for both, as before they existed, else
+// which one alone.
+func exposureTag(x logdb.Exposure) string {
+	switch {
+	case x.MCPReadable && x.WebPublic:
+		return ""
+	case x.MCPReadable:
+		return "(mcp_readable only) "
+	default:
+		return "(web_public only) "
+	}
+}
+
 // setMcpGroupNote answers PATCH /api/mcp/groups/{group_id}: the note
-// of an exposed group is reworded in place, under the same permission
-// as exposing it. Who exposed the group and when stay as they are; the
-// audit row keeps the old and the new note, so the earlier reason is
-// not lost. An unchanged note answers 204 and audits nothing.
+// of an exposed group is reworded in place, and its two properties
+// turned on or off, under the same permission as exposing it. Who
+// exposed the group and when stay as they are. The audit rows keep the
+// old and the new note (mcp_note), so the earlier reason is not lost,
+// and each property that changed (mcp_exposure). A change that would
+// leave neither property is refused: the group is withdrawn instead.
+// What does not change answers 204 and audits nothing.
 func (s *Server) setMcpGroupNote(w http.ResponseWriter, r *http.Request) {
 	sc, v, ok := s.adminWrite(w, r, scope.ManageMCP)
 	if !ok {
@@ -148,12 +176,14 @@ func (s *Server) setMcpGroupNote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Note *string `json:"note"`
+		Note        *string `json:"note"`
+		MCPReadable *bool   `json:"mcp_readable"`
+		WebPublic   *bool   `json:"web_public"`
 	}
 	if !decodeBody(w, r, &in) {
 		return
 	}
-	if in.Note == nil {
+	if in.Note == nil && in.MCPReadable == nil && in.WebPublic == nil {
 		s.refuse(w, r, v, http.StatusBadRequest, "bad_request", "mcp.note_required")
 		return
 	}
@@ -167,20 +197,45 @@ func (s *Server) setMcpGroupNote(w http.ResponseWriter, r *http.Request) {
 		notFound(w)
 		return
 	}
-	note := clip(*in.Note, mcpNoteMax)
-	old, found, err := logdb.SetExposedNote(ctx, s.ro, id, note)
-	if err != nil {
-		s.internalError(w, "group note", err)
-		return
+	c := logdb.ExposureChange{MCPReadable: in.MCPReadable, WebPublic: in.WebPublic}
+	if in.Note != nil {
+		note := clip(*in.Note, mcpNoteMax)
+		c.Note = &note
 	}
-	if !found {
+	old, found, err := logdb.SetExposure(ctx, s.ro, id, c)
+	if !found && err == nil {
 		notFound(w)
 		return
 	}
-	if old != note {
-		s.auditAdmin(r, v.ID, "mcp_note", noteChange("group "+strconv.FormatInt(id, 10)+" ", old, note))
+	if errors.Is(err, logdb.ErrNoExposure) {
+		s.refuse(w, r, v, http.StatusBadRequest, "no_exposure", "mcp.no_exposure")
+		return
+	}
+	if err != nil {
+		s.internalError(w, "group exposure", err)
+		return
+	}
+	group := "group " + strconv.FormatInt(id, 10) + " "
+	if c.Note != nil && old.Note != *c.Note {
+		s.auditAdmin(r, v.ID, "mcp_note", noteChange(group, old.Note, *c.Note))
+	}
+	if c.MCPReadable != nil && old.MCPReadable != *c.MCPReadable {
+		s.auditAdmin(r, v.ID, "mcp_exposure", group+"mcp_readable "+onOff(old.MCPReadable)+" -> "+onOff(*c.MCPReadable))
+	}
+	if c.WebPublic != nil && old.WebPublic != *c.WebPublic {
+		// A signed-out stream of a group no longer public ends at
+		// once, as when the group is withdrawn.
+		s.public().expo.refresh(ctx)
+		s.auditAdmin(r, v.ID, "mcp_exposure", group+"web_public "+onOff(old.WebPublic)+" -> "+onOff(*c.WebPublic))
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func onOff(b bool) string {
+	if b {
+		return "on"
+	}
+	return "off"
 }
 
 // noteChange is the audit detail of a reworded note, prefix then
@@ -588,6 +643,10 @@ type mcpGroupJSON struct {
 	PublicNow bool             `json:"public_now"`
 	Note      string           `json:"note"`
 	Added     string           `json:"added"`
+	// The exposure's two properties (logdb.Exposure); at least one is
+	// on.
+	MCPReadable bool `json:"mcp_readable"`
+	WebPublic   bool `json:"web_public"`
 }
 
 type mcpGroupsProps struct {
@@ -616,7 +675,7 @@ func loadMcpGroups(ctx context.Context, pr *pageRequest) (any, error) {
 		n := g.Group.MsgCount
 		j.MsgCount = &n
 		p.Groups = append(p.Groups, mcpGroupJSON{Group: j, PublicNow: g.PublicNow,
-			Note: g.Note, Added: iso(g.Added)})
+			Note: g.Note, Added: iso(g.Added), MCPReadable: g.MCPReadable, WebPublic: g.WebPublic})
 	}
 	return p, nil
 }
