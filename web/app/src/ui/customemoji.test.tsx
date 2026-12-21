@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // Custom emoji at text size, with the Lottie player and the page's
 // IntersectionObserver stubbed.

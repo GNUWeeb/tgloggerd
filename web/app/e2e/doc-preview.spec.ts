@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Documents previewed by their extension, on the stand-in's samples: a
 // PNG sent as a file opens in the photo viewer, a log and an HTML page
 // show as text (the page never runs), and an svg or HTML file opened by

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Pages and lists that follow the live stream.
 import { test, expect } from './fixtures.ts';
 

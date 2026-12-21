@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The stand-in previews documents as Go does: render by the lower-case
 // extension, the sample documents in the kinds group's chat, its Files
 // tab and the files list, and Go's headers on their bytes.

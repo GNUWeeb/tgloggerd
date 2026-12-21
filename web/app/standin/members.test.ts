@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The stand-in's group members, as the group-members contract has the
 // Go service answer them: the count, the list a page at a time, who
 // gets 404, each reason a list is not available, and the hide switch.

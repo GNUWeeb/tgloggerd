@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The files page's preview.
 import { test, expect } from './fixtures.ts';
 import type { Page } from '@playwright/test';

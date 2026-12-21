@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The loading pill: shown once a navigation, or data someone waits for,
 // has taken longer than DELAY_MS; never for a fast one.

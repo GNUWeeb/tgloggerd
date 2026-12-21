@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The photo carousel: from a user's or a group's photo, at the current
 // one; from a photo change in the history, at that photo; and moving

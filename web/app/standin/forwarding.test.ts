@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The stand-in's forwarding routes, as the Go service answers them: each
 // direction's type options in order, and a write that takes the whole
 // set and refuses an unknown type or an empty one; the federations a

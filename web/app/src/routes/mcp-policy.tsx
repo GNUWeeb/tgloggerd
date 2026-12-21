@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // An MCP token's policy on the tokens page: the tools it may call
 // (none ticked: every tool), whether its answers may carry file links,
 // and whether it sees deleted messages

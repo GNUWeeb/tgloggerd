@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Administration flows that need the real stand-in behind them.
 import { test, expect } from './fixtures.ts';
 import { featuredUser } from '../../mockup/src/data/users.js';

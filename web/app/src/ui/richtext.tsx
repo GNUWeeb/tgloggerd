@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A message text with Telegram's text entities: links, mentions,
 // hashtags, bold, italic, code, spoilers, quotes and the rest, drawn as
 // React nodes (never as HTML). Offsets and lengths are UTF-16 code

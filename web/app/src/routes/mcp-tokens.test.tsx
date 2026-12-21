@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The MCP tokens page per role: who owns each token and who minted it,
 // minting for another owner, renaming, and (superadmins) transferring.

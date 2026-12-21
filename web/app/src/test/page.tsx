@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Helpers for page tests: render a page through the real App with the
 // stand-in's dummy page data, and fake the API per test. Nothing here is
 // shared between test files (vitest isolates them); call setup() in

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The render service's HTTP handler, protocol version 1
 // (docs/design/web-ssr.md section 4). Kept apart from the socket set-up
 // so tests can drive it with a stand-in renderer.

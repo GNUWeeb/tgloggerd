@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The browser's title and the head's meta follow the page shown, when
 // the app moves to another page without a reload and when it goes back.

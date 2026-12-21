@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // Descriptions and bios keep their line breaks, as written on Telegram.
 import { beforeEach, describe, expect, it } from 'vitest';

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A forwarding route's "Content to forward": presets on top, then the
 // direction's groups, each with a tri-state box and "n of m", open only
 // when mixed (decision docs/design/decisions/2026-11-20-fwd-more-types.md).

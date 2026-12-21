@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // Custom emoji where the pages show them: in a message's text, in its
 // reactions, as forum topic icons (strip, tag, service line, message

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The lists' kind filters: "Media" as the media kinds, one of a list
 // (the `in` operator), service rows in private chats, the service and

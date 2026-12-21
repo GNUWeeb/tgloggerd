@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 import { CornerUpLeft, Forward, Link2, Megaphone, MessageCircle, Pencil, Pin, Trash2 } from 'lucide-react';
 import Shell from '../ui/Shell.tsx';
 import { Link } from '../nav.tsx';

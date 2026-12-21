@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 import { describe, expect, it } from 'vitest';
 import { render, BUILD } from './entry-server.tsx';
 import { headHtml } from './head.ts';

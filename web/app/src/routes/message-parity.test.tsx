@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The message page shows what the chat does: a message's link preview,
 // and its forum topic by name and colour, linked to the topic's view.

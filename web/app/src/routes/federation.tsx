@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Administration > Federations > one federation: its description, every
 // group it holds (busiest first, searchable, a page at a time), its
 // admins and its members. A superadmin sees every federation, an admin

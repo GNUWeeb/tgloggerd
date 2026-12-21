@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // A chat's top bar opens the chat's details: the group's page, or the
 // profile of the user a private chat is with.

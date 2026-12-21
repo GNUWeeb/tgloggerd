@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The search engine's options on the message, users and groups lists,
 // with the stand-in's engine switched off, on and behind.
 import { test, expect } from './fixtures.ts';

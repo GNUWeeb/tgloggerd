@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The forwarding routes' content types as the app presents them: labels,
 // groups, presets and the route list's summary (decision
 // docs/design/decisions/2026-11-20-fwd-more-types.md). The service sends

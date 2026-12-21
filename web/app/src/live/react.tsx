@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // React side of live updates: one manager and one refetcher per tab,
 // created in the browser only (the server render has no stream): for
 // signed-in viewers, and for a signed-out one only on an exposed group's

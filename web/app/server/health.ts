@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The container's health check: exits 0 when the render service on
 // RENDER_SOCKET answers GET /health with ok, 1 otherwise.
 import { request } from 'node:http';

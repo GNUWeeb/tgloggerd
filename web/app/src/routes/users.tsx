@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 
 import Shell from '../ui/Shell.tsx';
 import { Avatar, PageHead } from '../ui/primitives.tsx';

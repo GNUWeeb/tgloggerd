@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // An event stream read with fetch, for signed-out viewers. EventSource
 // hides a refusal's status and headers, so a visitor refused for the
 // caps could not honour the Retry-After the server sends; this one keeps

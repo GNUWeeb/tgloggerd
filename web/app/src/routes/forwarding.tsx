@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Integrations > Platform forwarding: both directions, with each route's
 // owner and federation (web-accounts.md section 6). Members see only
 // their own routes; a "People with access" dialog transfers ownership.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // In-app navigation over real URLs: a click on a Link fetches the next
 // page's data from /api/page and swaps the page without a reload; back
 // and forward do the same. Anything else falls back to a full load.

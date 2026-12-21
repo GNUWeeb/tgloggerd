@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The search engine's part of a message list (web/docs/search-api.md,
 // "Search engine"): what it offers for the list (engine), which backend
 // answered (backend), and with the options asked for, the matched

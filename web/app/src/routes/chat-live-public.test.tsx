@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The public chat of an exposed group, read signed out, follows the
 // chat's live events through a signed-out stream: no seqs, no tail

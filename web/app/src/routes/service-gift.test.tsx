@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // A gift on its service line, in the chat and on its message page: the
 // sticker with the chat's players, an upgraded gift's backdrop, symbol,

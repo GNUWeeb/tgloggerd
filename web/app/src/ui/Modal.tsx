@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The one dialog pattern: centred, header with close, scrolling body,
 // footer for actions. Escape or a backdrop click closes it.
 import { useEffect, useRef, type ReactNode } from 'react';

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // A link preview's card in the chat and on the message page: its type,
 // author and length, its own video, animation or audio played with the

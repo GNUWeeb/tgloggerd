@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Smoke test of a running render service: health, then one render.
 // Usage: RENDER_SOCKET=... node server/smoke.ts [build]
 import { request } from 'node:http';

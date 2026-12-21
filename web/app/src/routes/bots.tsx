@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Platform forwarding > Bots (decisions/2026-11-18-ownership-and-bots.md):
 // the viewer's Telegram and Discord bots, or every bot with its owner
 // for admins and superadmins. A token is write-only: typed once, never

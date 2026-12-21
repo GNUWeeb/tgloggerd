@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // What a contact card adds from the contact's vCard: the other numbers,
 // the e-mail addresses, the organisation, and the vCard as a .vcf file.
 // Go sends the vCard only to viewers who may see users' phones, so with

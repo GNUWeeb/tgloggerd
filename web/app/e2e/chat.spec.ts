@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The chat view in a real browser: scrolling back and live updates.
 import { test, expect } from './fixtures.ts';
 

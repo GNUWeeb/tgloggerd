@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The dashboard's message chart: messages per period (minute to year)
 // over a start and an end, picked in the viewer's timezone. The pickers
 // show the precision the period needs, and a range longer than the

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A file's links as Go gives them (web/docs/media.md).
 
 // The store's per-file cap, as the stand-in has it: a fetchable file

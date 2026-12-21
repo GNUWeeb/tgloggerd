@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The files preview plays a file with the chat's own players: a video
 // on a click, an animation and a .webm sticker inline, audio and voice

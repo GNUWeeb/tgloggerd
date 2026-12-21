@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The .tgs loader and player, with lottie-web replaced by a stub: the
 // real one needs a browser's SVG, which the browser suite covers.
 import { afterEach, describe, expect, it, vi } from 'vitest';

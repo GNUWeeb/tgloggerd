@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The <head> elements the render service returns: title, meta and
 // canonical link only, never scripts or styles (web-ssr.md 4.3).
 

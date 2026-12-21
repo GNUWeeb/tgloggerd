@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // "Search everything" (Ctrl-K, or Cmd-K): jump to a page of the menu or
 // to a chat (a group, a channel or a private chat) by typing part of its
 // name. Chats come from GET /api/chats/search, within the viewer's scope.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // What a message's kind adds to its bubble (web/docs/message-kinds.md):
 // a place, a contact, a poll, a checklist, a call and the others, from
 // the message's detail; and the reactions, views, forwards, replies and

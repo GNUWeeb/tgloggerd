@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The stand-in's dummy data against the API description: every page it
 // serves, as each sample account sees it, must match its page schema in
 // webapi/openapi.yaml, and so must the chat, search and entity answers.

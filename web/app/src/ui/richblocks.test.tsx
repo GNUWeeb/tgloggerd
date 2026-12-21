@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The rich message block renderer: every block type of the stand-in's
 // sample draws, nothing goes through innerHTML, unsafe links stay text,

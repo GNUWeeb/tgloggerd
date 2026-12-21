@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // Live streams for signed-out viewers: only an exposed group's public
 // chat opens one, with that chat's topic alone, and a visitor's page

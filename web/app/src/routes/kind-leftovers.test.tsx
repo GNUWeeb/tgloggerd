@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The kinds' smaller gaps (docs/todo/msg-kind-leftovers.md): what a card
 // says when its detail is thin or missing, and the fields each card

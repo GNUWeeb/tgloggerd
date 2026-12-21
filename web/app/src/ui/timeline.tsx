@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A vertical change timeline, grouped by month on full history pages.
 import type { ComponentType, ReactNode } from 'react';
 import type { Viewer } from '../page.ts';

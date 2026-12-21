@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Animated (.tgs) stickers: gzipped Lottie JSON, drawn by lottie-web.
 // The player is imported on first use, so pages without such a
 // sticker never load it. It is the "light" build: SVG only, and no

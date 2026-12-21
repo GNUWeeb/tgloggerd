@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* App styles (design direction A, "Console") */
 .app {
 	--bg: #fafafa; --panel: #ffffff; --side: #f4f4f5; --border: #e4e4e7; --border-2: #d4d4d8;

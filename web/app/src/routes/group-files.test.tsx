@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // A group's Files tab: sub tabs for the kinds it has, each file drawn as
 // the files page draws it with its sender and both message links,

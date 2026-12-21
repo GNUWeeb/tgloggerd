@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A widget message: a bot's HTML page that Telegram draws in a box.
 // The archive never renders that HTML (decision
 // 2026-11-20-msg-widgets-html): a bot's page on the web's origin would

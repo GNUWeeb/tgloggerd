@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // A federation's own page: reached from its card, its groups page by
 // page and searched, its admins and members, and renaming and

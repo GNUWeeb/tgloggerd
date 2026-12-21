@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 import type { PageData } from './page.ts';
 
 // The page data is a JSON script (type="application/json"), read with

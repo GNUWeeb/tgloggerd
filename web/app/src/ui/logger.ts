@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The logging account: who sent a message the archive has no sender for.
 // A signed-in viewer reads it as "You"; a signed-out visitor of a public
 // chat is not that account, so sees its name.

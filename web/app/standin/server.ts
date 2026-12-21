@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Development stand-in for the Go service's page side: routes a path to
 // fixture page data, renders it with the app's render entry and serves
 // the document Go would assemble, plus /api/page/<path> for browser

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 import { BadgeCheck, Cake, CircleAlert, Gem, Megaphone, ScanSearch, ShieldAlert, Smile, Star, MessageCircle, Type, AtSign, Quote, Phone, Image, Languages, Hash, CalendarDays, Contact } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import Shell from '../ui/Shell.tsx';

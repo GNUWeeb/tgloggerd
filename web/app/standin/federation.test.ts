@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The stand-in's federation details, as the Go service answers them:
 // who sees one, its groups a page at a time, and who may change what.
 import { describe, expect, it } from 'vitest';

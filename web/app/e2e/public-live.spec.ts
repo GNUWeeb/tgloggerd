@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // An exposed group's public chat, read signed out, follows the chat's
 // live events through a signed-out stream.
 import { test, expect } from './fixtures.ts';

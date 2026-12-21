@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The role a file plays in its message on /files: a video's cover, a
 // link preview's picture, a game's photo and so on (the archive's
 // telegram_message_files, docs/design/message-types.md section 4.3, and

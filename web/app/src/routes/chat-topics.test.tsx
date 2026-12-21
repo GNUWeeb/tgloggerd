@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // A forum group's chat: its topics above the messages, each message's
 // topic while all are shown, and one topic at a time through ?topic=.

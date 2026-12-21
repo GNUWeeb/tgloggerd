@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The stand-in's MCP note edit, as the Go service answers it: the note
 // alone changes, clipped to 255, for viewers who may expose groups.
 import { describe, expect, it } from 'vitest';

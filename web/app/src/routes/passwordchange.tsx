@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The step an account that signed in with a temporary password must
 // take first (the spec's Gates): until it chooses its own password the
 // server answers every page with this route, at the URL asked for

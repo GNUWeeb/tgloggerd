@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The chat view's parity with the Drogon one: who a message was posted
 // as, forwards, signatures, replies, link previews, service messages,
