@@ -203,7 +203,7 @@ func run(log *slog.Logger, cfg *config.Config) error {
 	if cfg.LoginMaxPerAccount > 0 {
 		acctLimiter = auth.NewRateLimiter(cfg.LoginMaxPerAccount, cfg.LoginWindow)
 	}
-	handler := server.New(server.Deps{
+	handler, mcpSocket := server.NewHandlers(server.Deps{
 		Log:    log,
 		RO:     ro,
 		App:    app,
@@ -236,6 +236,7 @@ func run(log *slog.Logger, cfg *config.Config) error {
 			Threads:        cfg.MCPThreads,
 			AllowedOrigins: cfg.MCPAllowedOrigins,
 			LogRequests:    cfg.MCPLogRequests,
+			Socket:         cfg.MCPSocket,
 		},
 		MCPReads:     mcpReads,
 		SearchEngine: engine,
@@ -251,41 +252,101 @@ func run(log *slog.Logger, cfg *config.Config) error {
 	})
 
 	addr := net.JoinHostPort(cfg.ListenAddr, strconv.Itoa(int(cfg.ListenPort)))
-	srv := &http.Server{
-		Addr:              addr,
-		Handler:           handler,
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       2 * time.Minute,
-		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+	srv := newHTTPServer(log, handler)
+	srv.Addr = addr
+
+	// /mcp alone on a Unix socket too, when WEBAPI_MCP_SOCKET names
+	// one (server.ListenMCPSocket). It is bound before the TCP
+	// listener starts, so a socket that cannot be made stops the
+	// service at once.
+	var sock *mcpSocketServer
+	if cfg.MCPSocket != "" {
+		ln, err := server.ListenMCPSocket(cfg.MCPSocket, cfg.MCPSocketGroup)
+		if err != nil {
+			return fmt.Errorf("WEBAPI_MCP_SOCKET: %w", err)
+		}
+		sock = &mcpSocketServer{srv: newHTTPServer(log, mcpSocket), ln: ln, path: cfg.MCPSocket}
 	}
 
-	errc := make(chan error, 1)
-	go func() {
-		log.Info("listening", "addr", addr)
-		errc <- srv.ListenAndServe()
-	}()
-
-	select {
-	case err := <-errc:
-		// The listener failed (address in use, ...) before any signal.
+	if err := serve(ctx, log, srv, sock); err != nil {
 		return err
-	case <-ctx.Done():
 	}
-
-	log.Info("shutting down")
+	// The servers have stopped: no call can queue a record any more.
 	sctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	if err := srv.Shutdown(sctx); err != nil {
-		return err
-	}
-	if err := <-errc; !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
 	if err := mcpReads.Flush(sctx); err != nil {
 		log.Error("mcp read record", "err", err)
 	}
 	log.Info("stopped")
 	return nil
+}
+
+// newHTTPServer is a server of h with the service's timeouts.
+func newHTTPServer(log *slog.Logger, h http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+	}
+}
+
+// mcpSocketServer is /mcp's server on the Unix socket, with the
+// listener ListenMCPSocket bound.
+type mcpSocketServer struct {
+	srv  *http.Server
+	ln   net.Listener
+	path string
+}
+
+// serve runs tcp on its Addr and sock, when not nil, on its socket,
+// until ctx is done (SIGTERM) or one of them fails; then it shuts both
+// down within shutdownTimeout, side by side, as each Shutdown waits for
+// its own requests. Shutting the socket's server down closes its
+// listener, which removes the socket. The error is the failure, or the
+// first one of the shutdown; nil when both stopped cleanly.
+func serve(ctx context.Context, log *slog.Logger, tcp *http.Server, sock *mcpSocketServer) error {
+	servers := []*http.Server{tcp}
+	errc := make(chan error, 2)
+	go func() {
+		log.Info("listening", "addr", tcp.Addr)
+		errc <- tcp.ListenAndServe()
+	}()
+	if sock != nil {
+		servers = append(servers, sock.srv)
+		go func() {
+			log.Info("listening", "mcp_socket", sock.path)
+			errc <- sock.srv.Serve(sock.ln)
+		}()
+	}
+
+	var failed error
+	running := len(servers)
+	select {
+	case failed = <-errc:
+		// A listener failed (address in use, ...) before any signal.
+		running--
+	case <-ctx.Done():
+		log.Info("shutting down")
+	}
+
+	sctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	shut := make(chan error, len(servers))
+	for _, s := range servers {
+		go func() { shut <- s.Shutdown(sctx) }()
+	}
+	for range servers {
+		if err := <-shut; err != nil && failed == nil {
+			failed = err
+		}
+	}
+	for ; running > 0; running-- {
+		if err := <-errc; !errors.Is(err, http.ErrServerClosed) && failed == nil {
+			failed = err
+		}
+	}
+	return failed
 }
 
 // startSearchEngine returns the search engine for the searches, nil

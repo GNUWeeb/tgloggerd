@@ -1589,6 +1589,12 @@ and the MCP settings:
     MCP_LOG_REQUESTS             "1" logs the shape of /mcp requests
     MCP_READ_LOG_DAYS            days the MCP read record keeps a call,
                                  default 90; 0 keeps every call
+    WEBAPI_MCP_SOCKET            an absolute path at which /mcp, and
+                                 nothing else, is also served on a Unix
+                                 socket (MCP over a Unix socket); empty:
+                                 TCP only
+    WEBAPI_MCP_SOCKET_GROUP      the socket's numeric group id; empty
+                                 keeps its directory's
 
 and its own:
 
