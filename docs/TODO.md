@@ -119,7 +119,6 @@ The web backend moved from Drogon to Go:
 Accounts, roles and federations:
 [design/web-accounts.md](design/web-accounts.md).
 
-- [`drogon-retire`](todo/drogon-retire.md): Decide where the web docs live now that Drogon is gone.
 
 ## MCP
 
