@@ -442,22 +442,6 @@ describe('the mcp token scope form', () => {
 	});
 });
 
-// Until the Go service serves /mcp, production reads every exposed
-// group whatever a token's scope says; the page says so.
-describe('mcp token scope notice', () => {
-	const NOTICE = /Scopes take effect once MCP is served by the new web service; until then every token reads all exposed groups\./;
-	beforeEach(() => setup());
-
-	it('is shown above the token list and in the scope editor', () => {
-		fakeApi('superadmin');
-		renderPage('/mcp-admin/tokens');
-		expect(screen.getAllByText(NOTICE)).toHaveLength(1);
-		fireEvent.click(screen.getByRole('button', { name: /Mint a token/ }));
-		const dlg = screen.getByRole('dialog');
-		expect(within(dlg).getByText(NOTICE)).toBeTruthy();
-	});
-});
-
 // Why an entry is inactive comes from the server (inactive_reason),
 // one hover text per reason.
 describe('mcp token scope: why an entry is inactive', () => {

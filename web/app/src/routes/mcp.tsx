@@ -14,7 +14,7 @@ import { ago, compact, fmt } from '../format.ts';
 import type { PageData } from '../page.ts';
 import type { GroupSummary } from '../types.ts';
 import type { RouteDef } from './index.tsx';
-import { ScopeEditor, ScopeNotice, ScopeSummary, blockedPrivate, sameScope, scopeRefs, type ScopeEntry } from './mcp-scope.tsx';
+import { ScopeEditor, ScopeSummary, blockedPrivate, sameScope, scopeRefs, type ScopeEntry } from './mcp-scope.tsx';
 import { NO_POLICY, PolicyEditor, PolicySummary, isNoPolicy, samePolicy, type Policy } from './mcp-policy.tsx';
 import type { S } from '../api/schema.ts';
 
@@ -228,7 +228,6 @@ function McpTokens({ page }: { page: PageData<McpTokensProps> }) {
 					<Btn ghost onClick={() => setMinted(null)}>Done</Btn>
 				</div>
 			)}
-			<ScopeNotice />
 			<div className="a-card a-tablecard">
 				<div className="a-tablescroll">
 					<table className="a-table">

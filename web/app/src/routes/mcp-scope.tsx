@@ -3,7 +3,7 @@
 // group (decisions/2026-11-20-mcp-token-scope.md). The list's summary
 // and the form's editor.
 import { useState } from 'react';
-import { Info, Lock, Network, Plus, TriangleAlert, Users, X } from 'lucide-react';
+import { Lock, Network, Plus, TriangleAlert, Users, X } from 'lucide-react';
 import { Btn } from '../ui/primitives.tsx';
 import { Field, MultiPicker, NO_FILL, type PickItem } from '../ui/forms.tsx';
 import type { S } from '../api/schema.ts';
@@ -29,17 +29,6 @@ const KINDS: Record<ScopeKind, { icon: typeof Lock; label: string }> = {
 const hiddenFromViewer = (e: ScopeEntry) => e.inactive_reason === 'hidden_from_viewer';
 const nameOf = (e: ScopeEntry) => e.name || (hiddenFromViewer(e) ? (e.kind === 'federation' ? 'A federation hidden from you' : 'A group hidden from you')
 	: e.kind === 'federation' ? 'Deleted federation' : e.kind === 'group' ? `Group ${e.id}` : `User ${e.id}`);
-
-// Production's /mcp is still served by the old web service, which
-// ignores token scopes; only the Go service applies them, once it
-// serves /mcp. Until then the page says so. After the switch, set this
-// to false, or remove it with ScopeNotice and its two uses.
-export const SCOPES_PENDING = true;
-
-export function ScopeNotice() {
-	if (!SCOPES_PENDING) return null;
-	return <p className="a-tokscope-pending" role="note"><Info size={14} aria-hidden="true" />Scopes take effect once MCP is served by the new web service; until then every token reads all exposed groups.</p>;
-}
 
 // Why an inactive entry reads nothing, as the server says it
 // (McpScopeInactiveReason).
@@ -140,7 +129,6 @@ export function ScopeEditor({ value, onChange, options, owner }: { value: ScopeE
 	const addPrivate = () => { if (id && !uidErr) { add({ kind: 'private', id, name: '', active: true, inactive_reason: null }); setUid(''); } };
 	return (
 		<div className="a-tokscope-edit">
-			<ScopeNotice />
 			<div className="a-field" role="group" aria-label="Scope">
 				<span className="a-field-label">Scope</span>
 				{value.length
