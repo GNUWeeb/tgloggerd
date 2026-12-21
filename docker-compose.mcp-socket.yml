@@ -1,0 +1,30 @@
+# /mcp on a Unix socket, for a reader under another Docker daemon on the
+# same host (webapi/README "MCP over a Unix socket"). Optional: without
+# this file nothing changes. With it, the webapi service also serves /mcp,
+# and nothing else, on mcp.sock in a host directory the operator creates
+# and shares with the reader:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.mcp-socket.yml \
+#       up -d webapi
+#
+# or, so that every docker compose command uses it, in .env:
+#
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.mcp-socket.yml
+#
+# TG_MCP_SOCKET_DIR (.env) is that directory: owned by TG_UID, the uid the
+# service runs as, so it can make the socket there; its group the one
+# shared with the reader; mode 2750, so the socket takes that group (the
+# set-group-ID bit) and nobody else can reach it. The service makes the
+# socket 0660, replaces one left behind at start, and removes it at stop.
+# create_host_path is off, as for discordd's sessions: a missing directory
+# is an error, not a new one owned by root with the wrong group.
+services:
+  webapi:
+    environment:
+      WEBAPI_MCP_SOCKET: /run/tgloggerd-mcp/mcp.sock
+    volumes:
+      - type: bind
+        source: ${TG_MCP_SOCKET_DIR:?set TG_MCP_SOCKET_DIR in .env to the socket's host directory}
+        target: /run/tgloggerd-mcp
+        bind:
+          create_host_path: false
