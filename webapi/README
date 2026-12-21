@@ -1182,7 +1182,8 @@ over HTTP is a few lines of the standard library.
     known difference is the text of a JSON parse error, which quotes
     each JSON parser's own message; testdata/mcp/overrides.json holds
     the answers given otherwise on purpose, each with why (tools/list
-    since the message rows' sender_is_bot was added).
+    since the message rows' sender_is_bot and telegram_list_groups'
+    include_last_message_date were added).
   - The word lists of telegram_popular_words are the Drogon web's
     (stopwords.go, generated from its Stopwords.hpp, keeps that file's
     MIT attribution; noisewords.go is its NoiseWords.hpp plus one

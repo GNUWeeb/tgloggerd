@@ -275,6 +275,7 @@ func (t *telegram) histList(ctx context.Context, out map[string]any, key, stmt, 
 
 func (t *telegram) listGroups(ctx context.Context, args map[string]any) (any, error) {
 	limit := clampLimit(args)
+	fresh, _ := boolArg(args, "include_last_message_date")
 	rd, err := t.readable(ctx)
 	if err != nil {
 		return nil, err
@@ -303,6 +304,17 @@ func (t *telegram) listGroups(ctx context.Context, args map[string]any) (any, er
 			"type":          r.str("type"),
 			"username":      r.str("username"),
 			"message_count": r.i64("msg_count"),
+		}
+		// The freshness value, only when asked, so every other answer
+		// stays as it was: telegram_get_group's last_message_date.
+		if fresh {
+			d, err := t.spanEnd(ctx, strconv.FormatInt(r.i64("id"), 10), true)
+			if err != nil {
+				return nil, err
+			}
+			if d != 0 {
+				j["last_message_date"] = d
+			}
 		}
 		if d := r.str("description"); d != "" {
 			j["description"] = d
@@ -346,8 +358,17 @@ func (t *telegram) listGroupsTool() Tool {
 			"not listed -- including every private group and every " +
 			"direct message -- are invisible and cannot be reached " +
 			"by any filter.",
-		InputSchema: objectSchema(map[string]any{"limit": propLimit("")}),
-		Handler:     t.listGroups,
+		InputSchema: objectSchema(map[string]any{
+			"limit": propLimit(""),
+			"include_last_message_date": map[string]any{
+				"type": "boolean",
+				"description": "Default false. Set true to add each group's " +
+					"last_message_date: the unix date of its newest stored " +
+					"message, absent when it has none -- when the archive of " +
+					"the group last grew.",
+			},
+		}),
+		Handler: t.listGroups,
 	}
 }
 
@@ -505,27 +526,17 @@ func (t *telegram) getGroupOne(ctx context.Context, gid int64, rd readable) (map
 		out["distinct_senders"] = sr[0].i64("n")
 	}
 
-	// The span from the two ends of (chat_id, message_id), not an
-	// aggregate over date, which no index serves. A token that does not
-	// see deleted messages gets the span of the live ones (liveCond).
-	live := liveCond(ctx)
-	for end := 0; end < 2; end++ {
-		dir, key := "ASC", "first_message_date"
-		if end == 1 {
-			dir, key = "DESC", "last_message_date"
+	for _, last := range []bool{false, true} {
+		key := "first_message_date"
+		if last {
+			key = "last_message_date"
 		}
-		dr, err := execTool(ctx, t.db,
-			"SELECT m.date FROM "+
-				"telegram_group_messages m "+
-				"WHERE m.chat_id = ?"+live+" "+
-				"ORDER BY m.message_id "+dir+" LIMIT 1",
-			[]any{bind}, queryFailed)
+		d, err := t.spanEnd(ctx, bind, last)
 		if err != nil {
 			return nil, err
 		}
-		// date 0 is a real stored value for some rows, not a bound.
-		if len(dr) > 0 && dr[0].i64("date") != 0 {
-			out[key] = dr[0].i64("date")
+		if d != 0 {
+			out[key] = d
 		}
 	}
 
@@ -540,6 +551,31 @@ func (t *telegram) getGroupOne(ctx context.Context, gid int64, rd readable) (map
 		out["admin_count"] = ar[0].i64("n")
 	}
 	return out, nil
+}
+
+// spanEnd is the date of group bind's first message, or its last one,
+// by message id; 0 for none. It is an end of (chat_id, message_id),
+// walked from that end and stopped at the first row, not an aggregate
+// over date. A token that does not see deleted messages gets the live
+// ones' (liveCond). The chat id is bound as a constant: as a column of
+// an outer statement MySQL reads and sorts every message of the group
+// instead. date 0 is a real stored value for some rows, not a bound,
+// so it reads as none.
+func (t *telegram) spanEnd(ctx context.Context, bind string, last bool) (int64, error) {
+	dir := "ASC"
+	if last {
+		dir = "DESC"
+	}
+	dr, err := execTool(ctx, t.db,
+		"SELECT m.date FROM "+
+			"telegram_group_messages m "+
+			"WHERE m.chat_id = ?"+liveCond(ctx)+" "+
+			"ORDER BY m.message_id "+dir+" LIMIT 1",
+		[]any{bind}, queryFailed)
+	if err != nil || len(dr) == 0 {
+		return 0, err
+	}
+	return dr[0].i64("date"), nil
 }
 
 func (t *telegram) getGroupTool() Tool {

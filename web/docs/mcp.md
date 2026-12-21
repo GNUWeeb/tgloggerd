@@ -155,7 +155,8 @@ such as a bot that answers in a chat. Its three settings are independent:
   `telegram_get_messages` is in `missing_ids` and `telegram_get_message_history`
   answers as for an unknown id; popular words, the senders' leaderboard and
   `telegram_count_user_messages` do not count them, and `telegram_get_group`'s first
-  and last message dates are the live messages'. The stored counters
+  and last message dates and `telegram_list_groups`' `last_message_date` are the live
+  messages'. The stored counters
   (`message_count` of groups and users, `messages_total`, `distinct_senders`) still
   count them.
 
@@ -373,7 +374,7 @@ channel post. `compact` drops it when `false`.
 
 | Tool | Notes |
 |---|---|
-| `telegram_list_groups` | Start here — the others take a `group_id`, and only these are queryable. |
+| `telegram_list_groups` | Start here — the others take a `group_id`, and only these are queryable. `include_last_message_date: true` adds each group's `last_message_date`. |
 | `telegram_list_recent_messages` | Newest first, optionally one group. |
 | `telegram_search_messages` | Full filter tree. `include_total` is off by default. |
 | `telegram_get_users` | By `user_id`, `username`, `phone_number` or name. Requires a filter. |
@@ -387,6 +388,12 @@ channel post. `compact` drops it when `false`.
 | `telegram_get_message_history` | ONE message's earlier versions and its deletion record. `format: "diff"` for unified diffs. |
 | `telegram_get_messages` | **Batch.** Up to 100 messages of a group by id; `include_history` inlines every revision. |
 | `telegram_popular_words` | A group's most-used words, noise filtered. Defaults to the last 30 days. |
+
+`last_message_date`, in `telegram_list_groups` when asked and always in
+`telegram_get_group`, is the unix `date` of the group's newest stored message (the one
+with the highest message id), so it says when the group's archive last grew. It is
+absent for a group without messages. Each is one indexed lookup per group, the newest
+end of `(chat_id, message_id)`. Under hide deleted it is the newest live message's.
 
 A user's `first_name`, `last_name` and a message's `sender_name` are `''`
 where the stored name may be the logging account's address-book label

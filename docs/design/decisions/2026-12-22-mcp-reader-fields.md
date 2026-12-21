@@ -23,3 +23,37 @@ needs from the message rows and the group list.
   `fields` description of the message tools; `tools/list` therefore
   changed for every token (captured answer: `tools-list` in
   `testdata/mcp/overrides.json`). No `tools/call` answer changed.
+
+## How fresh a group's archive is
+
+- `telegram_list_groups` takes `include_last_message_date` (a boolean,
+  default false). When it is true each group carries
+  `last_message_date`: the unix `date` of the group's newest stored
+  message, absent when the group has none (or only messages stored
+  with date 0, which is a stored value, not a time). Without it the
+  answer and its statement are as before.
+- It is `telegram_get_group`'s `last_message_date`, computed by the
+  same code (`spanEnd`): the date of the message with the highest
+  message id, one reverse walk of `uq_group_messages_chat_msg`
+  `(chat_id, message_id)` stopped at its first row. Message ids grow
+  as messages arrive, so this is when the group's archive last grew.
+  A token narrowed to the search and the group list cannot call
+  `telegram_get_group`, hence the parameter.
+- One statement per group listed, the chat id bound as a constant. A
+  correlated subquery in the list's own statement was tried and
+  rejected: with the chat id taken from the outer row MySQL read every
+  message of the group through the index and sorted them (measured:
+  30,008 rows read per group on a synthetic 60,000-row table, against
+  1 row with the constant). Ordering by `date` instead of the message
+  id picked the archive-wide `(date)` index, a walk across every group.
+- Hide deleted: the value counts only live messages (`liveCond`, the
+  gate's condition), as `telegram_get_group`'s first and last message
+  dates already do (2026-12-21-mcp-token-policy.md, "What hide deleted
+  does not change"). Deleted messages do not exist for such a token;
+  a date newer than any message it can read would send the reader
+  looking for one it cannot get. The walk then stops at the newest live
+  row, so it reads as many rows as there are deleted messages after
+  it. The stored counters (`message_count`) still count deleted
+  messages, as before.
+- Private chats in `private_chats` get no date: the item is about
+  groups, and only `private.go` may name their table.
