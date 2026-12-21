@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Dummy messages of every kind the logger stores since daemon migration
 -- 000034 (docs/design/message-types.md section 4.2.2), for the chat's
 -- message detail, service refs, interaction and topics. Loaded after

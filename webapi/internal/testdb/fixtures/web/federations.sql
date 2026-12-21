@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Dummy federations, invented for tests: two federations besides
 -- Default over the groups of the logger's "sample" fixture, with
 -- admins and members spread over them. Loads on its own (without the

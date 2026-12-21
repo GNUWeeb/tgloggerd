@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Dummy Discord bots for the forwarding tests, loaded after "sample" and
 -- "forwarding" (whose Telegram bots and routes it uses). Invented: the
 -- tokens are made up, shaped like Discord's, and open nothing.

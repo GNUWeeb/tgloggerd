@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Edits the server hid (edit_hide), over the "sample" fixture: TDLib
 -- reports them with edit_date 0, which the daemon keeps, recording the
 -- content each one replaced as a version stamped 0. Group message 2

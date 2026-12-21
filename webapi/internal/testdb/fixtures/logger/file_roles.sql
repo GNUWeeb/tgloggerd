@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Dummy files that play a role in a message beside its own file (the
 -- files list's role tests), loaded after "sample" (its users are the
 -- senders and peers). Invented; nothing here comes from a real archive.

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Dummy chats for the chat view's media and details (the parity tests
 -- of the chat and message pages), loaded after "sample" (its users are
 -- the senders). Invented; nothing here comes from a real archive.

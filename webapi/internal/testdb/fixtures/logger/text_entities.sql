@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Dummy messages with Telegram text entities (formatting), for the
 -- TextEntity fields of the chat, the message page, edits, polls and
 -- checklists. Loaded after "sample", whose users are the senders and the

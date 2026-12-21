@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Dummy photo history for the user and group pages' photo carousel
 -- (GET /api/users/{id}/photos, /api/groups/{id}/photos), loaded after
 -- "sample". Invented for tests.

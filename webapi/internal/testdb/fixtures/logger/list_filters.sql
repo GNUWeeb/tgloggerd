@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Message kinds for the message lists' filters, loaded after "sample":
 -- a members-added service row, a poll, a location and a photo in the
 -- group of sample's messages 9 - 11. Invented, like "sample".

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Dummy ownership records (web migration 000008), loaded after
 -- "accounts" and "admin" (their accounts and MCP tokens are referred
 -- to). Invented.

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Dummy forwarding configurations for the administration tests, loaded
 -- after "sample" (its users and groups are referred to). Invented: the
 -- webhook URLs and bot tokens are made up and open nothing.

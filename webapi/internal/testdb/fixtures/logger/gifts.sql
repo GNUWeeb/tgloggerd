@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Gift service messages and a giveaway with their stickers
 -- (docs/design/message-types.md sections 3.5, 4.2.3 and 4.3), for
 -- ServiceInfo.detail of kind gift and theme and GiveawayDetail.sticker.

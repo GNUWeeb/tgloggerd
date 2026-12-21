@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Stories with posters that have a public username, for the story
 -- detail's username, loaded after "sample". Invented, like "sample".
 --

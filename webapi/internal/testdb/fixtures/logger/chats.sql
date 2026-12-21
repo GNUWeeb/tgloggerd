@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Dummy chats for the chat API's tests, loaded after "sample" (its
 -- users and groups are referred to). Invented; nothing here comes from
 -- a real archive.

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Dummy data for the MCP endpoint's tests (internal/mcp, and
 -- internal/server/mcp_test.go): two groups exposed through MCP and two
 -- that are not, each with messages, so a test can check that nothing

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Dummy videos for the pictures they show before they play (the video
 -- stills tests), loaded after "sample" (its users are the senders).
 -- Invented; nothing here comes from a real archive.
