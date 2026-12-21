@@ -280,8 +280,11 @@ expect "$rc" 0 "grants round 3: up" "$out"
 	fail "the grants run touched the web's schema_migrations"
 sql -e "SHOW GRANTS FOR 'web_ro'@'%'" | grep -q 'fresh_tg`.`telegram_discord_webhooks' ||
 	fail "web_ro did not get its grants"
-sql -e "SHOW GRANTS FOR 'web_ro'@'%'" | grep -qE 'UPDATE \(`note`\).* ON `fresh_tg`\.`telegram_public_groups`' ||
-	fail "web_ro did not get its column grant"
+for c in note mcp_readable web_public; do
+	sql -e "SHOW GRANTS FOR 'web_ro'@'%'" |
+		grep -qE "UPDATE \\([^)]*\`$c\`[^)]*\\).* ON \`fresh_tg\`\\.\`telegram_public_groups\`" ||
+		fail "web_ro did not get its column grant on $c"
+done
 pass "grants refused (1142) without GRANT OPTION; with it applied three times as the logger, web's own version table untouched"
 
 echo "== d. dirty database"

@@ -29,9 +29,11 @@ GRANT INSERT, UPDATE, DELETE ON `@TG_DB_NAME@`.discord_bots TO '@WEB_DB_RO_USER@
 
 -- The MCP exposure allowlist, managed from the admin UI. Rows are added and
 -- removed; this table decides what leaves the archive, so a narrower grant is
--- worth the pedantry. The one UPDATE is on the note, the reason written down
--- for exposing a group, which the admin UI rewords in place: granted on that
--- column alone, it can neither move an exposure to another group nor change
--- who exposed it or when.
+-- worth the pedantry. UPDATE is on three columns: the note, the reason written
+-- down for exposing a group, which the admin UI rewords in place, and the two
+-- properties of an exposed group (migration 000055), readable over MCP and
+-- public on the web, which it turns on and off. Granted on those columns
+-- alone, it can neither move an exposure to another group nor change who
+-- exposed it or when.
 GRANT INSERT, DELETE ON `@TG_DB_NAME@`.telegram_public_groups TO '@WEB_DB_RO_USER@'@'@DB_CLIENT_HOST@';
-GRANT UPDATE (note) ON `@TG_DB_NAME@`.telegram_public_groups TO '@WEB_DB_RO_USER@'@'@DB_CLIENT_HOST@';
+GRANT UPDATE (note, mcp_readable, web_public) ON `@TG_DB_NAME@`.telegram_public_groups TO '@WEB_DB_RO_USER@'@'@DB_CLIENT_HOST@';
