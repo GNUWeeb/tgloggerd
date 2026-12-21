@@ -217,7 +217,7 @@ func (s *Server) handle(ctx context.Context, m any) (any, bool) {
 		result = map[string]any{}
 	case "tools/list":
 		// No pagination: the tool set is small and fixed.
-		result = map[string]any{"tools": s.listTools()}
+		result = map[string]any{"tools": s.listTools(ctx)}
 	case "tools/call":
 		result, err = s.callTool(ctx, params)
 	default:
@@ -257,9 +257,15 @@ func (s *Server) initializeResult(params map[string]any) map[string]any {
 	return r
 }
 
-func (s *Server) listTools() []any {
+// listTools is the tools the token's policy allows (policy.go), every
+// tool for a token without an allowlist.
+func (s *Server) listTools(ctx context.Context) []any {
+	pol := policyOf(ctx)
 	out := make([]any, 0, len(s.names))
 	for _, n := range s.names {
+		if !pol.allowsTool(n) {
+			continue
+		}
 		t := s.tools[n]
 		j := map[string]any{"name": t.Name}
 		if t.Title != "" {
@@ -296,8 +302,11 @@ func (s *Server) callTool(ctx context.Context, params map[string]any) (res any, 
 	if !ok {
 		return nil, &RPCError{InvalidParams, `tools/call requires a string "name"`}
 	}
+	// A tool the token's policy does not allow does not exist for it:
+	// the same answer as an unknown tool, before anything else is
+	// looked at, and the read record keeps it as one.
 	t := s.tools[name]
-	if t == nil {
+	if t == nil || !policyOf(ctx).allowsTool(name) {
 		return nil, &RPCError{InvalidParams, "Unknown tool: " + name}
 	}
 	args := map[string]any{}

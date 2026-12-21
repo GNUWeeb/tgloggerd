@@ -1152,9 +1152,12 @@ over HTTP is a few lines of the standard library.
     malformed, unknown, revoked or a disabled account's: 401 with a
     JSON-RPC error and no WWW-Authenticate header (web/docs/mcp.md says
     why). A use stamps last_used_at. The route takes no session and no
-    CSRF token, and the token's account and its role do not limit the
-    tools: what they read is decided by the exposure list alone, as in
-    the Drogon web.
+    CSRF token. What a token reads is the exposure list narrowed by its
+    scope and its owner's web view (internal/mcp/scope.go); what it may
+    do with it, its policy (web migration 000022: the tools it may call,
+    no file URLs, no deleted messages; internal/mcp/policy.go), is read
+    with the token on every request. A token without a policy answers
+    as in the Drogon web.
   - Exposure: the tools read only the groups on the curated list
     telegram_public_groups that are readable over MCP (mcp_readable,
     migration 000055; whether a group is public on the web, web_public,

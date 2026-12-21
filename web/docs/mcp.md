@@ -130,6 +130,41 @@ answer a private chat's id as any unreadable id. `telegram_list_groups` adds
 `private_chats` (`chat_id`, `name`, `username`) and a `private_chats_note` saying how to
 read them, only for a token that has any, so every other answer stays as it was.
 
+### Token policy (Go service)
+
+A token may also carry a **policy**
+([decision](../../docs/design/decisions/2026-12-21-mcp-token-policy.md),
+web migration 000022), for a token given to a program that cannot be fully trusted,
+such as a bot that answers in a chat. Its three settings are independent:
+
+- **Tools** (`allowed_tools`): the tools it may call; none for every tool. Any other
+  tool does not exist for it: `tools/list` lists only the allowed ones, and a call of
+  another answers exactly as an unknown tool (`-32602`, `Unknown tool: <name>`),
+  whatever its arguments, and is recorded as one (`rpc_error`). An allowlist naming no
+  current tool allows nothing.
+- **No file URLs** (`no_file_urls`): no answer carries a fetchable URL: not `url` of
+  `media` (messages, earlier versions, a message's history), not the link preview's
+  `url`, `display_url` or `image.url`, not `photo_url` (`telegram_list_groups`,
+  `telegram_get_group`), `profile_photo_url` (`telegram_get_user`) or the photo
+  histories' `url`. File ids, type, size, file name, extension and `stored` stay, and
+  so does the message text, URLs written in it included.
+- **Hide deleted** (`hide_deleted`): deleted messages do not exist for it. The gate
+  leaves them out of every message tool whatever the filter says (`deleted = true`,
+  `deleted_at`, `order_by: "deleted_at"` find nothing); their edit history, link
+  preview and deletion details are not reachable, an id asked for by
+  `telegram_get_messages` is in `missing_ids` and `telegram_get_message_history`
+  answers as for an unknown id; popular words, the senders' leaderboard and
+  `telegram_count_user_messages` do not count them, and `telegram_get_group`'s first
+  and last message dates are the live messages'. The stored counters
+  (`message_count` of groups and users, `messages_total`, `distinct_senders`) still
+  count them.
+
+The defaults are a token's behaviour before the policy, so a token without one answers
+byte for byte as before. The policy is read with the token on every request. Each part
+is enforced in one place: the allowlist in `Server` (`protocol.go`), the URLs in
+`telegram.fileURL` and the row emitter (`messageRow`), deleted messages in the gate
+(`liveCond`, `gate.go`).
+
 ## Authentication
 
 `Authorization: Bearer tgmcp_<64 hex>`, minted at `/mcp-admin/tokens`.

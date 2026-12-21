@@ -220,7 +220,8 @@ func (s *Server) postMCP(w http.ResponseWriter, r *http.Request) {
 	}
 	var rec mcp.CallRecord
 	start := time.Now()
-	reply, ok := s.mcp.HandleRaw(mcp.WithCallRecord(mcp.WithReach(r.Context(), reach), &rec), body)
+	ctx := mcp.WithPolicy(mcp.WithReach(r.Context(), reach), owner.Policy)
+	reply, ok := s.mcp.HandleRaw(mcp.WithCallRecord(ctx, &rec), body)
 	<-s.mcpSlots
 	if rec.Called {
 		s.mcpReads.add(webdb.MCPRead{CalledAt: start, TokenID: owner.TokenID, OwnerID: owner.OwnerID,

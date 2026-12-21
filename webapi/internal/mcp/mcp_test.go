@@ -434,6 +434,30 @@ func TestNoPrivateMessages(t *testing.T) {
 	}
 }
 
+// Every file link goes through telegram.fileURL, which applies the
+// token's policy (policy.go): nothing else calls the link maker, and
+// the policy's URL check is made in fileURL and messageRow only.
+func TestFileLinksThroughPolicy(t *testing.T) {
+	t.Parallel()
+	files, _ := filepath.Glob("*.go")
+	calls := map[string]int{}
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls["fileLink("] += strings.Count(string(b), "t.fileLink(")
+		calls["urlsAllowed("] += strings.Count(string(b), "urlsAllowed(ctx)")
+	}
+	if calls["fileLink("] != 1 || calls["urlsAllowed("] != 2 {
+		t.Errorf("t.fileLink( called %d times, urlsAllowed(ctx) %d; want 1 (fileURL) and 2 "+
+			"(fileURL, messageRow's link preview)", calls["fileLink("], calls["urlsAllowed("])
+	}
+}
+
 // What a scope lets through, before the exposure list: everything when
 // not narrowed; when narrowed the groups named and, with Default, the
 // groups in no other federation.
