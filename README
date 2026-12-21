@@ -112,6 +112,13 @@ everything in one `.env` splits it once with `scripts/split-env.py`.
 Changes a running deployment needs to know about when it upgrades,
 newest first.
 
+- Web migration 000022 adds a policy to each MCP token
+  (web_mcp_tokens: allowed_tools, no_file_urls, hide_deleted), whose
+  defaults keep every token answering as before. The webapi service
+  applies it when it starts; there is no step by hand. Rolling it back
+  drops the policies, so every token may again call every tool and see
+  file URLs and deleted messages: revoke a token whose policy matters
+  before a rollback.
 - Migration 000055 splits each exposed group (telegram_public_groups)
   into "readable over MCP" (mcp_readable) and "public on the web"
   (web_public), both on for every group exposed today, so nothing

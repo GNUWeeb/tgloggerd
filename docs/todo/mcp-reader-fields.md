@@ -23,7 +23,7 @@ call says how fresh a group's archive is.
 
 ## Depends on
 
-- mcp-token-policy
+Nothing.
 
 ## Done when
 

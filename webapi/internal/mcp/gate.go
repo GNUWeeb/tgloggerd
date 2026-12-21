@@ -39,6 +39,15 @@ import (
 //     users its owner sees on the web (Reach.userCond, scope.go): an
 //     admin sees every user, a member those of its granted groups.
 //
+// A token whose policy hides deleted messages (policy.go) is given a
+// gate that also holds liveCond, "m.deleted_at IS NULL", so no message
+// tool reads a deleted row whatever its filter says; the fan-out of
+// recent messages, which runs a statement per group of its own, adds
+// gate.live. A message's edit history and link preview are read only
+// for rows the gate let through. The group tools' aggregates
+// (message_count, distinct_senders) count every stored row; get_group's
+// first and last message dates add liveCond.
+//
 // Direct messages are out of reach but through the scope: only
 // private.go names their table, which a grep for its name checks
 // (mcp_test.go).
@@ -51,8 +60,9 @@ import (
 // list compiles to 1=0, which matches nothing.
 
 type gate struct {
-	sql     string // " AND m.chat_id IN (?,?)" or " AND 1=0"
-	binds   []any
+	sql     string     // " AND m.chat_id IN (?,?)" or " AND 1=0", and live
+	binds   []any      // the chat ids, int64, in the order of sql
+	live    string     // liveCond: what sql adds to the chat ids, if anything
 	nothing bool       // nothing readable: the statement can be skipped
 	src     *msgSource // the table to read: the groups', or a private chat's
 }
@@ -120,10 +130,12 @@ func (t *telegram) chatGate(ctx context.Context, want int64, named bool) (gate, 
 	if err != nil {
 		return gate{}, err
 	}
+	live := liveCond(ctx)
 	groups := rd.groups
 	if named {
 		if rd.hasPrivate(want) {
-			return gate{sql: " AND m.chat_id IN (?)", binds: []any{want}, src: t.privateSource()}, nil
+			return gate{sql: " AND m.chat_id IN (?)" + live, binds: []any{want}, live: live,
+				src: t.privateSource()}, nil
 		}
 		groups = nil
 		if rd.hasGroup(want) {
@@ -133,9 +145,21 @@ func (t *telegram) chatGate(ctx context.Context, want int64, named bool) (gate, 
 	if len(groups) == 0 {
 		return gate{sql: " AND 1=0", nothing: true, src: groupSource}, nil
 	}
-	g := gate{sql: " AND m.chat_id IN (" + strings.Repeat("?,", len(groups)-1) + "?)", src: groupSource}
+	g := gate{sql: " AND m.chat_id IN (" + strings.Repeat("?,", len(groups)-1) + "?)" + live,
+		live: live, src: groupSource}
 	for _, id := range groups {
 		g.binds = append(g.binds, id)
 	}
 	return g, nil
+}
+
+// liveCond is the condition, over the message table aliased m, that
+// keeps deleted messages from a token whose policy hides them
+// (policy.go): " AND m.deleted_at IS NULL", or "" for every other
+// token, whose statements stay as they were.
+func liveCond(ctx context.Context) string {
+	if policyOf(ctx).HideDeleted {
+		return " AND m.deleted_at IS NULL"
+	}
+	return ""
 }

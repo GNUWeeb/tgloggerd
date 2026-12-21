@@ -857,9 +857,10 @@ export function load(url: string, persona: Persona): Loaded {
 		if (path === '/mcp-admin/tokens') {
 			const tokens = mcpMine(s).sort((a, b) => b.id - a.id);
 			return { route: 'mcp_tokens', status: 200, props: {
-				tokens: tokens.map((t) => ({ id: t.id, name: t.name, owner: mcpPerson(t.owner), minted_by: mcpPerson(t.minted_by), created: iso(t.created), last_used: t.last_used ? iso(t.last_used) : null, revoked: t.revoked ? iso(t.revoked) : null, scope: mcpScopeOf(t, s) })),
+				tokens: tokens.map((t) => ({ id: t.id, name: t.name, owner: mcpPerson(t.owner), minted_by: mcpPerson(t.minted_by), created: iso(t.created), last_used: t.last_used ? iso(t.last_used) : null, revoked: t.revoked ? iso(t.revoked) : null, scope: mcpScopeOf(t, s), policy: mcpPolicyOf(t.id) })),
 				owners: mcpOwners(s).map((a) => mcpPerson(a.id)),
 				scope_options: mcpScopeOptions(s),
+				tool_options: MCP_TOOLS,
 				can_transfer: s.role === 'superadmin',
 			} };
 		}
@@ -1229,6 +1230,27 @@ function managesMcp(s, owner: number) {
 // accounts that may hold tokens and that it manages, by username.
 const mcpOwners = (s) => accounts.filter((a) => a.active && (a.role !== 'member' || a.abilities.includes('mcp_tokens')) && managesMcp(s, a.id)).sort((a, b) => a.username.localeCompare(b.username));
 const mcpMine = (s) => mcpToks.filter((t) => managesMcp(s, t.owner));
+// The tools of /mcp, in the order of tools/list, and each token's
+// policy (decisions/2026-12-21-mcp-token-policy.md); the research
+// agent's reads one chat's history only, as a bot answering in it would.
+const MCP_TOOLS = ['telegram_count_user_messages', 'telegram_get_group', 'telegram_get_group_history',
+	'telegram_get_message_history', 'telegram_get_messages', 'telegram_get_user', 'telegram_get_user_history',
+	'telegram_get_users', 'telegram_list_group_admins', 'telegram_list_group_senders', 'telegram_list_groups',
+	'telegram_list_recent_messages', 'telegram_popular_words', 'telegram_search_messages'];
+type McpPolicy = { tools: string[]; no_file_urls: boolean; hide_deleted: boolean };
+const MCP_POLICIES: Record<number, McpPolicy> = {
+	2: { tools: ['telegram_list_groups', 'telegram_search_messages'], no_file_urls: true, hide_deleted: true },
+};
+const mcpPolicyOf = (id: number): McpPolicy => MCP_POLICIES[id] ?? { tools: [], no_file_urls: false, hide_deleted: false };
+// A policy from a body, as Go checks it: a tool /mcp does not have is
+// 400; each tool once, in the order of tools/list.
+function checkMcpPolicy(p): [number, unknown] {
+	if (p === undefined || p === null) return [200, mcpPolicyOf(0)];
+	const tools: unknown[] = Array.isArray(p.tools) ? p.tools : [];
+	const bad = tools.find((t) => !MCP_TOOLS.includes(String(t)));
+	if (bad !== undefined) return [400, { error: 'bad_request', message: `${String(bad)} is not a tool of the MCP endpoint; a token's policy allows tools by their names in tools/list.` }];
+	return [200, { tools: MCP_TOOLS.filter((t) => tools.includes(t)), no_file_urls: !!p.no_file_urls, hide_deleted: !!p.hide_deleted }];
+}
 
 // Each token's scope (McpScopeEntry): federations, groups and, given by
 // a superadmin, private chats. None reads every exposed group. An entry
@@ -1702,9 +1724,12 @@ export function adminApi(method: string, p: string, body, persona: Persona): [nu
 			if (!mcpOwners(s).some((a) => a.id === owner)) return [400, { error: 'bad_request', message: 'This account cannot own a token you mint.', field: 'owner_id' }];
 			const [st, scope] = checkMcpScope(s, body.scope ?? [], owner);
 			if (st !== 200) return [st, scope];
+			const [pst, policy] = checkMcpPolicy(body.policy);
+			if (pst !== 200) return [pst, policy];
 			const id = Math.max(...mcpToks.map((t) => t.id)) + 1;
 			mcpToks.push({ id, name, owner, minted_by: s.acct.id, created: '2026-11-17 16:00:00', last_used: '', revoked: null });
 			if ((scope as McpScopeRef[]).length) MCP_SCOPES[id] = scope as McpScopeRef[];
+			MCP_POLICIES[id] = policy as McpPolicy;
 			return [201, { id, token: 'tgmcp_standin_' + id + '_shown_once' }];
 		}
 		// Moving a token to another owner is a superadmin's alone.
@@ -1717,9 +1742,10 @@ export function adminApi(method: string, p: string, body, persona: Persona): [nu
 			t.owner = body.owner_id; return [204, null];
 		}
 		// A revoked token can be renamed too; the name is cut to 64. The
-		// name, the scope or both change; the scope is replaced whole.
+		// name, the scope, the policy or any of them change; the scope and
+		// the policy are replaced whole.
 		if (!m[2]) {
-			if (body.name === undefined && body.scope === undefined) return [400, { error: 'bad_request', message: 'A name or a scope is required.', field: 'name' }];
+			if (body.name === undefined && body.scope === undefined && body.policy === undefined) return [400, { error: 'bad_request', message: 'A name, a scope or a policy is required.', field: 'name' }];
 			// A name is checked only when one is sent: a scope alone may
 			// be written to a token that has none.
 			const name = body.name === undefined ? t.name : String(body.name).trim().slice(0, 64);
@@ -1730,8 +1756,15 @@ export function adminApi(method: string, p: string, body, persona: Persona): [nu
 				if (st !== 200) return [st, out];
 				scope = out as McpScopeRef[];
 			}
+			let policy: McpPolicy | undefined;
+			if (body.policy !== undefined) {
+				const [st, out] = checkMcpPolicy(body.policy);
+				if (st !== 200) return [st, out];
+				policy = out as McpPolicy;
+			}
 			t.name = name;
 			if (scope) MCP_SCOPES[t.id] = scope;
+			if (policy) MCP_POLICIES[t.id] = policy;
 			return [204, null];
 		}
 		t.revoked = '2026-11-17 16:00:00'; return [204, null];

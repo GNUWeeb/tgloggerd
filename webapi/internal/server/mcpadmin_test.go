@@ -62,15 +62,18 @@ func TestMcpPages(t *testing.T) {
 	// superadmins', shown as shared, and an admin sees neither.
 	_, b = e.page("superadmin", "/mcp-admin/tokens")
 	shared := `{"id": 0, "name": "Shared", "active": true}`
+	nopolicy := `{"tools": [], "no_file_urls": false, "hide_deleted": false}`
 	if js(b["props"].(map[string]any)["tokens"]) != canon(`[
 		{"id": 2, "name": "old laptop", "owner": `+shared+`,
 		 "minted_by": {"id": 2, "name": "ops", "role": "superadmin", "active": true},
 		 "created": "2026-03-01T08:00:00Z",
-		 "last_used": "2026-04-01T08:00:00Z", "revoked": "2026-05-01T08:00:00Z", "scope": []},
+		 "last_used": "2026-04-01T08:00:00Z", "revoked": "2026-05-01T08:00:00Z", "scope": [],
+		 "policy": `+nopolicy+`},
 		{"id": 1, "name": "claude-desktop", "owner": `+shared+`,
 		 "minted_by": {"id": 1, "name": "admin", "role": "superadmin", "active": true},
 		 "created": "2026-10-01T08:00:00Z",
-		 "last_used": "2026-11-17T15:00:00Z", "revoked": null, "scope": []}]`) {
+		 "last_used": "2026-11-17T15:00:00Z", "revoked": null, "scope": [],
+		 "policy": `+nopolicy+`}]`) {
 		t.Errorf("tokens %s", js(b["props"]))
 	}
 	_, b = e.page("admin", "/mcp-admin/tokens")

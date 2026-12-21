@@ -669,3 +669,76 @@ describe('mcp token scope: a federation hidden from the viewer', () => {
 		}
 	});
 });
+
+// A token's policy (decisions/2026-12-21-mcp-token-policy.md): what it
+// may do with what it reads.
+describe('mcp token policy', () => {
+	const tokenOf = (name: string) => fixture<McpTokensProps>('/mcp-admin/tokens').props.tokens.find((t) => t.name === name)!;
+	const policyGroup = () => within(dialog()).getByRole('group', { name: 'Policy' });
+	const toggle = (label: string | RegExp) => fireEvent.click(within(policyGroup()).getByLabelText(label));
+	const save = () => fireEvent.click(within(dialog()).getByRole('button', { name: 'Save' }));
+	const openPolicy = (name: string, handlers = {}) => {
+		const calls = fakeApi('superadmin', handlers);
+		renderPage('/mcp-admin/tokens');
+		fireEvent.click(within(rowOf(name)).getByRole('button', { name: /Policy/ }));
+		return calls;
+	};
+
+	it('shows each token\'s policy in the list', () => {
+		renderPage('/mcp-admin/tokens');
+		expect(within(rowOf('laptop')).getByText('Every tool')).toBeTruthy();
+		const r = rowOf('research-agent');
+		expect(within(r).getByText('2 tools').closest('[title]')!.getAttribute('title')).toBe('telegram_list_groups, telegram_search_messages');
+		expect(within(r).getByText('No file links')).toBeTruthy();
+		expect(within(r).getByText('No deleted messages')).toBeTruthy();
+	});
+
+	it('mints a token limited to the tools ticked, in the order of tools/list', async () => {
+		const calls = fakeApi('superadmin', { 'POST /api/mcp/tokens': () => json(201, { id: 9, token: 'tgmcp_test_once' }) });
+		renderPage('/mcp-admin/tokens');
+		fireEvent.click(screen.getByRole('button', { name: /Mint a token/ }));
+		fireEvent.change(dialog().querySelector('input')!, { target: { value: 'reader' } });
+		expect(within(policyGroup()).getByText('None ticked: every tool.')).toBeTruthy();
+		toggle('telegram_search_messages');
+		toggle('telegram_list_groups');
+		toggle(/No file links/);
+		toggle(/Hide deleted messages/);
+		fireEvent.click(within(dialog()).getByRole('button', { name: 'Mint' }));
+		await waitFor(() => expect(callsTo(calls, 'POST', '/api/mcp/tokens')).toHaveLength(1));
+		expect(callsTo(calls, 'POST', '/api/mcp/tokens')[0]!.body).toEqual({ name: 'reader', policy: {
+			tools: ['telegram_list_groups', 'telegram_search_messages'], no_file_urls: true, hide_deleted: true } });
+	});
+
+	it('sends a changed policy as a whole, and nothing when unchanged', async () => {
+		const calls = openPolicy('laptop', { 'PATCH /api/mcp/tokens/:id': () => undefined });
+		const path = `/api/mcp/tokens/${tokenOf('laptop').id}`;
+		toggle(/Hide deleted messages/);
+		save();
+		await waitFor(() => expect(callsTo(calls, 'PATCH', path)).toHaveLength(1));
+		expect(callsTo(calls, 'PATCH', path)[0]!.body).toEqual({ policy: { tools: [], no_file_urls: false, hide_deleted: true } });
+		cleanupDialog();
+		const again = openPolicy('research-agent');
+		save();
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(callsTo(again, 'PATCH', `/api/mcp/tokens/${tokenOf('research-agent').id}`)).toHaveLength(0);
+	});
+
+	it('shows the server\'s refusal in the dialog', async () => {
+		openPolicy('laptop', { 'PATCH /api/mcp/tokens/:id': () => json(400, { error: 'bad_request', message: 'Not a tool.' }) });
+		toggle('telegram_get_user');
+		save();
+		expect((await within(dialog()).findByRole('alert')).textContent).toBe('Not a tool.');
+	});
+
+	it('is checked in the stand-in: a tool /mcp does not have is refused', () => {
+		const p = fixture<McpTokensProps>('/mcp-admin/tokens').props;
+		expect(p.tool_options).toHaveLength(14);
+		const laptop = tokenOf('laptop').id;
+		expect(adminApi('PATCH', `mcp/tokens/${laptop}`, { policy: { tools: ['telegram_send_message'] } }, 'superadmin')[0]).toBe(400);
+		expect(adminApi('POST', 'mcp/tokens', { name: 'x', policy: { tools: ['nope'] } }, 'superadmin')[0]).toBe(400);
+		expect(adminApi('PATCH', `mcp/tokens/${laptop}`, { policy: { tools: ['telegram_search_messages', 'telegram_get_group'], no_file_urls: true } }, 'superadmin')).toEqual([204, null]);
+		expect(tokenOf('laptop').policy).toEqual({ tools: ['telegram_get_group', 'telegram_search_messages'], no_file_urls: true, hide_deleted: false });
+		expect(adminApi('PATCH', `mcp/tokens/${laptop}`, { policy: {} }, 'superadmin')).toEqual([204, null]);
+		expect(tokenOf('laptop').policy).toEqual({ tools: [], no_file_urls: false, hide_deleted: false });
+	});
+});
