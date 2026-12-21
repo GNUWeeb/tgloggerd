@@ -12,7 +12,7 @@
 // internal/server/mcp.go and token.go.
 //
 // Nothing here reads a group that is not on the curated exposure list,
-// telegram_public_groups: every message query goes through msgGate and
+// telegram_public_groups, as readable over MCP: every message query goes through msgGate and
 // every group query carries the list as a condition (tools.go).
 package mcp
 

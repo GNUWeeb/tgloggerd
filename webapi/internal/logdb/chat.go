@@ -27,8 +27,9 @@ import (
 type Chat struct {
 	Group bool
 	ID    int64 // the group's chat id, or the other user's id
-	// Exposed is whether the group is exposed (telegram_public_groups):
-	// its chat is public.
+	// Exposed is whether the group is public on the web
+	// (telegram_public_groups.web_public): its chat is public. A group
+	// readable over MCP alone is not.
 	Exposed bool
 	// Count is the private chat's message count; for a group, its
 	// msg_count is in GroupInfo.
@@ -42,7 +43,7 @@ type Chat struct {
 }
 
 // OpenChat is the chat a request asks for: a group the scope sees, or
-// that is exposed; a private chat when the scope sees private chats.
+// that is public on the web (groupQuery); a private chat when the scope sees private chats.
 // Anything else is ErrNotFound, whether or not it exists.
 func OpenChat(ctx context.Context, db *sql.DB, sc scope.Scope, group bool, id int64) (Chat, error) {
 	c := Chat{Group: group, ID: id, sc: sc}
@@ -172,7 +173,7 @@ type LinkPreview struct {
 type PreviewTarget struct {
 	ChatID    int64
 	MessageID int64
-	Exposed   bool // its group is in telegram_public_groups
+	Exposed   bool // its group is public on the web (web_public)
 }
 
 // Message is a logged message.
@@ -861,7 +862,8 @@ func previewTargets(ctx context.Context, db *sql.DB, ps []*LinkPreview) error {
 		return nil
 	}
 	rows, err := db.QueryContext(ctx, "SELECT m.chat_id, m.message_id, pg.group_id IS NOT NULL "+
-		"FROM telegram_group_messages m LEFT JOIN telegram_public_groups pg ON pg.group_id = m.chat_id "+
+		"FROM telegram_group_messages m LEFT JOIN telegram_public_groups pg "+
+		"ON pg.group_id = m.chat_id AND pg.web_public = 1 "+
 		"WHERE "+strings.Join(conds, " OR "), args...)
 	if err != nil {
 		return err

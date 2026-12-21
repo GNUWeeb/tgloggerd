@@ -32,9 +32,18 @@ func allIDs(ctx context.Context, db *sql.DB, q string) ([]int64, error) {
 	return out, rows.Err()
 }
 
-// AllExposedGroupIDs is every group on the MCP allowlist.
+// AllExposedGroupIDs is every exposed group, whichever of its two
+// properties it has: the row is the resource an owner holds.
 func AllExposedGroupIDs(ctx context.Context, db *sql.DB) ([]int64, error) {
 	return allIDs(ctx, db, "SELECT group_id FROM telegram_public_groups ORDER BY group_id")
+}
+
+// AllWebPublicGroupIDs is every exposed group that is public on the
+// web, whose chat a signed-out visitor may read; not those readable
+// over MCP alone.
+func AllWebPublicGroupIDs(ctx context.Context, db *sql.DB) ([]int64, error) {
+	return allIDs(ctx, db, "SELECT group_id FROM telegram_public_groups "+
+		"WHERE web_public = 1 ORDER BY group_id")
 }
 
 // AllTelegramBotIDs is every Telegram bot, disabled ones too.

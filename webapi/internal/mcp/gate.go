@@ -14,8 +14,10 @@ import (
 // THE EXPOSURE GATE.
 //
 // Nothing is readable through MCP until an administrator adds the group
-// to telegram_public_groups, a curated list; whether a group has a
-// public username is never consulted (migrations/000022 says why). A
+// to telegram_public_groups, a curated list, as readable over MCP
+// (mcp_readable; whether its chat is public on the web, web_public, is
+// another matter the gate never reads); whether a group has a public
+// username is never consulted (migrations/000022 says why). A
 // token's scope (scope.go) narrows the list further, and is the one way
 // to a private chat. Both meet in ONE place, readable: every tool asks
 // it what it may read, and nothing else reads the list or the scope.
@@ -84,7 +86,8 @@ func (r readable) groupCond(col string) (string, []any) {
 
 // readable reads the curated list and applies the request's scope.
 func (t *telegram) readable(ctx context.Context) (readable, error) {
-	rows, err := execTool(ctx, t.db, "SELECT group_id FROM telegram_public_groups", nil, queryFailed)
+	rows, err := execTool(ctx, t.db, "SELECT group_id FROM telegram_public_groups "+
+		"WHERE mcp_readable = 1", nil, queryFailed)
 	if err != nil {
 		return readable{}, err
 	}

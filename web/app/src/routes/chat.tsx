@@ -1,5 +1,5 @@
 // The Telegram-like chat view (group or private chat), inside the shell,
-// or on its own as the public page of a group exposed through MCP.
+// or on its own as the public page of a group public on the web.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { track } from '../ui/busy.ts';
 import { ArrowLeft, CalendarDays, ChevronDown, ChevronsUp, CloudOff, Download, Forward, Globe, Info, Pencil, Play, Radio, Search, Trash2, X } from 'lucide-react';

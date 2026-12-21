@@ -21,6 +21,10 @@ export const mcpExposed = groups.filter((g) => g.exposed).map((g, i) => ({
 	public_now: i !== 2,
 	note: ['Public community chat, approved by the admins', 'Rust ID agreed to be indexed', 'CTF writeups, archive only'][i],
 	added: iso(NOW - (30 + i * 40) * DAY),
+	// Readable over MCP and public on the web, as every group exposed
+	// before the two were split.
+	mcp_readable: true,
+	web_public: true,
 }));
 
 export const mcpTokens = [

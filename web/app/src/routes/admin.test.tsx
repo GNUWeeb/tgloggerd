@@ -710,6 +710,36 @@ describe('MCP', () => {
 		expect(callsTo(calls, 'PATCH', `/api/mcp/groups/${row.group.id}`)[0]!.body).toEqual({ note: '' });
 	});
 
+	it('exposes a group to MCP only, and turns its properties on and off in place', async () => {
+		const row = fixture<McpGroupsProps>('/mcp-admin/groups').props.groups[0]!;
+		const calls = fakeApi('superadmin', {
+			'GET /api/chats/search': () => ({ items: [pick(-100555, 'Not exposed yet')], next_cursor: null }),
+			'POST /api/mcp/groups': () => json(201, { group_id: -100555 }),
+			'PATCH /api/mcp/groups/:id': () => undefined,
+		});
+		renderPage('/mcp-admin/groups');
+		fireEvent.click(screen.getByRole('button', { name: /Expose a group/ }));
+		fireEvent.click(dialog().querySelector('.a-picker-btn')!);
+		fireEvent.click(await within(await popup()).findByRole('button', { name: /Not exposed yet/ }));
+		const expose = within(dialog()).getByRole('button', { name: 'Expose' }) as HTMLButtonElement;
+		fireEvent.click(within(dialog()).getByLabelText(/Public on the web/));
+		fireEvent.click(within(dialog()).getByLabelText(/Readable over MCP/));
+		expect(expose.disabled).toBe(true);
+		fireEvent.click(within(dialog()).getByLabelText(/Readable over MCP/));
+		fireEvent.click(expose);
+		await waitFor(() => expect(callsTo(calls, 'POST', '/api/mcp/groups')).toHaveLength(1));
+		expect(callsTo(calls, 'POST', '/api/mcp/groups')[0]!.body).toMatchObject({ group_id: -100555, mcp_readable: true, web_public: false });
+
+		// Both on: either can be turned off, one PATCH each.
+		expect(row.mcp_readable && row.web_public).toBe(true);
+		const web = within(rowOf(row.group.title)).getByLabelText('Public on the web') as HTMLInputElement;
+		expect(web.checked).toBe(true);
+		expect(web.disabled).toBe(false);
+		fireEvent.click(web);
+		await waitFor(() => expect(callsTo(calls, 'PATCH', `/api/mcp/groups/${row.group.id}`)).toHaveLength(1));
+		expect(callsTo(calls, 'PATCH', `/api/mcp/groups/${row.group.id}`)[0]!.body).toEqual({ web_public: false });
+	});
+
 	it('says so when the group is no longer exposed', async () => {
 		const row = fixture<McpGroupsProps>('/mcp-admin/groups').props.groups[0]!;
 		fakeApi('superadmin', { 'PATCH /api/mcp/groups/:id': () => json(404, { error: 'not_found' }) });

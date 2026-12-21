@@ -499,7 +499,10 @@ func (s *Server) scopeOptions(ctx context.Context, sc scope.Scope, v scope.Viewe
 		return o, err
 	}
 	for _, g := range gs {
-		o.Groups = append(o.Groups, mcpGroupRef{ID: g.Group.ID, Name: g.Group.Title})
+		// A token reads only the groups readable over MCP.
+		if g.MCPReadable {
+			o.Groups = append(o.Groups, mcpGroupRef{ID: g.Group.ID, Name: g.Group.Title})
+		}
 	}
 	slices.SortFunc(o.Groups, func(a, b mcpGroupRef) int {
 		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
