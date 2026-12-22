@@ -8,6 +8,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -165,10 +166,15 @@ func TestMCPListGroupsLastMessageDate(t *testing.T) {
 	}
 }
 
+// readerTools is the tools of the contract's policy, in the order of
+// tools/list.
+var readerTools = []string{"telegram_list_group_senders", "telegram_list_groups",
+	"telegram_message_activity", "telegram_search_messages"}
+
 // readerToken sets the live token up as section "Reading a chat's
 // history" of web/docs/mcp.md asks: owned by a member with only
 // mcp_tokens, scoped to one federation that holds G1, limited to the
-// search and the group list, with no file URLs, deleted messages
+// tools the section names, with no file URLs, deleted messages
 // hidden and a group_id required; G1 is readable over MCP and not
 // public on the web.
 func (e *mcpEnv) readerToken() {
@@ -181,7 +187,7 @@ func (e *mcpEnv) readerToken() {
 	e.webExec("INSERT INTO web_member_grant_groups (federation_id, web_user_id, group_id) "+
 		"VALUES (50, 5, ?)", mcpG1)
 	e.setScope("federation", 50)
-	e.setPolicy([]string{"telegram_search_messages", "telegram_list_groups"}, true, true)
+	e.setPolicy(readerTools, true, true)
 	e.requireGroup(true)
 }
 
@@ -338,6 +344,14 @@ func TestMCPReaderContract(t *testing.T) {
 		t.Errorf("message_id >: %v", res)
 	}
 
+	// The page with the group's freshness in the same answer.
+	res, _ = e.readerCall("telegram_search_messages", withArg(readerPage(mcpG1), "include_freshness", true))
+	if p := sc(res); p["group_readable"] != true || p["last_message_date"] != float64(1794701300) ||
+		p["count"] != float64(12) {
+		t.Errorf("freshness: %v", p)
+	}
+	e.readerCounts()
+
 	// A group out of reach answers as an empty one: not exposed, or
 	// exposed and outside the scope.
 	for _, g := range []int64{mcpG3, mcpG2} {
@@ -393,6 +407,58 @@ func TestMCPReaderContract(t *testing.T) {
 	// And the group stays closed to a signed-out visitor.
 	if st := signedOut(t, e.h, fmt.Sprintf("/api/page/groups/%d/chat", mcpG1)); st != http.StatusUnauthorized {
 		t.Errorf("signed out: %d", st)
+	}
+}
+
+// readerCounts sends the contract's counting calls about G1: who posts
+// most and the messages per day, in a range of unix seconds.
+func (e *mcpEnv) readerCounts() {
+	t := e.t
+	t.Helper()
+	keys := func(m map[string]any) string { return fmt.Sprint(slices.Sorted(maps.Keys(m))) }
+	res, rpcErr := e.readerCall("telegram_list_group_senders", map[string]any{"group_id": mcpG1,
+		"start_date": 1794700000, "end_date": 1794701250, "limit": 2, "include_total": true,
+		"after_message_id": 101 << 20, "before_message_id": 112 << 20, "include_freshness": true})
+	if rpcErr != nil || res["isError"] != false {
+		t.Fatal(rpcErr, res)
+	}
+	b := sc(res)
+	if b["group_id"] != float64(mcpG1) || b["start_date"] != float64(1794700000) ||
+		b["end_date"] != float64(1794701250) || b["count"] != float64(2) ||
+		b["total_senders"].(float64) < 3 || b["group_readable"] != true ||
+		b["last_message_date"] != float64(1794701300) {
+		t.Errorf("leaderboard %v", b)
+	}
+	last := 1e9
+	for _, s := range b["senders"].([]any) {
+		m := s.(map[string]any)
+		for _, k := range []string{"user_id", "first_name", "last_name", "username", "is_bot"} {
+			if _, ok := m[k]; !ok {
+				t.Errorf("sender without %s: %v", k, m)
+			}
+		}
+		if n := m["messages_in_group"].(float64); n > last || n < 1 {
+			t.Errorf("leaderboard order: %v", b["senders"])
+		} else {
+			last = n
+		}
+	}
+
+	res, rpcErr = e.readerCall("telegram_message_activity", map[string]any{"group_id": mcpG1,
+		"bucket": "day", "utc_offset": "+07:00", "start_date": 1794700000, "end_date": 1794701250,
+		"include_freshness": true})
+	if rpcErr != nil || res["isError"] != false {
+		t.Fatal(rpcErr, res)
+	}
+	a := sc(res)
+	if got := keys(a); got != "[bucket buckets count end_date group_id group_readable last_message_date "+
+		"messages start_date utc_offset]" || a["count"] != float64(1) || a["messages"] != float64(11) {
+		t.Errorf("activity %v", a)
+	}
+	for _, d := range a["buckets"].([]any) {
+		if got := keys(d.(map[string]any)); got != "[messages senders start start_local]" {
+			t.Errorf("activity bucket %s", got)
+		}
 	}
 }
 

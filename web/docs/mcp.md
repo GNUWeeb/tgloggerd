@@ -787,6 +787,17 @@ call. Use it instead of looping:
 the order first given. Only a group that is not readable is in `missing_ids`; a statement
 that fails for a readable one (a timeout) fails the whole call with its error.
 
+### Freshness in an answer
+
+`telegram_search_messages`, `telegram_list_group_senders`, `telegram_count_user_messages`,
+`telegram_message_activity`, `telegram_top_messages` and `telegram_reply_pairs` take
+`include_freshness: true` ([decision](../../docs/design/decisions/2026-12-22-mcp-answer-freshness.md))
+and then say as well whether the token reads the group (`group_readable`) and when its
+newest stored message was sent (`last_message_date`), as
+[the reading contract](#freshness) describes. `telegram_count_user_messages` already has a
+`last_message_date`, the user's own, so there the group's is `group_last_message_date`.
+It is about one chat: a search without `group_id` is refused with it.
+
 ### Filtering the leaderboard
 
 `telegram_list_group_senders` counts only some of a group's messages when it is given any
@@ -977,8 +988,9 @@ A program that answers in a chat (a bot) may read that chat's earlier messages f
 here instead of keeping a log of its own: the archive sees every message and every
 deletion it observed. This section is the **contract** such a reader relies on; what
 it names is kept working, and a change to it is a breaking change
-([decision](../../docs/design/decisions/2026-12-22-mcp-reader-fields.md)). The
-program, never a model, builds the calls; the model never holds the token or writes a
+([decision](../../docs/design/decisions/2026-12-22-mcp-reader-fields.md); the counting
+tools and freshness [joined it later](../../docs/design/decisions/2026-12-22-mcp-answer-freshness.md)).
+The program, never a model, builds the calls; the model never holds the token or writes a
 filter. Every id below is a placeholder.
 
 ### The token
@@ -989,8 +1001,9 @@ hostile text may be compromised:
 - owned by a **member** account holding only `mcp_tokens`, granted the groups it reads;
 - **scoped** to one federation holding those groups (Token scopes);
 - with the **policy** (Token policy) `{"tools": ["telegram_search_messages",
-  "telegram_list_groups"], "no_file_urls": true, "hide_deleted": true,
-  "require_group_id": true}`;
+  "telegram_list_groups", "telegram_list_group_senders", "telegram_message_activity"],
+  "no_file_urls": true, "hide_deleted": true, "require_group_id": true}`; leave out the
+  tools the program does not use;
 - the groups exposed **`mcp_readable`** only, not `web_public`, unless their chat is
   meant to be public on the web too (Exposure).
 
@@ -1113,17 +1126,63 @@ with `result.isError: false`:
   `filename` and `extension` when known (a photo usually has no file name). With no
   file URLs it never has `url`.
 
+### Counting
+
+Two tools count in the database, so a program need not page through messages to do it.
+Both take `group_id` and a range, `start_date` and `end_date`, in unix seconds or as
+`YYYY-MM-DD`, both inclusive.
+
+**Who posts most**, `telegram_list_group_senders`:
+
+```json
+{"group_id": -1009999999999, "start_date": 1767225600, "end_date": 1767311999,
+ "after_message_id": 123455600000, "limit": 10, "include_total": true}
+```
+
+```json
+{"group_id": -1009999999999, "start_date": 1767225600, "end_date": 1767311999,
+ "after_message_id": 123455600000, "total_senders": 21, "count": 1, "limit": 10, "offset": 0,
+ "senders": [{"user_id": 1000000001, "first_name": "Some", "last_name": "One",
+   "username": "someone", "is_bot": false, "messages_in_group": 42}]}
+```
+
+- Arguments: `group_id`, `start_date`, `end_date`, `limit` (1-200, default 50) and
+  `include_total`, and the bounds `after_message_id` and `before_message_id`, neither
+  counting the message it names: a program told to forget everything before a message
+  needs only its id. The other [filters](#filtering-the-leaderboard) work here too.
+- Keys: `group_id`, `start_date` and `end_date` when given, `total_senders` with
+  `include_total`, and `senders`, busiest first, each with the keys above. Other keys may
+  be there (`is_verified`, `messages_total`); ignore them.
+
+**Messages over time**, [`telegram_message_activity`](#telegram_message_activity): the
+arguments, the answer and the limit of 1000 buckets as that section describes them.
+
 ### Freshness
+
+`include_freshness: true` on the search and on the counting tools adds two keys to the
+answer, so that one call tells what it found and whether to trust it:
+
+```json
+{"group_readable": true, "last_message_date": 1767225900}
+```
+
+- `group_readable`: whether the token reads the group. `false` means "not readable with
+  this token" and no more: a group that is not exposed, one outside the scope and one that
+  does not exist answer alike.
+- `last_message_date`: the unix date of the group's newest stored message (live messages
+  only, under hide deleted), absent for a group with none or one not readable. It is read
+  before the messages are, so the answer is never older than it says. Compare it with the
+  time of the message being answered to tell whether the archive has caught up.
+
+It needs `group_id`. For the groups a token reads, all at once:
 
 ```json
 {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
   "name": "telegram_list_groups", "arguments": {"include_last_message_date": true}}}
 ```
 
-lists the groups the token reads, each with `last_message_date`: the unix date of its
-newest stored message (live messages only, under hide deleted), absent for a group with
-none. Compare it with the time of the message being answered to tell whether the
-archive has caught up. Without the parameter the answer has no such key.
+lists the groups the token reads, each with the same `last_message_date`. Without either
+parameter an answer has none of these keys.
 
 ### Errors and the unreachable
 
