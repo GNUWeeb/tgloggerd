@@ -691,7 +691,7 @@ describe('mcp token policy', () => {
 		fireEvent.click(within(dialog()).getByRole('button', { name: 'Mint' }));
 		await waitFor(() => expect(callsTo(calls, 'POST', '/api/mcp/tokens')).toHaveLength(1));
 		expect(callsTo(calls, 'POST', '/api/mcp/tokens')[0]!.body).toEqual({ name: 'reader', policy: {
-			tools: ['telegram_list_groups', 'telegram_search_messages'], no_file_urls: true, hide_deleted: true } });
+			tools: ['telegram_list_groups', 'telegram_search_messages'], no_file_urls: true, hide_deleted: true, require_group_id: false } });
 	});
 
 	it('sends a changed policy as a whole, and nothing when unchanged', async () => {

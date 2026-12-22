@@ -62,3 +62,9 @@ to be shown another's messages.
 - It guards against a program's mistake, not against the program: a
   token can still read each chat of its scope, one per call. What a
   token must never read belongs outside its scope.
+- Set, shown and audited like the other settings: `require_group_id`
+  in the `policy` of POST and PATCH `/api/mcp/tokens`, false when left
+  out, since a policy is written as a whole; in the tokens list's
+  `policy`; and `require group_id` in the `mcp_token_policy` audit row,
+  after `hide deleted` and before the tools, so that a row cut to the
+  column's length keeps it.

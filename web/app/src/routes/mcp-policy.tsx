@@ -11,10 +11,10 @@ import type { S } from '../api/schema.ts';
 export type Policy = S['McpTokenPolicy'];
 
 // A token's behaviour without a policy.
-export const NO_POLICY: Policy = { tools: [], no_file_urls: false, hide_deleted: false };
-export const isNoPolicy = (p: Policy) => !p.tools.length && !p.no_file_urls && !p.hide_deleted;
+export const NO_POLICY: Policy = { tools: [], no_file_urls: false, hide_deleted: false, require_group_id: false };
+export const isNoPolicy = (p: Policy) => !p.tools.length && !p.no_file_urls && !p.hide_deleted && !p.require_group_id;
 export const samePolicy = (a: Policy, b: Policy) => a.no_file_urls === b.no_file_urls && a.hide_deleted === b.hide_deleted
-	&& a.tools.length === b.tools.length && a.tools.every((t) => b.tools.includes(t));
+	&& a.require_group_id === b.require_group_id && a.tools.length === b.tools.length && a.tools.every((t) => b.tools.includes(t));
 
 export function PolicySummary({ policy }: { policy: Policy }) {
 	if (isNoPolicy(policy)) return <span className="a-muted">Every tool</span>;

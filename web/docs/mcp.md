@@ -1113,10 +1113,11 @@ The Go service serves the administration as JSON operations
   the groups readable over MCP the viewer sees, and `private`, true
   for a superadmin.
 - Policy ([Token policy](#token-policy-go-service)): `policy` is
-  `{"tools": [names], "no_file_urls": b, "hide_deleted": b}`, written
-  when minting or by PATCH, which replaces it as a whole; a field left
-  out is its default (no tools for every tool, false, false), so `{}`
-  is the default policy again. A tool `/mcp` does not have is 400
+  `{"tools": [names], "no_file_urls": b, "hide_deleted": b,
+  "require_group_id": b}`, written when minting or by PATCH, which
+  replaces it as a whole; a field left out is its default (no tools for
+  every tool, false for each switch), so `{}` is the default policy
+  again. A tool `/mcp` does not have is 400
   `bad_request` and nothing is written, the token's name and scope
   given with it included; each tool is kept once, in the order of
   `tools/list`. Whoever manages the token sets its policy; a PATCH with
@@ -1171,8 +1172,8 @@ The Go service serves the administration as JSON operations
   id>` when minted for another account), `mcp_token_rename`,
   `mcp_token_revoke`, `mcp_token_transfer` (`from <id> to <id>`, 0 for
   no owner record), `mcp_token_scope` (`token <id>: <entries>`, or
-  `all exposed groups`), `mcp_token_policy` (`token <id>: `, then `no file URLs; `
-  and `hide deleted; ` when set, then `tools <names>` or `every tool`,
+  `all exposed groups`), `mcp_token_policy` (`token <id>: `, then `no file URLs; `,
+  `hide deleted; ` and `require group_id; ` when set, then `tools <names>` or `every tool`,
   so a row cut to 255 characters loses tool names, never a switch; at
   minting only when it is not the default), beside the ownership rows `owner_set` and
   `owner_transfer` (with the group or the token's id and name, never
