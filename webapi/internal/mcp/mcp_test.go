@@ -280,7 +280,7 @@ func TestCompile(t *testing.T) {
 		deep:                                        "nested too deeply (max 8)",
 		many:                                        "too many conditions (max 64)",
 		`{"field":"nope"}`:                          `unknown field "nope"`,
-		`{"field":"text","value":"x"}`:              `the only operator is "match"`,
+		`{"field":"text","value":"x"}`:              `its operators are "match" and "contains"`,
 		`{"field":"content_type","value":"x"}`:      `"x" is not valid for field "content_type"`,
 		`{"field":"date","op":"~","value":1}`:       `unknown operator "~"`,
 		`{"field":"date","op":"in","value":[]}`:     `"in" needs a non-empty array`,

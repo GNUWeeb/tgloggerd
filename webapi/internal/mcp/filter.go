@@ -25,7 +25,7 @@ type ftype int
 const (
 	fInt      ftype = iota // an integer
 	fText                  // LIKE-able text
-	fFullText              // MATCH ... AGAINST; only "match" applies
+	fFullText              // MATCH ... AGAINST, or "contains" (contains.go)
 	fEnum                  // one of enumVals
 	fDateTs                // ISO-8601 or unix seconds in, unix seconds out
 	fBool                  // true or false
@@ -69,6 +69,9 @@ type compiled struct {
 	// The first positive full-text condition: ordering a match by
 	// relevance needs its expression and term, the term bound again.
 	ftExpr, ftValue string
+	// contains is how many "contains" conditions name a full-text
+	// field: checkContains has the last word on such a filter.
+	contains int
 	// fields is every field a condition names, anywhere in the tree.
 	fields map[string]bool
 }
@@ -474,6 +477,7 @@ type compiler struct {
 	binds           []any
 	nodes           int
 	matches         int
+	contains        int
 	ftExpr, ftValue string
 	fields          map[string]bool
 }
@@ -516,16 +520,19 @@ func (c *compiler) leaf(node map[string]any) (string, error) {
 	hasValue = hasValue && v != nil
 
 	if f.typ == fFullText {
-		if op != "match" {
+		if op != "match" && op != "contains" {
 			return "", toolErr(`field "` + key +
-				`" is a full-text field; the only operator is "match"`)
+				`" is a full-text field; its operators are "match" and "contains"`)
 		}
 		if !hasValue {
-			return "", toolErr(`"match" needs a value`)
+			return "", toolErr(`"` + op + `" needs a value`)
 		}
 		s, err := bindValue(f, v)
 		if err != nil {
 			return "", err
+		}
+		if op == "contains" {
+			return c.containsText(expr, s)
 		}
 		if err := checkMatch(s); err != nil {
 			return "", err
@@ -753,7 +760,7 @@ func compile(s schema, n any) (compiled, error) {
 		return compiled{}, err
 	}
 	return compiled{sql: sqlText, binds: c.binds, ftExpr: c.ftExpr, ftValue: c.ftValue,
-		fields: c.fields}, nil
+		contains: c.contains, fields: c.fields}, nil
 }
 
 // describeFields lists a schema's fields for a tool's description.
@@ -767,7 +774,7 @@ func describeFields(s schema) string {
 		case fText:
 			b.WriteString("text")
 		case fFullText:
-			b.WriteString(`full-text, use op "match"`)
+			b.WriteString(`full-text, use op "match" or "contains"`)
 		case fEnum:
 			b.WriteString("one of: " + f.enumVals)
 		case fDateTs:

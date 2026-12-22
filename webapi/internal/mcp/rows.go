@@ -145,10 +145,14 @@ func parseDateRange(args map[string]any, defaultStart int64) (dateRange, error) 
 // when the deletion was observed.
 var msgSchema = schema{
 	{"text", "m.text", fFullText, "",
-		"message body; word-based, so words shorter than 3 characters are " +
-			"ignored by the index. A value takes at most 10 terms and 2 " +
-			"wildcards (word*, 3 or more characters before the *); a filter " +
-			"at most 4 match conditions", ""},
+		"message body. match is word-based, so words shorter than 3 " +
+			"characters are ignored by the index. A value takes at most 10 " +
+			"terms and 2 wildcards (word*, 3 or more characters before the " +
+			"*); a filter at most 4 match conditions. contains finds a " +
+			"literal piece of the text, case and accents ignored: use it for " +
+			"short words, parts of words, and text without spaces such as " +
+			"Japanese or Chinese. It needs group_id and a date range of at " +
+			"most 92 days in the outermost \"and\"; at most 4 per filter", ""},
 	{"group_id", "m.chat_id", fInt, "", "the group's id (negative)", ""},
 	{"sender_user_id", "m.sender_user_id", fInt, "", "author's Telegram user id", ""},
 	{"message_id", "m.message_id", fInt, "", "per-group message id; needs group_id " +
@@ -653,6 +657,7 @@ type queryReq struct {
 	binds        []any // whereExtra's
 	order        orderSpec
 	orderBind    string // the relevance term: the score's, and the order's
+	hint         string // an optimizer hint for the id selection and the count
 	cursor       cursor
 	limit        int
 	offset       int
@@ -694,7 +699,11 @@ func (t *telegram) runMessageQuery(ctx context.Context, q *queryReq) (map[string
 		if q.order.score != "" {
 			score = ", " + q.order.score + " AS score"
 		}
-		inner := "SELECT m.id, " + q.order.keyExpr + " AS ckey" + score + " " +
+		hint := ""
+		if q.hint != "" {
+			hint = "/*+ " + q.hint + " */ "
+		}
+		inner := "SELECT " + hint + "m.id, " + q.order.keyExpr + " AS ckey" + score + " " +
 			"FROM " + src.table + " m WHERE 1=1" + pageWhere +
 			" ORDER BY " + q.order.sql +
 			" LIMIT " + strconv.Itoa(q.limit) +
@@ -757,7 +766,11 @@ func (t *telegram) runMessageQuery(ctx context.Context, q *queryReq) (map[string
 		} else {
 			// No ORDER BY and no cursor: the total is of the whole
 			// match. A count that times out keeps the page.
-			csql := "SELECT /*+ MAX_EXECUTION_TIME(5000) */ " +
+			hint := ""
+			if q.hint != "" {
+				hint = " " + q.hint
+			}
+			csql := "SELECT /*+ MAX_EXECUTION_TIME(5000)" + hint + " */ " +
 				"COUNT(1) AS n FROM " + src.table + " m " +
 				"WHERE 1=1" + where
 			cr, err := execTool(ctx, t.db, csql, binds, "count failed")

@@ -1172,7 +1172,11 @@ over HTTP is a few lines of the standard library.
     join the display columns onto at most limit rows (runMessageQuery),
     and recent messages are one indexed walk per exposed group, merged
     (listRecent). A chat is paged with order_by message_id, a walk of
-    (chat_id, message_id) that costs the same at any age.
+    (chat_id, message_id) that costs the same at any age. "contains" on
+    a message's text has no index and reads every message it may match:
+    it is allowed only for one chat over at most 92 days
+    (internal/mcp/contains.go), and the statement is tied to the index
+    that reads just those.
   - Answers are written by internal/mcp's own encoder, which spells
     them as the Drogon web's JSON library did (sorted keys, no HTML
     escaping, "25.0" for a whole double), so the answers stayed the
@@ -1184,8 +1188,8 @@ over HTTP is a few lines of the standard library.
     each JSON parser's own message; testdata/mcp/overrides.json holds
     the answers given otherwise on purpose, each with why (tools/list
     since the message rows' sender_is_bot, telegram_list_groups'
-    include_last_message_date and the search's order_by message_id were
-    added).
+    include_last_message_date, the search's order_by message_id and its
+    contains on text were added).
   - The word lists of telegram_popular_words are the Drogon web's
     (stopwords.go, generated from its Stopwords.hpp, keeps that file's
     MIT attribution; noisewords.go is its NoiseWords.hpp plus one

@@ -1391,6 +1391,14 @@ func (t *telegram) searchMessages(ctx context.Context, args map[string]any) (any
 		return nil, toolErr(perChat)
 	}
 	q := &queryReq{whereExtra: c.sql, binds: c.binds, gate: g}
+	if c.contains > 0 {
+		if err := checkContains(args["filter"], named, t.now()); err != nil {
+			return nil, err
+		}
+		// Whatever the order: walking another index in the order asked
+		// for reads past the range when the value is rare.
+		q.hint = g.src.rangeHint
+	}
 	if q.order, err = parseOrder(args, c.ftExpr); err != nil {
 		return nil, err
 	}
@@ -1447,6 +1455,13 @@ func (t *telegram) searchMessagesTool() Tool {
 			"matches any time on it, <= and between include it, > " +
 			"starts after it. Give a time with an offset " +
 			"(2026-01-31T23:59:59+07:00) for a day elsewhere.\n\n" +
+			"text takes match and contains only. contains also needs " +
+			"group_id and a date range. Example -- \"ok\" anywhere in a " +
+			"message of January:\n" +
+			"{\"and\":[{\"field\":\"date\",\"op\":\"between\"," +
+			"\"value\":[\"2026-01-01\",\"2026-01-31\"]}," +
+			"{\"field\":\"text\",\"op\":\"contains\"," +
+			"\"value\":\"ok\"}]}\n\n" +
 			"Example -- messages mentioning \"kernel\" in either of " +
 			"two groups, excluding photos:\n" +
 			"{\"and\":[{\"field\":\"text\",\"op\":\"match\"," +

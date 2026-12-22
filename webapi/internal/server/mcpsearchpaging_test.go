@@ -9,11 +9,14 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Paging telegram_search_messages through one chat by message id
-// (decisions/2026-12-22-mcp-page-by-id.md), on the "mcp" fixture, whose
-// group G1 holds the messages 101 to 113, 105 of them deleted.
+// (decisions/2026-12-22-mcp-page-by-id.md) and searching the text for a
+// literal piece of it (decisions/2026-12-22-mcp-text-contains.md), on
+// the "mcp" fixture, whose group G1 holds the messages 101 to 113, 105
+// of them deleted.
 
 // messageNos is the stored message ids of an answer's rows, each
 // without its 20 low bits, in the answer's order.
@@ -293,5 +296,223 @@ func TestMCPPageByIDReadsThePage(t *testing.T) {
 	e.setScope("private", mcpTono)
 	if n := read(byID(mcpTono, below), down); n > most {
 		t.Errorf("private chat: %d rows read for 10", n)
+	}
+}
+
+// inWindow is a filter for the messages of the fixture's hour that
+// conds hold for.
+func inWindow(conds ...any) map[string]any {
+	return allOf(append([]any{where("date", "between", []any{1794700000, 1794703600})}, conds...)...)
+}
+
+// contains on the text finds a literal piece of it, whatever its
+// length, case, accents or script, in one chat and one range of dates.
+func TestMCPTextContains(t *testing.T) {
+	t.Parallel()
+	e := newMCPEnv(t, MCPConfig{})
+	e.lgExec("INSERT INTO telegram_group_messages (id, chat_id, message_id, sender_user_id, date, "+
+		"content_type, text) VALUES "+
+		"(6001, ?, 120 << 20, 9300000001, 1794702000, 'text', 'gw ke sana ya'), "+
+		"(6002, ?, 121 << 20, 9300000002, 1794702001, 'text', ?), "+
+		"(6003, ?, 122 << 20, 9300000001, 1794702002, 'text', ?), "+
+		"(6004, ?, 123 << 20, 9300000001, 1794702003, 'text', ?), "+
+		"(6005, ?, 124 << 20, 9300000001, 1794702004, 'photo', NULL)",
+		mcpG1, mcpG1, "\u3053\u308c\u306f\u65e5\u672c\u8a9e\u306e\u6587\u7ae0\u3067\u3059",
+		mcpG1, "Caf\u00e9 D\u00c9J\u00c0 vu", mcpG1, `100% sure_thing \ back`, mcpG1)
+	search := func(g int64, filter map[string]any, extra map[string]any) map[string]any {
+		t.Helper()
+		a := map[string]any{"group_id": g, "filter": filter, "fields": []any{"message_id"}}
+		for k, v := range extra {
+			a[k] = v
+		}
+		return e.call("telegram_search_messages", a)
+	}
+	has := func(v string) map[string]any { return where("text", "contains", v) }
+	for _, c := range []struct {
+		name   string
+		filter map[string]any
+		extra  map[string]any
+		want   string
+	}{
+		{"two letters", inWindow(has("gw")), nil, "[120]"},
+		{"another case", inWindow(has("GW KE")), nil, "[120]"},
+		{"one letter", inWindow(has("%")), nil, "[123]"},
+		{"Japanese", inWindow(has("\u672c\u8a9e")), nil, "[121]"},
+		{"katakana for hiragana", inWindow(has("\u30b3\u30ec")), nil, "[121]"},
+		{"no accents", inWindow(has("e deja")), nil, "[122]"},
+		{"accents not in the text", inWindow(has("\u011dw")), nil, "[120]"},
+		{"a literal _", inWindow(has("e_t")), nil, "[123]"},
+		{"a literal backslash", inWindow(has(`g \ b`)), nil, "[123]"},
+		{"quotes and signs are text", inWindow(has(`+"gw"`)), nil, "[]"},
+		{"inside a word, newest first", inWindow(has("erne")), nil,
+			"[113 111 110 109 104 103 102 101]"},
+		{"several", inWindow(has("kern"), has("panic")), nil, "[103 102 101]"},
+		{"either", inWindow(map[string]any{"or": []any{has("gw"), has("meetup")}}), nil, "[120 109 106]"},
+		{"not, a message without text too",
+			inWindow(where("date", ">=", 1794701200), map[string]any{"not": has("a")}), nil, "[124 121]"},
+		{"outside the dates", allOf(has("gw"), where("date", "between", []any{1794700000, 1794701900})),
+			nil, "[]"},
+		{"oldest first", inWindow(has("panic")), map[string]any{"order": "asc"}, "[101 102 103]"},
+		{"by message id", inWindow(has("panic"), where("message_id", "<", 103<<20)),
+			map[string]any{"order_by": "message_id"}, "[102 101]"},
+		{"by edit date", inWindow(has("patch")), map[string]any{"order_by": "edit_date", "limit": 1},
+			"[103]"},
+		{"by deletion date", inWindow(has("oops")), map[string]any{"order_by": "deleted_at"}, "[105]"},
+		{"with a match, by date", inWindow(has("rel"), where("text", "match", "kernel")),
+			map[string]any{"order_by": "date"}, "[110]"},
+		{"or a match", inWindow(map[string]any{"or": []any{has("gw"),
+			where("text", "match", "scheduler")}}), map[string]any{"order_by": "date"}, "[120 113 106]"},
+	} {
+		args := map[string]any{"include_total": true}
+		for k, v := range c.extra {
+			args[k] = v
+		}
+		r := search(mcpG1, c.filter, args)
+		if m := errorText(r); m != "" {
+			t.Errorf("%s: %s", c.name, m)
+			continue
+		}
+		if got := messageNos(t, r); got != c.want {
+			t.Errorf("%s: %s, want %s", c.name, got, c.want)
+		}
+		if n := float64(len(strings.Fields(c.want))); c.want != "[]" && sc(r)["total"] != n &&
+			c.extra["limit"] == nil {
+			t.Errorf("%s: total %v, want %v", c.name, sc(r)["total"], n)
+		}
+		if o := sc(r)["order_by"]; c.extra["order_by"] == nil && o != "date" {
+			t.Errorf("%s: order_by %v", c.name, o)
+		}
+	}
+	// A match beside it still gives the relevance order.
+	r := search(mcpG1, inWindow(has("rel"), where("text", "match", "kernel")), nil)
+	if messageNos(t, r) != "[110]" || sc(r)["order_by"] != "relevance" {
+		t.Errorf("with a match: %v", r)
+	}
+
+	// Pages by cursor, by date and by message id.
+	for _, by := range []string{"date", "message_id"} {
+		var pages []string
+		args := map[string]any{"limit": 3, "order_by": by}
+		for len(pages) < 9 {
+			r := search(mcpG1, inWindow(has("kern")), args)
+			pages = append(pages, messageNos(t, r))
+			if args["cursor"] = sc(r)["next_cursor"]; args["cursor"] == nil {
+				break
+			}
+		}
+		if got := fmt.Sprint(pages); got != "[[113 111 110] [109 104 103] [102 101]]" {
+			t.Errorf("pages by %s: %s", by, got)
+		}
+	}
+
+	// An open range ends now.
+	e.lgExec("INSERT INTO telegram_group_messages (id, chat_id, message_id, sender_user_id, date, "+
+		"content_type, text) VALUES (6006, ?, 130 << 20, 9300000001, UNIX_TIMESTAMP() - 30, 'text', "+
+		"'ok gas')", mcpG1)
+	now := time.Now().Unix()
+	if got := messageNos(t, search(mcpG1, allOf(has("ok g"), where("date", ">=", now-92*86400)), nil)); got != "[130]" {
+		t.Errorf("an open range: %s", got)
+	}
+
+	// Refused, saying what to add, whatever the group.
+	const (
+		noChat  = "pass its id as the call's group_id"
+		noStart = "the whole filter needs a start date"
+		tooLong = "searches at most 92 days per call"
+		noOp    = `field "text" is a full-text field; its operators are "match" and "contains"`
+	)
+	for _, g := range []int64{mcpG1, mcpG3} {
+		for _, c := range []struct {
+			name   string
+			filter map[string]any
+			extra  map[string]any
+			want   string
+		}{
+			{"no group_id", inWindow(has("gw")), map[string]any{"group_id": nil}, noChat},
+			{"group_id in the filter", inWindow(has("gw"), where("group_id", "=", g)),
+				map[string]any{"group_id": nil}, noChat},
+			{"no dates", has("gw"), nil, noStart},
+			{"no start", allOf(has("gw"), where("date", "<", 1794703600)), nil, noStart},
+			{"dates under or", map[string]any{"or": []any{has("gw"), where("date", ">=", now)}}, nil, noStart},
+			{"a long range", allOf(has("gw"), where("date", "between",
+				[]any{"2026-08-01", "2026-11-01"})), nil, tooLong},
+			{"an open one", allOf(has("gw"), where("date", ">=", now-93*86400)), nil, tooLong},
+			{"five", inWindow(has("a"), has("b"), has("c"), has("d"), has("e")), nil,
+				`at most 4 "contains" conditions`},
+			{"empty", inWindow(has("")), nil, `"contains" needs at least 1 character`},
+			{"not_contains", inWindow(where("text", "not_contains", "gw")), nil, noOp},
+			{"starts_with", inWindow(where("text", "starts_with", "gw")), nil, noOp},
+		} {
+			if m := errorText(search(g, c.filter, c.extra)); !strings.Contains(m, c.want) {
+				t.Errorf("group %d, %s: %q, want %q", g, c.name, m, c.want)
+			}
+		}
+	}
+
+	// A group out of reach is an empty one.
+	r = search(mcpG3, inWindow(has("secret")), map[string]any{"include_total": true})
+	if errorText(r) != "" || messageNos(t, r) != "[]" || sc(r)["total"] != float64(0) {
+		t.Errorf("an unexposed group: %v", r)
+	}
+
+	// Hidden deleted messages, for a token limited to the search.
+	e.setPolicy([]string{"telegram_search_messages"}, false, true)
+	r = search(mcpG1, inWindow(has("oops")), map[string]any{"include_total": true})
+	if messageNos(t, r) != "[]" || sc(r)["total"] != float64(0) {
+		t.Errorf("hide deleted: %v", r)
+	}
+	e.setPolicy(nil, false, false)
+
+	// A private chat in the token's scope.
+	e.privateChat()
+	r = search(mcpTono, inWindow(has("in tod")), map[string]any{"include_total": true})
+	if messageNos(t, r) != "[2]" || sc(r)["total"] != float64(1) {
+		t.Errorf("private chat: %v", r)
+	}
+	if m := errorText(search(mcpTono, has("today"), nil)); !strings.Contains(m, noStart) {
+		t.Errorf("private chat, no dates: %q", m)
+	}
+}
+
+// A search with contains reads the chat's messages of the range and no
+// others, for a value that is nowhere and a page of one, which make
+// another index look cheaper: not the other chats' messages of those
+// dates, and not the chat's messages of other dates. The same for the
+// total and in a private chat.
+func TestMCPTextContainsReadsTheRange(t *testing.T) {
+	t.Parallel()
+	const end, inRange = int64(1794700000), 400
+	e := newMCPEnv(t, MCPConfig{})
+	e.pagingChats(end)
+	e.setScope("group", pagingChat, "private", mcpTono)
+	dates := where("date", ">=", end-(inRange-1)*1000)
+	until := where("date", "<=", end)
+	nowhere := where("text", "contains", "xq")
+	match := where("text", "match", "absentword")
+	for _, g := range []int64{pagingChat, mcpTono} {
+		for name, args := range map[string]map[string]any{
+			"by date":              {"limit": 1},
+			"by date, oldest":      {"limit": 1, "order": "asc"},
+			"by message id":        {"limit": 1, "order_by": "message_id"},
+			"by edit date":         {"limit": 1, "order_by": "edit_date"},
+			"the total":            {"limit": 0, "include_total": true},
+			"or a match":           {"limit": 1, "filter": allOf(dates, until, map[string]any{"or": []any{nowhere, match}})},
+			"or a match, by id":    {"limit": 1, "order_by": "message_id", "filter": allOf(dates, until, map[string]any{"or": []any{nowhere, match}})},
+			"or a match, in total": {"limit": 0, "include_total": true, "filter": allOf(dates, until, map[string]any{"or": []any{nowhere, match}})},
+		} {
+			a := map[string]any{"group_id": g, "filter": allOf(dates, until, nowhere)}
+			for k, v := range args {
+				a[k] = v
+			}
+			n := e.rowsRead(func() {
+				r := e.call("telegram_search_messages", a)
+				if m := errorText(r); m != "" || sc(r)["count"] != float64(0) {
+					t.Errorf("chat %d, %s: %v", g, name, r)
+				}
+			})
+			if n < inRange || n > inRange+20 {
+				t.Errorf("chat %d, %s: %d rows read, the range has %d", g, name, n, inRange)
+			}
+		}
 	}
 }

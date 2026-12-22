@@ -313,6 +313,13 @@ func TestMCPReaderContract(t *testing.T) {
 		}
 	}
 
+	// A piece of the text, in a window.
+	res, _ = e.readerCall("telegram_search_messages", readerWindow(mcpG1,
+		map[string]any{"field": "text", "op": "contains", "value": "l pan"}))
+	if got := messageNos(t, res); got != "[103 102 101]" {
+		t.Errorf("text contains: %s", got)
+	}
+
 	// What arrived since the newest seen, oldest first, and by date.
 	since := readerPage(mcpG1, map[string]any{"field": "message_id", "op": ">", "value": 111 << 20})
 	since["order"] = "asc"
@@ -342,9 +349,13 @@ func TestMCPReaderContract(t *testing.T) {
 
 	// Errors: a filter to fix is an isError result; a tool outside
 	// the policy and malformed arguments are JSON-RPC errors.
-	bad := readerPage(mcpG1, map[string]any{"field": "text", "op": "contains", "value": "kernel"})
+	bad := readerPage(mcpG1, map[string]any{"field": "text", "op": "not_contains", "value": "kernel"})
 	if res, _ = e.readerCall("telegram_search_messages", bad); res["isError"] != true {
-		t.Errorf("text contains: %v", res)
+		t.Errorf("text not_contains: %v", res)
+	}
+	bad = readerPage(mcpG1, map[string]any{"field": "text", "op": "contains", "value": "kernel"})
+	if res, _ = e.readerCall("telegram_search_messages", bad); res["isError"] != true {
+		t.Errorf("text contains without dates: %v", res)
 	}
 	for _, tool := range []string{"telegram_get_messages", "telegram_get_user"} {
 		if _, rpcErr = e.readerCall(tool, map[string]any{}); rpcErr == nil ||

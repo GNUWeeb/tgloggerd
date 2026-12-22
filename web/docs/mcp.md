@@ -335,11 +335,12 @@ Groups nest, so `(A OR B) AND NOT C` is expressible — which the flat grammar b
 ```
 
 **Operators:** `=` `!=` `<` `>` `<=` `>=` `contains` `not_contains` `starts_with` `in`
-`between` `is_null` `is_not_null` `match`.
+`between` `is_null` `is_not_null` `match`. `text`, a full-text field, takes `match` and
+`contains` only.
 
 **Guards:** depth 8, 64 nodes, 512-byte values, 100 items in an `in`, and at most 4
-`match` conditions. A filter arrives from a model and may be arbitrarily shaped by
-accident.
+`match` conditions and 4 `contains` conditions on `text`. A filter arrives from a model
+and may be arbitrarily shaped by accident.
 
 **Dates** accept `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SS`, or an integer unix timestamp;
 `m.date` is a unix BIGINT internally. An unparseable date is an error rather than a silent
@@ -371,6 +372,35 @@ to, so unbounded terms and short prefix wildcards make a match expensive whateve
 limit. The limits keep each match cheap. Terms are counted the way MySQL splits them:
 letters, digits and `_` (and any non-ASCII character) make a word, everything else
 separates words, so `e-mail*` is the wildcard `mail*`.
+
+**`contains` on `text`** finds a literal piece of the text
+([decision](../../docs/design/decisions/2026-12-22-mcp-text-contains.md)): short words
+(`gw`), parts of words, and Japanese or Chinese, which `match` cannot split at spaces.
+Nothing in the value is an operator. It compares as the column does: case and accents are
+ignored, and so is hiragana or katakana, full or half width. A message without text
+contains nothing, so a `not` around it keeps such a message.
+
+No index serves it: every message it may match is read. So a call with it needs
+
+- a `group_id`, the argument (a `group_id` condition in the filter does not count); a
+  private chat of the token's scope works too;
+- a range of dates that bounds the **whole filter**: `date` conditions that are the filter
+  itself or sit in its outermost `and` (or an `and` within that), not under an `or` or a
+  `not`. A start is required (`>=`, `>`, `=` or `between`); without an end (`<=`, `<`) the
+  range ends now. It may be at most **92 days** long.
+
+```json
+{"group_id": -1009999999999, "order_by": "date",
+ "filter": {"and": [
+   {"field": "date", "op": "between", "value": ["2026-01-01", "2026-01-31"]},
+   {"field": "text", "op": "contains", "value": "gw"}
+ ]}}
+```
+
+The value has at least 1 character. A call that breaks one of these rules is an `isError`
+result that says what to add or change. For a longer time, make several calls. `contains`
+never changes the order of the answer: with a `match` beside it, relevance still is the
+order unless `order_by` is given. `not_contains` and `starts_with` on `text` are refused.
 
 ### Three timestamps, and why that matters
 
@@ -828,14 +858,19 @@ same on both.
   - `message_id` `>` and `<`: the ids exactly as answers return them (the archive's
     stored id, not Telegram's short server id); never compute one.
   - `sender_user_id =`: one author's messages.
-  - `text match`: full text, the **only** operator `text` has (`contains` on `text` is
-    an `isError` result). The value is MySQL boolean-mode syntax, so a literal phrase
+  - `text match`: full text. The value is MySQL boolean-mode syntax, so a literal phrase
     goes in **double quotes** (`"\"exact phrase\""`), which keeps the `+ - * ( ) < > ~`
     of the phrase from acting as operators; strip `"` from the phrase itself. Words
     shorter than 3 characters are ignored, so a phrase made only of such words matches
     nothing. At most 10 terms (a quoted phrase counts once) and 2 wildcards (`word*`,
     3 or more characters before the `*`), and at most 4 `match` conditions per filter;
     more is an `isError` result (see `match` under Filter grammar).
+  - `text contains`: a literal piece of the text, as it is, with no quoting: for words
+    under 3 characters, parts of words, and Japanese or Chinese. It needs `date`
+    conditions beside it in the same `and` that span at most 92 days (`>=` alone runs to
+    now), else it is an `isError` result saying what to add; at most 4 per filter. Use
+    `order_by: "date"` and page by `next_cursor`: each call reads what is left of the
+    range (see `contains` under Filter grammar).
 - `order_by: "message_id"`, `order: "desc"`: newest first, and the way to page a chat: a
   page starts at its `message_id` condition or cursor and stops when it is full, so one
   from years back is as fast as the newest. Give `order_by` explicitly: a `match` without
@@ -906,8 +941,9 @@ archive has caught up. Without the parameter the answer has no such key.
 - A group the token does not reach (not exposed, not readable over MCP, outside the
   scope or the owner's grants) answers **as an empty group**: `count: 0`, never an
   error that would confirm the group exists.
-- A filter to fix (a wrong operator, a `match` over its limits, a bad date): a result
-  with `isError: true` and a message saying what to change.
+- A filter to fix (a wrong operator, a `match` or `contains` over its limits, a
+  `contains` without dates, a bad date): a result with `isError: true` and a message
+  saying what to change.
 - An unknown tool, a tool outside the policy, a missing `name` or `arguments` that are
   not an object: a JSON-RPC error, `-32602`.
 - A bad, revoked or refused token (its owner deactivated or no longer holding
@@ -974,6 +1010,15 @@ table of 480,000 messages in four chats, 240,000 of them in the one read, a page
 an id from the middle of the chat's history: 50 index entries. The same page ordered by
 `date` walked 240,101 entries of the date index first. A `date` range narrow enough that
 sorting it costs less than the walk is read from `(chat_id, date)` instead.
+
+**`contains` on `text` is tied to `(chat_id, date)`.** It reads every message of its range,
+and MySQL, expecting to fill the page early, prefers an index in the order asked for: with
+a rare value that walk reads the other chats' messages of those dates, or the chat's of
+every other date. On the same table, a value found once in 90 days of the chat (19,737
+messages) read 39,473 messages ordered by `date`, and all 240,000 of the chat ordered by
+`message_id`. A hint on the id selection and on the count (`msgSource.rangeHint`) makes it
+the 19,737 in either order. It names the full-text index as well, since MySQL refuses a
+`MATCH` whose index a hint leaves out; a `match` that must hold is still served from there.
 
 **Listing a group's senders needs `(chat_id, sender_user_id)`.** Without it, "who has ever
 posted here?" reads every message in the group and de-duplicates — 2.3s over one group's
