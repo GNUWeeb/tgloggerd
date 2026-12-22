@@ -403,6 +403,11 @@ func (t *telegram) getGroup(ctx context.Context, args map[string]any) (any, erro
 				ids = append(ids, g)
 			}
 		}
+		// Nothing reads group_id here, but one of the wrong type is a
+		// bug of the caller's on this tool as on every other.
+		if _, _, err := groupIDArg(args); err != nil {
+			return nil, err
+		}
 		rd, err := t.readable(ctx)
 		if err != nil {
 			return nil, err

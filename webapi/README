@@ -1163,10 +1163,11 @@ over HTTP is a few lines of the standard library.
     migration 000055; whether a group is public on the web, web_public,
     is never read here), never one that merely has a public username.
     The message tools go through one gate, msgGate (internal/mcp/
-    gate.go), which binds the listed ids as constants; the group tools
-    carry the list as a condition of their statement; the user tools are
-    not limited to it, as in the Drogon web. Nothing in internal/mcp
-    names the private messages table (a test checks).
+    gate.go), which binds the listed ids as constants and refuses a
+    group_id that is not an integer rather than read every group; the
+    group tools carry the list as a condition of their statement; the
+    user tools are not limited to it, as in the Drogon web. Nothing in
+    internal/mcp names the private messages table (a test checks).
   - The two query-plan traps of web/docs/mcp.md are avoided the same
     way: message scans choose their ids from the message table alone and
     join the display columns onto at most limit rows (runMessageQuery),

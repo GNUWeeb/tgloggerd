@@ -431,6 +431,13 @@ channel post. `compact` drops it when `false`.
 | `telegram_get_messages` | **Batch.** Up to 100 messages of a group by id; `include_history` inlines every revision. |
 | `telegram_popular_words` | A group's most-used words, noise filtered. Defaults to the last 30 days. |
 
+**`group_id`** is a JSON integer on every tool that takes one. Any other value but `null`,
+which is no `group_id`, is an `isError` result
+([decision](../../docs/design/decisions/2026-12-22-mcp-require-group.md)): `group_id must
+be an integer, such as -1009999999999`, or `group_id is required and must be an integer`
+from a tool that cannot do without it. So a chat's id passed as a string never searches
+or lists every group the token reaches, as a call without one does.
+
 `last_message_date`, in `telegram_list_groups` when asked and always in
 `telegram_get_group`, is the unix `date` of the group's newest stored message (the one
 with the highest message id), so it says when the group's archive last grew. It is
@@ -799,11 +806,11 @@ same on both.
 ```
 
 - `group_id`: the one supergroup's chat id, as a JSON **integer**. Always pass it: it is
-  what bounds the call to the chat, and `message_id` conditions need it. A call without
-  one, or with one that is not an integer (a string such as `"-100..."`), is not refused:
-  it searches every group the token reaches. tgloggerd bounds a token to its scope, not
-  to one chat; keeping each call to the chat being answered is the program's job, or
-  give each chat a token of its own scoped to that one group.
+  what bounds the call to the chat, and `message_id` conditions need it. One that is not
+  an integer (a string such as `"-100..."`) is an `isError` result, but a call without
+  one is not refused: it searches every group the token reaches. tgloggerd bounds a token
+  to its scope, not to one chat; keeping each call to the chat being answered is the
+  program's job, or give each chat a token of its own scoped to that one group.
 - `filter`: an `and` of any of these conditions, each optional (with none, leave
   `filter` out or keep only `deleted`):
   - `deleted = false`. Redundant under hide deleted, harmless, and correct for a token
@@ -879,8 +886,9 @@ archive has caught up. Without the parameter the answer has no such key.
 - A group the token does not reach (not exposed, not readable over MCP, outside the
   scope or the owner's grants) answers **as an empty group**: `count: 0`, never an
   error that would confirm the group exists.
-- A filter to fix (a wrong operator, a `match` over its limits, a bad date): a result
-  with `isError: true` and a message saying what to change.
+- A filter to fix (a wrong operator, a `match` over its limits, a bad date), or a
+  `group_id` that is not an integer: a result with `isError: true` and a message saying
+  what to change.
 - An unknown tool, a tool outside the policy, a missing `name` or `arguments` that are
   not an object: a JSON-RPC error, `-32602`.
 - A bad, revoked or refused token (its owner deactivated or no longer holding

@@ -112,6 +112,10 @@ everything in one `.env` splits it once with `scripts/split-env.py`.
 Changes a running deployment needs to know about when it upgrades,
 newest first.
 
+- An MCP call whose group_id is not an integer, such as a chat id sent
+  as a string, is now an error on every tool. The search and the recent
+  messages took it as no group_id and answered from every group the
+  token reads. A client that sends one has to send the number.
 - The webapi service can also serve /mcp, and nothing else, on a Unix
   socket in a host directory (WEBAPI_MCP_SOCKET), for an MCP client
   on the same host under another Docker daemon. It is off unless
