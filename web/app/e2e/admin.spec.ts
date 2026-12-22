@@ -148,3 +148,25 @@ test('a join that waits for approval holds its filing until it is cancelled', as
 	await page.getByRole('button', { name: 'Cancel filing Approval Club into GNU/Weeb network' }).click();
 	await expect(pending).toHaveCount(held);
 });
+
+// A form field stretches its text inputs over its width; the switches
+// in one keep their own size, and nothing runs out of the dialog.
+for (const width of [1280, 390]) {
+	test(`the policy dialog of an MCP token shows its switches whole at ${width} px`, async ({ page }) => {
+		await page.goto('/mcp-admin/tokens');
+		await page.locator('tr', { hasText: 'laptop' }).getByRole('button', { name: 'Policy' }).click();
+		await page.setViewportSize({ width, height: 800 });
+		const d = page.getByRole('dialog');
+		const switches = d.getByRole('checkbox');
+		await expect(switches).toHaveCount(20);
+		for (const s of await switches.all()) {
+			expect(await s.evaluate((el) => [(el as HTMLElement).offsetWidth, (el as HTMLElement).offsetHeight])).toEqual([34, 20]);
+		}
+		const wide = await d.evaluate((el) => [el, ...el.querySelectorAll('*')]
+			.filter((x) => !x.matches('.a-sr, code') && getComputedStyle(x).display !== 'inline' && x.scrollWidth > x.clientWidth + 1).map((x) => x.className || x.tagName));
+		expect(wide).toEqual([]);
+		const s = d.getByRole('checkbox', { name: 'telegram_search_messages' });
+		await d.getByText('telegram_search_messages', { exact: true }).click();
+		await expect(s).toBeChecked();
+	});
+}

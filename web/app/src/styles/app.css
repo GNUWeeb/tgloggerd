@@ -546,10 +546,12 @@
 .app .a-field { display: grid; gap: 6px; }
 .app .a-field-label { font-weight: 550; font-size: 13px; }
 .app .a-field-hint { color: var(--fg-3); font-size: 12px; }
-.app .a-field input, .app .a-inputwrap {
+/* Not a switch (Switch in ui/forms.tsx), which keeps its own size; :where
+   leaves the rule's weight as it is for those that override it. */
+.app .a-field input:where(:not(.a-switch)), .app .a-inputwrap {
 	height: 36px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); padding: 0 10px; width: 100%; color: var(--fg);
 }
-.app .a-field input:focus, .app .a-inputwrap:focus-within { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.app .a-field input:where(:not(.a-switch)):focus, .app .a-inputwrap:focus-within { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .app .a-inputwrap { display: flex; align-items: center; gap: 6px; padding-right: 4px; }
 .app .a-inputwrap input { border: 0; height: 100%; padding: 0; background: none; box-shadow: none !important; }
 /* Masks a secret typed into a text field (SecretInput in ui/forms.tsx). */
@@ -761,7 +763,7 @@
 .app .a-tokscope-cell { max-width: 320px; }
 .app .a-tokscope { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .app .a-tokscope .a-pill { margin-right: 0; }
-.app .a-tokpolicy-tools { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 2px 12px; }
+.app .a-tokpolicy-tools { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: 8px 12px; }
 .app .a-tokpolicy-tools code { font-size: 12px; }
 .app .a-tokscope-e.off { background: var(--hover); color: var(--fg-3); text-decoration: line-through; }
 .app .a-tokscope-e.hidden { background: var(--hover); color: var(--fg-3); font-style: italic; }
