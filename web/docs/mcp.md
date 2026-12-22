@@ -177,6 +177,15 @@ such as a bot that answers in a chat. Its settings are independent:
   to name, and `telegram_get_group` still takes `group_ids`, which names each group and
   returns no message. It is a guard against a program's mistake and not a narrower scope:
   the token still reads any chat of its scope, one per call.
+- **Link unstored files** (`link_unstored_files`, web migration 000024,
+  [decision](../../docs/design/decisions/2026-12-23-mcp-unstored-links.md)): the one
+  setting that gives more. A message's file that is not stored (`media`, in messages,
+  earlier versions and a message's history) and a link preview's `image` carry a `url`
+  too, still with `stored: false`, when a request without a session may have it fetched:
+  its size is known and under `TG_MAX_STORE_FILE_SIZE`, and the daemon's API is
+  configured. Opening the link fetches the file from Telegram and stores it
+  ([Opening a file link](#opening-a-file-link)). Group photos, profile photos and the
+  photo histories keep to stored files. **No file URLs** wins over it.
 
 The defaults are a token's behaviour before the policy, so a token without one answers
 byte for byte as before. The policy is read with the token on every request. Each part
@@ -938,7 +947,8 @@ Fetchable URLs appear wherever the archive holds a file: profile photos
 (`profile_photo_url`), group photos (`photo_url`), message attachments
 (`media.url`), and every photo entry in both history tools.
 
-A URL is emitted **only when the bytes are actually stored**. A file can be recorded
+A URL is emitted **only when the bytes are actually stored**, unless the token's policy
+[links unstored files](#token-policy-go-service). A file can be recorded
 without its bytes: at or above `TG_MAX_STORE_FILE_SIZE`, from a chat the logging account is
 not a member of, or evicted from the store since. `/files/<token>` then has to fetch it from
 Telegram ([media.md](media.md)), which a request without a session (an MCP client's) may do
@@ -1003,7 +1013,8 @@ hostile text may be compromised:
 - with the **policy** (Token policy) `{"tools": ["telegram_search_messages",
   "telegram_list_groups", "telegram_list_group_senders", "telegram_message_activity"],
   "no_file_urls": true, "hide_deleted": true, "require_group_id": true}`; leave out the
-  tools the program does not use;
+  tools the program does not use, and for one that reads the files itself set
+  `no_file_urls` to false and `link_unstored_files` to true;
 - the groups exposed **`mcp_readable`** only, not `web_public`, unless their chat is
   meant to be public on the web too (Exposure).
 
@@ -1123,8 +1134,26 @@ with `result.isError: false`:
 - `reply_to_message_id` only for a reply within the chat; a reply to another chat has
   `reply_is_cross_chat: true` instead (Replies).
 - `media` only on a message with a file: `file_id`, `type`, `size`, `stored`, and
-  `filename` and `extension` when known (a photo usually has no file name). With no
-  file URLs it never has `url`.
+  `filename` and `extension` when known (a photo usually has no file name). It has a
+  `url` when the file is stored or, with `link_unstored_files`, when opening the link can
+  fetch it; with no file URLs, never.
+
+### Opening a file link
+
+A `url` is `https://<site>/files/<token>`, the token made of letters, digits, `-` and `_`
+only. `GET` it, with no header and no session:
+
+- **200** with the file itself, from the start, never a redirect. A `Range` header is
+  answered with 206; send none to get the whole file.
+- A file that cannot be had is an **error status**, never a 200 with an error page: 404
+  (unknown, or not stored and not fetchable), 403 (too big to fetch without a session),
+  410 (no longer on Telegram), 503 (busy or restarting, with `Retry-After`), 502, or 504
+  (Telegram took longer than `TG_FETCH_TIMEOUT_SECS`, 30 by default; the fetch goes on,
+  so a later try may find it stored).
+
+A stored file starts at once. One with `stored: false` is fetched from Telegram **whole
+before the first byte is sent**, so the wait grows with its size; allow for the 504's
+time before giving up. Once fetched it is stored, and opens at once until evicted.
 
 ### Counting
 
@@ -1435,7 +1464,7 @@ The Go service serves the administration as JSON operations
   for a superadmin.
 - Policy ([Token policy](#token-policy-go-service)): `policy` is
   `{"tools": [names], "no_file_urls": b, "hide_deleted": b,
-  "require_group_id": b}`, written when minting or by PATCH, which
+  "require_group_id": b, "link_unstored_files": b}`, written when minting or by PATCH, which
   replaces it as a whole; a field left out is its default (no tools for
   every tool, false for each switch), so `{}` is the default policy
   again. A tool `/mcp` does not have is 400
@@ -1494,7 +1523,8 @@ The Go service serves the administration as JSON operations
   `mcp_token_revoke`, `mcp_token_transfer` (`from <id> to <id>`, 0 for
   no owner record), `mcp_token_scope` (`token <id>: <entries>`, or
   `all exposed groups`), `mcp_token_policy` (`token <id>: `, then `no file URLs; `,
-  `hide deleted; ` and `require group_id; ` when set, then `tools <names>` or `every tool`,
+  `hide deleted; `, `require group_id; ` and `link unstored files; ` when set, then
+  `tools <names>` or `every tool`,
   so a row cut to 255 characters loses tool names, never a switch; at
   minting only when it is not the default), beside the ownership rows `owner_set` and
   `owner_transfer` (with the group or the token's id and name, never

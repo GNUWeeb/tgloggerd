@@ -447,21 +447,24 @@ func (s *Server) createMcpToken(w http.ResponseWriter, r *http.Request) {
 
 // mcpPolicyIn is a token's policy as a body gives it
 // (decisions/2026-12-21-mcp-token-policy.md,
-// 2026-12-22-mcp-require-group.md); a field left out is its default.
+// 2026-12-22-mcp-require-group.md, 2026-12-23-mcp-unstored-links.md);
+// a field left out is its default.
 type mcpPolicyIn struct {
-	Tools          []string `json:"tools"`
-	NoFileURLs     bool     `json:"no_file_urls"`
-	HideDeleted    bool     `json:"hide_deleted"`
-	RequireGroupID bool     `json:"require_group_id"`
+	Tools             []string `json:"tools"`
+	NoFileURLs        bool     `json:"no_file_urls"`
+	HideDeleted       bool     `json:"hide_deleted"`
+	RequireGroupID    bool     `json:"require_group_id"`
+	LinkUnstoredFiles bool     `json:"link_unstored_files"`
 }
 
 // mcpPolicyJSON is a token's policy in the tokens list
 // (McpTokenPolicy); tools is empty for every tool.
 type mcpPolicyJSON struct {
-	Tools          []string `json:"tools"`
-	NoFileURLs     bool     `json:"no_file_urls"`
-	HideDeleted    bool     `json:"hide_deleted"`
-	RequireGroupID bool     `json:"require_group_id"`
+	Tools             []string `json:"tools"`
+	NoFileURLs        bool     `json:"no_file_urls"`
+	HideDeleted       bool     `json:"hide_deleted"`
+	RequireGroupID    bool     `json:"require_group_id"`
+	LinkUnstoredFiles bool     `json:"link_unstored_files"`
 }
 
 func policyJSON(p webdb.MCPTokenPolicy) mcpPolicyJSON {
@@ -470,7 +473,7 @@ func policyJSON(p webdb.MCPTokenPolicy) mcpPolicyJSON {
 		tools = []string{}
 	}
 	return mcpPolicyJSON{Tools: tools, NoFileURLs: p.NoFileURLs, HideDeleted: p.HideDeleted,
-		RequireGroupID: p.RequireGroupID}
+		RequireGroupID: p.RequireGroupID, LinkUnstoredFiles: p.LinkUnstoredFiles}
 }
 
 // tokenPolicy checks a policy from a request body: every tool it names
@@ -497,6 +500,7 @@ func (s *Server) tokenPolicy(w http.ResponseWriter, r *http.Request, v scope.Vie
 		}
 	}
 	p.NoFileURLs, p.HideDeleted, p.RequireGroupID = in.NoFileURLs, in.HideDeleted, in.RequireGroupID
+	p.LinkUnstoredFiles = in.LinkUnstoredFiles
 	return p, true
 }
 

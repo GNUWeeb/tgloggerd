@@ -1240,11 +1240,11 @@ const MCP_TOOLS = ['telegram_count_user_messages', 'telegram_get_group', 'telegr
 	'telegram_get_users', 'telegram_list_group_admins', 'telegram_list_group_senders', 'telegram_list_groups',
 	'telegram_list_recent_messages', 'telegram_message_activity', 'telegram_popular_words', 'telegram_reply_pairs',
 	'telegram_search_messages', 'telegram_top_messages'];
-type McpPolicy = { tools: string[]; no_file_urls: boolean; hide_deleted: boolean; require_group_id: boolean };
+type McpPolicy = { tools: string[]; no_file_urls: boolean; hide_deleted: boolean; require_group_id: boolean; link_unstored_files: boolean };
 const MCP_POLICIES: Record<number, McpPolicy> = {
-	2: { tools: ['telegram_list_groups', 'telegram_search_messages'], no_file_urls: true, hide_deleted: true, require_group_id: true },
+	2: { tools: ['telegram_list_groups', 'telegram_search_messages'], no_file_urls: true, hide_deleted: true, require_group_id: true, link_unstored_files: true },
 };
-const mcpPolicyOf = (id: number): McpPolicy => MCP_POLICIES[id] ?? { tools: [], no_file_urls: false, hide_deleted: false, require_group_id: false };
+const mcpPolicyOf = (id: number): McpPolicy => MCP_POLICIES[id] ?? { tools: [], no_file_urls: false, hide_deleted: false, require_group_id: false, link_unstored_files: false };
 // A policy from a body, as Go checks it: a tool /mcp does not have is
 // 400; each tool once, in the order of tools/list.
 function checkMcpPolicy(p): [number, unknown] {
@@ -1252,7 +1252,7 @@ function checkMcpPolicy(p): [number, unknown] {
 	const tools: unknown[] = Array.isArray(p.tools) ? p.tools : [];
 	const bad = tools.find((t) => !MCP_TOOLS.includes(String(t)));
 	if (bad !== undefined) return [400, { error: 'bad_request', message: `${String(bad)} is not a tool of the MCP endpoint; a token's policy allows tools by their names in tools/list.` }];
-	return [200, { tools: MCP_TOOLS.filter((t) => tools.includes(t)), no_file_urls: !!p.no_file_urls, hide_deleted: !!p.hide_deleted, require_group_id: !!p.require_group_id }];
+	return [200, { tools: MCP_TOOLS.filter((t) => tools.includes(t)), no_file_urls: !!p.no_file_urls, hide_deleted: !!p.hide_deleted, require_group_id: !!p.require_group_id, link_unstored_files: !!p.link_unstored_files }];
 }
 
 // Each token's scope (McpScopeEntry): federations, groups and, given by

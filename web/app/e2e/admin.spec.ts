@@ -158,7 +158,7 @@ for (const width of [1280, 390]) {
 		await page.setViewportSize({ width, height: 800 });
 		const d = page.getByRole('dialog');
 		const switches = d.getByRole('checkbox');
-		await expect(switches).toHaveCount(20);
+		await expect(switches).toHaveCount(21);
 		for (const s of await switches.all()) {
 			expect(await s.evaluate((el) => [(el as HTMLElement).offsetWidth, (el as HTMLElement).offsetHeight])).toEqual([34, 20]);
 		}

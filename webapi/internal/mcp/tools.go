@@ -23,7 +23,10 @@ import (
 type telegram struct {
 	db       *sql.DB
 	fileLink func(id int64) string // through fileURL only
-	now      func() time.Time
+	// fetchable is whether opening the link of a file of this size,
+	// not stored, may fetch it from Telegram: through mediaURL only.
+	fetchable func(size uint64) bool
+	now       func() time.Time
 	// self is the logging account's Telegram user id, 0 while unknown
 	// (private.go).
 	self    func() int64
@@ -40,11 +43,14 @@ const Instructions = "Read-only access to a Telegram message archive. Only " +
 // NewTelegramServer is the MCP server of the Telegram archive, reading
 // the logger's schema through db. fileURL makes the absolute
 // /files/<token> link of a stored file, "" when no public base URL is
-// configured (the link is then left out). self is the logging
+// configured (the link is then left out). fetchable is whether whoever
+// opens such a link without a session may have a file of this size
+// that is not stored fetched from Telegram; nil never. self is the logging
 // account's Telegram user id, 0 while unknown, given as the sender of
 // the private messages it sent; nil knows none.
-func NewTelegramServer(db *sql.DB, fileURL func(id uint64) string, self func() int64) *Server {
-	t := &telegram{db: db, now: time.Now, self: self}
+func NewTelegramServer(db *sql.DB, fileURL func(id uint64) string, fetchable func(size uint64) bool,
+	self func() int64) *Server {
+	t := &telegram{db: db, now: time.Now, fetchable: fetchable, self: self}
 	t.fileLink = func(id int64) string {
 		if id == 0 || fileURL == nil {
 			return ""
@@ -67,6 +73,19 @@ func (t *telegram) fileURL(ctx context.Context, id int64) string {
 		return ""
 	}
 	return t.fileLink(id)
+}
+
+// mediaURL is fileURL for the file of a message, its media or its link
+// preview's picture: "" for one that is not stored, unless the token's
+// policy links those too (policy.go, LinkUnstoredFiles) and the link
+// can fetch it. A size of 0 is an unknown one, which may turn out too
+// big for a link without a session, so it gets none.
+func (t *telegram) mediaURL(ctx context.Context, id int64, stored bool, size int64) string {
+	if !stored && (!policyOf(ctx).LinkUnstoredFiles || size <= 0 ||
+		t.fetchable == nil || !t.fetchable(uint64(size))) {
+		return ""
+	}
+	return t.fileURL(ctx, id)
 }
 
 func (t *telegram) tools() []Tool {

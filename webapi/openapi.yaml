@@ -3933,10 +3933,10 @@ paths:
         (McpTokensProps.tool_options) is 400 bad_request, and nothing
         is changed. An unchanged policy audits nothing; a change is
         audited as mcp_token_policy (token <id>: "no file URLs", "hide
-        deleted" and "require group_id" when set, then tools <names> or
-        every tool, so a row cut to its length loses tool names, never
-        a switch). The policy is applied from the token's next request
-        on.
+        deleted", "require group_id" and "link unstored files" when set,
+        then tools <names> or every tool, so a row cut to its length
+        loses tool names, never a switch). The policy is applied from
+        the token's next request on.
       security:
         - session: []
           csrf: []
@@ -11391,8 +11391,9 @@ components:
       type: object
       description: >-
         What a token may do (web/docs/mcp.md "Token policy",
-        decisions/2026-12-21-mcp-token-policy.md and
-        2026-12-22-mcp-require-group.md). tools is the tools it
+        decisions/2026-12-21-mcp-token-policy.md,
+        2026-12-22-mcp-require-group.md and
+        2026-12-23-mcp-unstored-links.md). tools is the tools it
         may call, by name, each once in the order of tools/list; empty
         for every tool. Any other tool is, for this token, a tool that
         does not exist: tools/list leaves it out and a call answers as
@@ -11400,12 +11401,16 @@ components:
         answers (media, photos, a link preview's image), keeping the
         metadata and the address of the page a link preview shows.
         hide_deleted leaves deleted messages out of every message tool,
-        with their edit history and deletion details. require_group_id refuses a call of a message
-        tool that names no chat in its group_id, which otherwise reads
-        every group in the token's scope. A field left out when writing
+        with their edit history and deletion details. require_group_id
+        refuses a call of a message tool that names no chat in its
+        group_id, which otherwise reads every group in the token's
+        scope. link_unstored_files gives a
+        message's file that is not stored, and a link preview's image,
+        a link too, when opening it may fetch the file from Telegram;
+        no_file_urls wins over it. A field left out when writing
         is its default: empty and false, which is a token's behaviour
         without a policy.
-      required: [tools, no_file_urls, hide_deleted, require_group_id]
+      required: [tools, no_file_urls, hide_deleted, require_group_id, link_unstored_files]
       properties:
         tools:
           type: array
@@ -11416,6 +11421,8 @@ components:
         hide_deleted:
           type: boolean
         require_group_id:
+          type: boolean
+        link_unstored_files:
           type: boolean
     McpTokenPolicyWrite:
       type: object
@@ -11432,6 +11439,8 @@ components:
         hide_deleted:
           type: boolean
         require_group_id:
+          type: boolean
+        link_unstored_files:
           type: boolean
     McpRead:
       type: object

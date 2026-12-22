@@ -16,35 +16,41 @@ import (
 )
 
 // The policy of each MCP token (web_mcp_tokens' allowed_tools,
-// no_file_urls and hide_deleted, web migration 000022, and
-// require_group_id, 000023; decisions/2026-12-21-mcp-token-policy.md,
-// 2026-12-22-mcp-require-group.md). /mcp reads it with the token
-// (mcp.ResolveToken); this is the administration's side.
+// no_file_urls and hide_deleted, web migration 000022,
+// require_group_id, 000023, and link_unstored_files, 000024;
+// decisions/2026-12-21-mcp-token-policy.md,
+// 2026-12-22-mcp-require-group.md, 2026-12-23-mcp-unstored-links.md).
+// /mcp reads it with the token (mcp.ResolveToken); this is the
+// administration's side.
 
 // MCPTokenPolicy is a token's policy. The zero value is the default:
-// every tool, file URLs, deleted messages, calls that name no chat.
+// every tool, URLs of stored files, deleted messages, calls that name
+// no chat.
 type MCPTokenPolicy struct {
 	// Tools is the allowlist, nil for every tool; stored as NULL when
 	// empty.
-	Tools          []string
-	NoFileURLs     bool
-	HideDeleted    bool
-	RequireGroupID bool
+	Tools             []string
+	NoFileURLs        bool
+	HideDeleted       bool
+	RequireGroupID    bool
+	LinkUnstoredFiles bool
 }
 
 // IsZero is whether p is the default policy.
 func (p MCPTokenPolicy) IsZero() bool {
-	return len(p.Tools) == 0 && !p.NoFileURLs && !p.HideDeleted && !p.RequireGroupID
+	return len(p.Tools) == 0 && !p.NoFileURLs && !p.HideDeleted &&
+		!p.RequireGroupID && !p.LinkUnstoredFiles
 }
 
 // Equal is whether p and q allow the same.
 func (p MCPTokenPolicy) Equal(q MCPTokenPolicy) bool {
 	return slices.Equal(p.Tools, q.Tools) && p.NoFileURLs == q.NoFileURLs &&
-		p.HideDeleted == q.HideDeleted && p.RequireGroupID == q.RequireGroupID
+		p.HideDeleted == q.HideDeleted && p.RequireGroupID == q.RequireGroupID &&
+		p.LinkUnstoredFiles == q.LinkUnstoredFiles
 }
 
 // MCPPolicyText is a policy for an audit row: "no file URLs; hide
-// deleted; require group_id; tools a, b", "every tool" for the default.
+// deleted; require group_id; link unstored files; tools a, b", "every tool" for the default.
 // The switches come first and the tools last, so a row cut to the
 // column's length loses tool names, never a switch.
 func MCPPolicyText(p MCPTokenPolicy) string {
@@ -57,6 +63,9 @@ func MCPPolicyText(p MCPTokenPolicy) string {
 	}
 	if p.RequireGroupID {
 		parts = append(parts, "require group_id")
+	}
+	if p.LinkUnstoredFiles {
+		parts = append(parts, "link unstored files")
 	}
 	if len(p.Tools) > 0 {
 		parts = append(parts, "tools "+strings.Join(p.Tools, ", "))
@@ -103,9 +112,9 @@ func SetMCPTokenPolicy(ctx context.Context, db *sql.DB, token uint64, p MCPToken
 		old   MCPTokenPolicy
 		tools []byte
 	)
-	err = tx.QueryRowContext(ctx, "SELECT allowed_tools, no_file_urls, hide_deleted, require_group_id "+
-		"FROM web_mcp_tokens WHERE id = ? FOR UPDATE", token).
-		Scan(&tools, &old.NoFileURLs, &old.HideDeleted, &old.RequireGroupID)
+	err = tx.QueryRowContext(ctx, "SELECT allowed_tools, no_file_urls, hide_deleted, require_group_id, "+
+		"link_unstored_files FROM web_mcp_tokens WHERE id = ? FOR UPDATE", token).
+		Scan(&tools, &old.NoFileURLs, &old.HideDeleted, &old.RequireGroupID, &old.LinkUnstoredFiles)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, ErrNoToken
 	}
@@ -123,8 +132,8 @@ func SetMCPTokenPolicy(ctx context.Context, db *sql.DB, token uint64, p MCPToken
 		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE web_mcp_tokens SET allowed_tools = ?, no_file_urls = ?, "+
-		"hide_deleted = ?, require_group_id = ? WHERE id = ?",
-		col, p.NoFileURLs, p.HideDeleted, p.RequireGroupID, token); err != nil {
+		"hide_deleted = ?, require_group_id = ?, link_unstored_files = ? WHERE id = ?",
+		col, p.NoFileURLs, p.HideDeleted, p.RequireGroupID, p.LinkUnstoredFiles, token); err != nil {
 		return false, err
 	}
 	return true, tx.Commit()
