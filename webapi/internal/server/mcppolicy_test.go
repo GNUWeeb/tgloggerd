@@ -75,7 +75,8 @@ var allMCPTools = []string{
 	"telegram_get_message_history", "telegram_get_messages", "telegram_get_user",
 	"telegram_get_user_history", "telegram_get_users", "telegram_list_group_admins",
 	"telegram_list_group_senders", "telegram_list_groups", "telegram_list_recent_messages",
-	"telegram_popular_words", "telegram_search_messages",
+	"telegram_popular_words", "telegram_reply_pairs", "telegram_search_messages",
+	"telegram_top_messages",
 }
 
 // policyCalls is a call of every tool, each answer of which a policy
@@ -97,6 +98,8 @@ func policyCalls() []struct {
 		{"telegram_count_user_messages", map[string]any{"group_id": mcpG1, "user_id": 9300000002}},
 		{"telegram_popular_words", map[string]any{"group_id": mcpG1, "start_date": 0,
 			"include_stopwords": true}},
+		{"telegram_top_messages", map[string]any{"group_id": mcpG1, "by": "replies"}},
+		{"telegram_reply_pairs", map[string]any{"group_id": mcpG1, "include_self": true}},
 		{"telegram_search_messages", map[string]any{"limit": 200, "include_total": true}},
 		{"telegram_get_messages", map[string]any{"group_id": mcpG1, "include_history": true,
 			"message_ids": []any{101 << 20, 103 << 20, 105 << 20, 110 << 20}}},
