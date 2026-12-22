@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // An MCP token's policy on the tokens page: the tools it may call
 // (none ticked: every tool), whether its answers may carry file links,
-// and whether it sees deleted messages
-// (decisions/2026-12-21-mcp-token-policy.md). The list's summary and
-// the form's editor.
+// whether it sees deleted messages, and whether each call has to name
+// its chat (decisions/2026-12-21-mcp-token-policy.md,
+// decisions/2026-12-22-mcp-require-group.md). The list's summary and the
+// form's editor.
 import { Pill } from '../ui/primitives.tsx';
 import { Switch } from '../ui/forms.tsx';
 import type { S } from '../api/schema.ts';
@@ -23,6 +24,7 @@ export function PolicySummary({ policy }: { policy: Policy }) {
 			{policy.tools.length > 0 ? <span title={policy.tools.join(', ')}><Pill tone="info">{policy.tools.length === 1 ? '1 tool' : `${policy.tools.length} tools`}</Pill></span> : <Pill>Every tool</Pill>}
 			{policy.no_file_urls && <Pill tone="muted">No file links</Pill>}
 			{policy.hide_deleted && <Pill tone="muted">No deleted messages</Pill>}
+			{policy.require_group_id && <Pill tone="muted">One chat per call</Pill>}
 		</span>
 	);
 }
@@ -40,6 +42,7 @@ export function PolicyEditor({ value, onChange, options }: { value: Policy; onCh
 			<span className="a-field-hint">{value.tools.length ? 'Any other tool does not exist for this token.' : 'None ticked: every tool.'}</span>
 			<Switch checked={value.no_file_urls} onChange={(on) => onChange({ ...value, no_file_urls: on })} label="No file links: answers carry no URL of a file or photo" />
 			<Switch checked={value.hide_deleted} onChange={(on) => onChange({ ...value, hide_deleted: on })} label="Hide deleted messages, with their earlier versions" />
+			<Switch checked={value.require_group_id} onChange={(on) => onChange({ ...value, require_group_id: on })} label="One chat per call: a search or list of messages that names no group_id is refused" />
 		</div>
 	);
 }
