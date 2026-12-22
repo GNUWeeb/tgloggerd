@@ -76,13 +76,14 @@ func (t *telegram) tools() []Tool {
 		t.getGroupHistoryTool(),
 		t.listGroupAdminsTool(),
 		t.listRecentMessagesTool(),
-		t.listGroupSendersTool(),
-		t.countUserMessagesTool(),
-		t.messageActivityTool(),
+		t.withFreshness(lastDateKey, t.listGroupSendersTool()),
+		// last_message_date is the user's own there.
+		t.withFreshness("group_last_message_date", t.countUserMessagesTool()),
+		t.withFreshness(lastDateKey, t.messageActivityTool()),
 		t.popularWordsTool(),
-		t.topMessagesTool(),
-		t.replyPairsTool(),
-		t.searchMessagesTool(),
+		t.withFreshness(lastDateKey, t.topMessagesTool()),
+		t.withFreshness(lastDateKey, t.replyPairsTool()),
+		t.withFreshness(lastDateKey, t.searchMessagesTool()),
 		t.getMessagesTool(),
 		t.getMessageHistoryTool(),
 		t.getUserTool(),
@@ -318,7 +319,7 @@ func (t *telegram) listGroups(ctx context.Context, args map[string]any) (any, er
 		// The freshness value, only when asked, so every other answer
 		// stays as it was: telegram_get_group's last_message_date.
 		if fresh {
-			d, err := t.spanEnd(ctx, strconv.FormatInt(r.i64("id"), 10), true)
+			d, err := t.spanEnd(ctx, groupSource, strconv.FormatInt(r.i64("id"), 10), true)
 			if err != nil {
 				return nil, err
 			}
@@ -546,7 +547,7 @@ func (t *telegram) getGroupOne(ctx context.Context, gid int64, rd readable) (map
 		if last {
 			key = "last_message_date"
 		}
-		d, err := t.spanEnd(ctx, bind, last)
+		d, err := t.spanEnd(ctx, groupSource, bind, last)
 		if err != nil {
 			return nil, err
 		}
@@ -568,7 +569,7 @@ func (t *telegram) getGroupOne(ctx context.Context, gid int64, rd readable) (map
 	return out, nil
 }
 
-// spanEnd is the date of group bind's first message, or its last one,
+// spanEnd is the date of chat bind's first message in src, or its last one,
 // by message id; 0 for none. It is an end of (chat_id, message_id),
 // walked from that end and stopped at the first row, not an aggregate
 // over date. A token that does not see deleted messages gets the live
@@ -576,14 +577,14 @@ func (t *telegram) getGroupOne(ctx context.Context, gid int64, rd readable) (map
 // an outer statement MySQL reads and sorts every message of the group
 // instead. date 0 is a real stored value for some rows, not a bound,
 // so it reads as none.
-func (t *telegram) spanEnd(ctx context.Context, bind string, last bool) (int64, error) {
+func (t *telegram) spanEnd(ctx context.Context, src *msgSource, bind string, last bool) (int64, error) {
 	dir := "ASC"
 	if last {
 		dir = "DESC"
 	}
 	dr, err := execTool(ctx, t.db,
 		"SELECT m.date FROM "+
-			"telegram_group_messages m "+
+			src.table+" m "+
 			"WHERE m.chat_id = ?"+liveCond(ctx)+" "+
 			"ORDER BY m.message_id "+dir+" LIMIT 1",
 		[]any{bind}, queryFailed)
