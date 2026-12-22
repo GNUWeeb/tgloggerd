@@ -290,7 +290,9 @@
 	.app .a-cmdk { width: 36px; padding: 0; justify-content: center; }
 	.app .a-cmdk span, .app .a-cmdk kbd { display: none; }
 	.app .a-content { padding: 16px; }
-	.app .a-table { display: none; }
+	/* Only a table with a list to take its place (DataTable in ui/list.tsx);
+	   any other scrolls sideways in its a-tablescroll. */
+	.app .a-tablescroll:has(~ .a-list) { display: none; }
 	.app .a-list { display: block; }
 	.app .a-list a { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
 	.app .a-list-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -318,7 +320,9 @@
 .app .a-quick { height: 28px; padding: 0 10px; border-radius: 999px; border: 1px dashed var(--border-2); background: none; color: var(--fg-2); font-weight: 550; cursor: pointer; }
 .app .a-quick:hover { color: var(--fg); border-style: solid; }
 .app .a-quick.on { background: var(--fg); color: var(--bg); border: 1px solid var(--fg); }
-.app .a-tablescroll { overflow-x: auto; border-radius: 12px 12px 0 0; }
+/* The containing block of the hidden labels (a-sr) in its cells, which
+   would otherwise widen the page by where they are in the row. */
+.app .a-tablescroll { position: relative; overflow-x: auto; border-radius: 12px 12px 0 0; }
 .app .a-table th { position: static; }
 .app .a-rowlink:hover { color: var(--accent-text); }
 .app .a-list-row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-bottom: 1px solid var(--border); }

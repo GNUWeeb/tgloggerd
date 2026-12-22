@@ -170,3 +170,20 @@ for (const width of [1280, 390]) {
 		await expect(s).toBeChecked();
 	});
 }
+
+// On a phone a list page shows its rows as a list of links; a table
+// without such a list stays, and scrolls inside its card.
+test('every table is readable at phone width', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 800 });
+	for (const path of ['/mcp-admin/tokens', '/mcp-admin/groups', '/platform-fwd/bots', '/platform-fwd/telegram-discord',
+		'/platform-fwd/discord-telegram']) {
+		await page.goto(path);
+		await expect(page.locator('.a-table tbody tr').first(), path).toBeVisible();
+		expect(await page.evaluate(() => document.documentElement.scrollWidth), `${path} is wider than the screen`).toBeLessThanOrEqual(390);
+	}
+	for (const path of ['/users', '/groups', '/settings/accounts', '/groups/-1001669109501/admins', '/groups/-1001669109501/members']) {
+		await page.goto(path);
+		await expect(page.locator('.a-list li').first(), path).toBeVisible();
+		await expect(page.locator('.a-table'), path).toBeHidden();
+	}
+});
