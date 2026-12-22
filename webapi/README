@@ -1147,6 +1147,9 @@ fourteen telegram_* tools, the filter tree, the word lists) and
 internal/server/mcp.go the transport. No third-party module: JSON-RPC
 over HTTP is a few lines of the standard library.
 
+A tool the Drogon web did not have: telegram_top_messages
+(internal/mcp/replystats.go).
+
   - Tokens: "Authorization: Bearer tgmcp_<64 hex>", else ?key=, looked
     up in web_mcp_tokens by SHA-256 (web migration 000003). Missing,
     malformed, unknown, revoked or a disabled account's: 401 with a
@@ -1184,7 +1187,7 @@ over HTTP is a few lines of the standard library.
     the answers given otherwise on purpose, each with why (tools/list
     since the message rows' sender_is_bot and telegram_list_groups'
     include_last_message_date were added, then the rows' reply_count
-    and reaction_count).
+    and reaction_count and the tools the Drogon web did not have).
   - The word lists of telegram_popular_words are the Drogon web's
     (stopwords.go, generated from its Stopwords.hpp, keeps that file's
     MIT attribution; noisewords.go is its NoiseWords.hpp plus one

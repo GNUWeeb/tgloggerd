@@ -79,6 +79,7 @@ func (t *telegram) tools() []Tool {
 		t.listGroupSendersTool(),
 		t.countUserMessagesTool(),
 		t.popularWordsTool(),
+		t.topMessagesTool(),
 		t.searchMessagesTool(),
 		t.getMessagesTool(),
 		t.getMessageHistoryTool(),

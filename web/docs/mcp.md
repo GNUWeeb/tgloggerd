@@ -113,7 +113,8 @@ narrows it, except for private chats.
 A private chat is read by **naming it**: pass its chat id (the peer user's id, positive)
 as `group_id` to `telegram_search_messages`, `telegram_list_recent_messages`,
 `telegram_get_messages`, `telegram_get_message_history`, `telegram_popular_words`,
-`telegram_list_group_senders` or `telegram_count_user_messages`. The answers have the
+`telegram_top_messages`, `telegram_list_group_senders` or
+`telegram_count_user_messages`. The answers have the
 groups' shape: `group_id` is the chat id, `group_title` the peer's name, and there are
 no channel posts. A private message also carries `is_outgoing`, true for one the
 logging account sent (with `compact`, only when true; `fields` may name it, though it
@@ -157,8 +158,9 @@ such as a bot that answers in a chat. Its three settings are independent:
   preview and deletion details are not reachable, an id asked for by
   `telegram_get_messages` is in `missing_ids` and `telegram_get_message_history`
   answers as for an unknown id; popular words, the senders' leaderboard and
-  `telegram_count_user_messages` do not count them; a row's `reply_count` leaves out
-  deleted replies; and `telegram_get_group`'s first
+  `telegram_count_user_messages` do not count them; `telegram_top_messages` and a row's
+  `reply_count` leave out deleted messages and deleted replies alike; and
+  `telegram_get_group`'s first
   and last message dates and `telegram_list_groups`' `last_message_date` are the live
   messages'. The stored counters
   (`message_count` of groups and users, `messages_total`, `distinct_senders`) still
@@ -435,6 +437,7 @@ channel post. `compact` drops it when `false`.
 | `telegram_get_message_history` | ONE message's earlier versions and its deletion record. `format: "diff"` for unified diffs. |
 | `telegram_get_messages` | **Batch.** Up to 100 messages of a group by id; `include_history` inlines every revision. |
 | `telegram_popular_words` | A group's most-used words, noise filtered. Defaults to the last 30 days. |
+| `telegram_top_messages` | A group's most replied-to or most reacted messages. Optional date range. |
 
 `last_message_date`, in `telegram_list_groups` when asked and always in
 `telegram_get_group`, is the unix `date` of the group's newest stored message (the one
@@ -514,9 +517,10 @@ which shows no preview of a cross-chat reply. Both keys follow `reply_to_message
 
 ### Replies and reactions as statistics
 
-The archive stores each message's reply target and its reactions
-([decision](../../docs/design/decisions/2026-12-22-mcp-reply-stats.md)). A message row
-gives two counts of them when `fields` names them:
+Two views of the replies and reactions the archive stores
+([decision](../../docs/design/decisions/2026-12-22-mcp-reply-stats.md)).
+
+**On a message row**, when `fields` names them:
 
 - `reply_count`: how many archived messages of the **same chat** reply to it, `0`
   included. It is counted from the replies themselves, not Telegram's own number, which
@@ -527,6 +531,30 @@ gives two counts of them when `fields` names them:
 
 Asking for either costs one more statement per page, over the page's rows alone.
 
+**`telegram_top_messages`** ranks a group's messages by one of them:
+
+```json
+{"group_id": -1009999999999, "by": "reactions", "start_date": "2026-01-01",
+ "end_date": "2026-01-31", "limit": 3, "fields": ["date", "sender_username", "text"]}
+```
+```json
+{"group_id": -1009999999999, "by": "reactions", "count": 1, "limit": 3,
+ "start_date": 1767225600, "end_date": 1769903999,
+ "messages": [{"message_id": 123456700000, "date": 1767225900, "text": "Release day",
+               "sender_username": "someone", "reaction_count": 12}]}
+```
+
+| Argument | |
+|---|---|
+| `group_id` | Required. |
+| `by` | Required: `replies` or `reactions`. |
+| `start_date`, `end_date` | When the ranked message was **sent**, not when it was answered; as for the leaderboard. |
+| `limit` | 1-50, default 10. |
+| `fields`, `truncate_text`, `include_media`, `compact` | The row's shape, as below. |
+
+The rows are ordinary message rows, highest first, newer first among equals. Each carries
+the count it is ranked by, whatever `fields` says; a message without any is not listed.
+
 What the numbers mean:
 
 - **Reactions understate.** They are the totals as last delivered to the logging account,
@@ -535,8 +563,9 @@ What the numbers mean:
 - In a forum group a message that only belongs to a topic is no reply to the topic's first
   message. A comment on a channel post is a reply to the post's copy in the discussion
   group, and counts.
-- Deleted replies count, as in the other counts, unless the token hides them
-  (`hide_deleted`).
+- Deleted messages and replies count, as in the other counts, unless the token hides
+  them (`hide_deleted`): then neither shows or counts.
+- A group the token does not read answers as one without messages: an empty list.
 
 ### Link previews
 

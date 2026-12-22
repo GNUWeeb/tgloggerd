@@ -2,8 +2,9 @@
 
 # Decision log: 2026-12-22, Replies and reactions as statistics over MCP
 
-For the mcp-reply-stats item: the replies and reactions of a message,
-counted (`webapi/internal/mcp/replystats.go`; web/docs/mcp.md, "Replies and
+For the mcp-reply-stats item: the messages with the most replies or
+reactions, and both counts on a message row
+(`webapi/internal/mcp/replystats.go`; web/docs/mcp.md, "Replies and
 reactions as statistics").
 
 ## What is counted
@@ -26,8 +27,9 @@ reactions as statistics").
   out; `[]`, all withdrawn, is 0. The totals are as last delivered and
   understate (message-types.md section 4.7), which the tools'
   descriptions say, since a model quotes the number.
-- `hide_deleted`: a deleted reply is not counted. For any other token it
-  is, as in the other counts.
+- `hide_deleted`: a deleted message is not ranked and a deleted reply not
+  counted. For any other token deleted messages count, as in the other
+  counts. Reaction totals do not depend on it.
 
 ## On a message row
 
@@ -42,8 +44,35 @@ reactions as statistics").
   not columns of the page's own statement, which stays as it was for
   every call.
 
+## `telegram_top_messages`
+
+- The date range is about when the ranked message was sent, so a month's
+  ranking answers "which of this month's messages"; a reply counts
+  whenever it was sent.
+- The count ranked by is in each row whatever `fields` says: a ranking
+  without its number is no answer. At least one; ties are newer first,
+  so the order is total.
+- 50 messages at most: a ranking is read from the top, and each is a
+  full row.
+- A group the token cannot read answers as one without messages: an
+  empty list, no error, nothing that says whether it exists.
+- `group_id` is required, so no call ranks across groups.
+
 ## Cost
 
-No new index: the count reads the `reply_to_id` index for the page's
-messages alone. On a synthetic table of 800,000 messages the statement
-for 200 rows takes 1 ms.
+No new index. Each statement has the 5-second limit. Measured on a
+synthetic table of 800,000 messages, 500,000 of them in one group, 40
+percent replies and 8 percent with reactions:
+
+| | All time | 7 days |
+|---|---|---|
+| by replies | 1.8 s | 0.02 s |
+| by reactions | 1.3 s | 0.01 s |
+
+(`EXPLAIN ANALYZE`, on a busy host.) All time reads each of the group's
+rows once, through `(chat_id, message_id)`, and looks up the target of
+each reply by its primary key. A short range is read from `(chat_id,
+date)`; ranking by replies then looks each message's replies up in the
+`reply_to_id` index instead of reading the group's. The optimizer
+picks between the two by the range, so there is no hint. The row
+counts read the `reply_to_id` index for the page's messages alone.
