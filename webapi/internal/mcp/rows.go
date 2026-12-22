@@ -65,6 +65,51 @@ func requireInt(args map[string]any, name string) (int64, error) {
 	return v, nil
 }
 
+// optionalInt is args[name] as an integer, nil when it is left out or
+// null.
+func optionalInt(args map[string]any, name string) (*int64, error) {
+	v, ok := args[name]
+	if !ok || v == nil {
+		return nil, nil
+	}
+	n, ok := intValue(v)
+	if !ok {
+		return nil, toolErr(name + " must be an integer")
+	}
+	return &n, nil
+}
+
+// optionalBool is args[name] as a boolean, def when it is left out or
+// null.
+func optionalBool(args map[string]any, name string, def bool) (bool, error) {
+	v, ok := args[name]
+	if !ok || v == nil {
+		return def, nil
+	}
+	b, ok := v.(bool)
+	if !ok {
+		return false, toolErr(name + " must be true or false")
+	}
+	return b, nil
+}
+
+// optionalString is args[name] as a string that is not empty, "" when
+// it is left out or null.
+func optionalString(args map[string]any, name string) (string, error) {
+	v, ok := args[name]
+	if !ok || v == nil {
+		return "", nil
+	}
+	s, ok := v.(string)
+	if !ok || s == "" {
+		return "", toolErr(name + " must be a non-empty string")
+	}
+	if len(s) > maxValueLen {
+		return "", toolErr(name + " is too long (max " + strconv.Itoa(maxValueLen) + ")")
+	}
+	return s, nil
+}
+
 // usernameSubq is a user's current public username, by the column that
 // names the user.
 func usernameSubq(userCol string) string {

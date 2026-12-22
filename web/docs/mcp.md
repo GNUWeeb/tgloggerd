@@ -421,7 +421,7 @@ channel post. `compact` drops it when `false`.
 | `telegram_search_messages` | Full filter tree. `include_total` is off by default. |
 | `telegram_get_users` | By `user_id`, `username`, `phone_number` or name. Requires a filter. |
 | `telegram_list_group_admins` | A group's admins, owner first, with the privileges each holds. |
-| `telegram_list_group_senders` | Message-count leaderboard for a group, busiest first. Optional date range. |
+| `telegram_list_group_senders` | Message-count leaderboard for a group, busiest first. Optional date range and [filters](#filtering-the-leaderboard). |
 | `telegram_count_user_messages` | How many messages one user sent to one group. Optional date range. |
 | `telegram_get_user` | One user's full record by id: names, usernames, bio, phone, birthday, flags. |
 | `telegram_get_user_history` | How a profile changed over time: names, usernames, bios, phones, photos. |
@@ -479,10 +479,11 @@ a regular account, so the list is refreshed by polling and can lag a very recent
 Only privileges actually held are listed — 17 booleans, mostly false, are noise.
 
 `telegram_list_group_senders` measures **participation, not membership**. It can only see
-people who have posted, so lurkers never appear; counts include messages later deleted; and
-channel posts and anonymous-admin messages are excluded, since those are sent by the chat
-rather than by a user. The same three caveats apply to `telegram_count_user_messages`,
-which is the single-user form of the same question.
+people who have posted, so lurkers never appear; counts include messages later deleted
+(unless `include_deleted: false` leaves them out); and channel posts and anonymous-admin
+messages are excluded, since those are sent by the chat rather than by a user. The same
+three caveats apply to `telegram_count_user_messages`, which is the single-user form of the
+same question.
 
 Both take **`start_date` and `end_date`**, inclusive, in any format the filter grammar
 accepts (`2026-01-01`, `2026-01-01T10:00:00Z`, or a unix timestamp). A plain-date
@@ -630,6 +631,34 @@ call. Use it instead of looping:
 `{groups, missing_ids}` instead of a single object. A repeated id is looked up once, in
 the order first given. Only a group that is not readable is in `missing_ids`; a statement
 that fails for a readable one (a timeout) fails the whole call with its error.
+
+### Filtering the leaderboard
+
+`telegram_list_group_senders` counts only some of a group's messages when it is given any
+of these ([decision](../../docs/design/decisions/2026-12-22-mcp-sender-filters.md)):
+
+| Argument | Counts only |
+|---|---|
+| `after_message_id`, `before_message_id` | messages with a greater, or a smaller, `message_id`; the message named is not counted. |
+| `content_type` | one kind of message: `photo`, `sticker`, `poll`, … (`tools/list` has every kind). |
+| `match` | messages whose text matches one full-text value, with the syntax and limits of [`match`](#filter-grammar). |
+| `exclude_bots: true` | messages of senders that are not bots. |
+| `include_deleted: false` | messages that were not deleted later. A token with hide deleted never counts those, whatever this says. |
+
+They apply together, along with `start_date` and `end_date`, to the board, to its pages
+(`limit`, `offset`) and to `total_senders` alike. "Who talked the most about the kernel
+since that message, bots aside":
+
+```json
+{"group_id": -1009999999999, "after_message_id": 123456700000,
+ "match": "kernel", "exclude_bots": true, "include_total": true}
+```
+
+The answer repeats each filter that is set under its own name (`"match": "kernel"`,
+`"exclude_bots": true`), and one bounded by message ids does not say `"range": "all time"`.
+A filter of the wrong type, an unknown `content_type`, a `match` over its limits and ids
+with none between them are `isError` results. `null` is an argument left out, and a call
+without filters answers as it always did.
 
 ### `telegram_popular_words`
 
@@ -945,6 +974,14 @@ posted here?" reads every message in the group and de-duplicates — 2.3s over o
 236,490 messages to produce 292 names, and proportional to the group's size rather than the
 answer's, so it degrades exactly on the busiest groups. Migration `000023` adds the index,
 making the scan covering: 143ms, at about 8% growth in index size.
+
+**A filtered leaderboard keeps away from `(chat_id, sender_user_id)`.** A filter on more
+than the sender and the date reads the messages' rows, and in that index's order, one
+sender after another, they lie scattered over the table. Measured on a synthetic group of
+500,000 messages, the live ones take 2.6 s that way and 1.0 s through an index that visits
+them about as they are stored, so an optimizer hint leaves that index out (`senderFilter`)
+and MySQL picks among the rest: the range of the message ids or of the dates, or the kind's
+`(content_type, date)`.
 
 At most `MCP_THREADS` tool calls (default 2) run at once and the others wait for a turn,
 which bounds the read-only connections MCP holds. (The Drogon web ran the tools on an

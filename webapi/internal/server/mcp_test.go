@@ -318,6 +318,7 @@ func TestMCPNeverAnswersUnexposed(t *testing.T) {
 		{"telegram_list_recent_messages", map[string]any{"limit": 200}},
 		{"telegram_list_recent_messages", map[string]any{"group_id": mcpG3}},
 		{"telegram_list_group_senders", map[string]any{"group_id": mcpG3, "include_total": true}},
+		{"telegram_list_group_senders", map[string]any{"group_id": mcpG3, "match": "kernel", "exclude_bots": true}},
 		{"telegram_count_user_messages", map[string]any{"group_id": mcpG3, "user_id": 9300000002}},
 		{"telegram_popular_words", map[string]any{"group_id": mcpG3, "start_date": 0, "include_stopwords": true}},
 		{"telegram_search_messages", map[string]any{"limit": 200, "include_total": true}},
