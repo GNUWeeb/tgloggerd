@@ -1143,7 +1143,7 @@ the gwmcp library and its MCP tools): the same path, transport,
 methods, tools, arguments and answers, byte for byte, and the same
 bearer tokens. web/docs/mcp.md describes the behaviour; internal/mcp is the
 engine (JSON-RPC framing, initialize, ping, tools/list, tools/call, the
-fourteen telegram_* tools, the filter tree, the word lists) and
+telegram_* tools, the filter tree, the word lists) and
 internal/server/mcp.go the transport. No third-party module: JSON-RPC
 over HTTP is a few lines of the standard library.
 

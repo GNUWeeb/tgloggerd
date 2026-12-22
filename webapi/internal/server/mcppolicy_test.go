@@ -75,7 +75,7 @@ var allMCPTools = []string{
 	"telegram_get_message_history", "telegram_get_messages", "telegram_get_user",
 	"telegram_get_user_history", "telegram_get_users", "telegram_list_group_admins",
 	"telegram_list_group_senders", "telegram_list_groups", "telegram_list_recent_messages",
-	"telegram_popular_words", "telegram_search_messages",
+	"telegram_message_activity", "telegram_popular_words", "telegram_search_messages",
 }
 
 // policyCalls is a call of every tool, each answer of which a policy
@@ -95,6 +95,8 @@ func policyCalls() []struct {
 		{"telegram_list_recent_messages", map[string]any{"limit": 200}},
 		{"telegram_list_group_senders", map[string]any{"group_id": mcpG1, "include_total": true}},
 		{"telegram_count_user_messages", map[string]any{"group_id": mcpG1, "user_id": 9300000002}},
+		{"telegram_message_activity", map[string]any{"group_id": mcpG1, "bucket": "day",
+			"end_date": 1794702000}},
 		{"telegram_popular_words", map[string]any{"group_id": mcpG1, "start_date": 0,
 			"include_stopwords": true}},
 		{"telegram_search_messages", map[string]any{"limit": 200, "include_total": true}},
@@ -424,6 +426,14 @@ func TestMCPPolicyHideDeleted(t *testing.T) {
 					if s["user_id"] == float64(mcpTono) && s["messages_in_group"] != float64(3) {
 						return fmt.Sprint("Tono's ", s["messages_in_group"])
 					}
+				}
+				return ""
+			}},
+		{"activity", "telegram_message_activity",
+			map[string]any{"group_id": mcpG1, "bucket": "weekday", "end_date": 1794702000},
+			func(r map[string]any) string {
+				if n := sc(r)["messages"]; n != float64(11) {
+					return fmt.Sprint(n)
 				}
 				return ""
 			}},

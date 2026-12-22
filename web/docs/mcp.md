@@ -113,19 +113,21 @@ narrows it, except for private chats.
 A private chat is read by **naming it**: pass its chat id (the peer user's id, positive)
 as `group_id` to `telegram_search_messages`, `telegram_list_recent_messages`,
 `telegram_get_messages`, `telegram_get_message_history`, `telegram_popular_words`,
-`telegram_list_group_senders` or `telegram_count_user_messages`. The answers have the
-groups' shape: `group_id` is the chat id, `group_title` the peer's name, and there are
-no channel posts. A private message also carries `is_outgoing`, true for one the
-logging account sent (with `compact`, only when true; `fields` may name it, though it
+`telegram_list_group_senders`, `telegram_count_user_messages` or
+`telegram_message_activity`. The answers have the groups' shape: `group_id` is the chat
+id, `group_title` the peer's name, and there are no channel posts. A private message
+also carries `is_outgoing`, true for one the logging account sent (with `compact`, only
+when true; `fields` may name it, though it
 is not in the tools' field lists, so group answers are unchanged). Such a message has
 the logging account as its sender (`sender_user_id`, `sender_name`,
 `sender_username`), as the web's chat shows it, once the daemon has reported the
 account (`GET /v1/status`); until then its sender is 0 with an empty name. The same
 holds for `telegram_get_message_history` (`sender_user_id`, `is_outgoing`), for
 `telegram_list_group_senders`, which lists the logging account among the chat's
-senders, and for `telegram_count_user_messages` and a `sender_user_id` filter, which
-count its messages under its id. Searching
-or listing recent messages without a `group_id` covers groups only, and the group tools
+senders, for `telegram_message_activity`, which counts it as one, and for
+`telegram_count_user_messages` and a `sender_user_id` filter, which count its messages
+under its id. Searching or listing recent messages without a `group_id` covers groups
+only, and the group tools
 (`telegram_get_group`, `telegram_get_group_history`, `telegram_list_group_admins`)
 answer a private chat's id as any unreadable id. `telegram_list_groups` adds
 `private_chats` (`chat_id`, `name`, `username`) and a `private_chats_note` saying how to
@@ -156,10 +158,10 @@ such as a bot that answers in a chat. Its three settings are independent:
   `deleted_at`, `order_by: "deleted_at"` find nothing); their edit history, link
   preview and deletion details are not reachable, an id asked for by
   `telegram_get_messages` is in `missing_ids` and `telegram_get_message_history`
-  answers as for an unknown id; popular words, the senders' leaderboard and
-  `telegram_count_user_messages` do not count them, and `telegram_get_group`'s first
-  and last message dates and `telegram_list_groups`' `last_message_date` are the live
-  messages'. The stored counters
+  answers as for an unknown id; popular words, the senders' leaderboard,
+  `telegram_count_user_messages` and `telegram_message_activity` do not count them, and
+  `telegram_get_group`'s first and last message dates and `telegram_list_groups`'
+  `last_message_date` are the live messages'. The stored counters
   (`message_count` of groups and users, `messages_total`, `distinct_senders`) still
   count them.
 
@@ -423,6 +425,7 @@ channel post. `compact` drops it when `false`.
 | `telegram_list_group_admins` | A group's admins, owner first, with the privileges each holds. |
 | `telegram_list_group_senders` | Message-count leaderboard for a group, busiest first. Optional date range and [filters](#filtering-the-leaderboard). |
 | `telegram_count_user_messages` | How many messages one user sent to one group. Optional date range. |
+| `telegram_message_activity` | A group's messages per hour, day, week or month, or by hour of the day or weekday. [Below](#telegram_message_activity). |
 | `telegram_get_user` | One user's full record by id: names, usernames, bio, phone, birthday, flags. |
 | `telegram_get_user_history` | How a profile changed over time: names, usernames, bios, phones, photos. |
 | `telegram_get_group` | One group's full record: usernames, photo, counts, participant count, message span. |
@@ -659,6 +662,54 @@ The answer repeats each filter that is set under its own name (`"match": "kernel
 A filter of the wrong type, an unknown `content_type`, a `match` over its limits and ids
 with none between them are `isError` results. `null` is an argument left out, and a call
 without filters answers as it always did.
+
+### `telegram_message_activity`
+
+A group's messages counted over time, in one call, with the number of different people who
+sent them ([decision](../../docs/design/decisions/2026-12-22-mcp-activity.md)).
+
+| Argument | Meaning |
+|---|---|
+| `group_id` | Required. A private chat in the token's scope works too. |
+| `bucket` | Required. `hour`, `day`, `week` or `month` for a time line; `hour_of_day` or `weekday` to add up the whole range. |
+| `start_date`, `end_date` | The range, inclusive. Default: from the group's first message, until now. |
+| `utc_offset` | Where days and hours begin: `+07:00`, `-03:30`, `Z`; `-12:00` to `+14:00`, default `+00:00`. A fixed offset: it does not follow summer time. |
+| `sender_user_id` | Only this user's messages. |
+
+```json
+{"group_id": -1009999999999, "bucket": "day", "utc_offset": "+07:00",
+ "start_date": "2026-01-01", "end_date": "2026-01-03"}
+```
+
+```json
+{"group_id": -1009999999999, "bucket": "day", "utc_offset": "+07:00",
+ "start_date": 1767200400, "end_date": 1767459599, "messages": 215, "count": 3,
+ "buckets": [
+  {"start": 1767200400, "start_local": "2026-01-01T00:00:00+07:00", "messages": 143, "senders": 21},
+  {"start": 1767286800, "start_local": "2026-01-02T00:00:00+07:00", "messages": 0, "senders": 0},
+  {"start": 1767373200, "start_local": "2026-01-03T00:00:00+07:00", "messages": 72, "senders": 15}
+ ]}
+```
+
+- **A plain date is a day at `utc_offset`** here, not a UTC day as in the other tools
+  (with the default offset it is the same). A time with an offset or a unix timestamp is
+  the instant it names, and a time without an offset is UTC.
+- The answer always states the range it counted, in unix seconds. `messages` is the total
+  and `count` the number of buckets. Empty buckets are listed, so the time line has no gaps.
+- `start` is the bucket's first second and `start_local` the same at `utc_offset`. The first
+  and the last bucket may be cut by the range: they count only what lies inside it, and the
+  first one's `start` may be before `start_date`. Weeks begin on Monday.
+- An `hour_of_day` bucket is `{"hour": 0-23, "messages", "senders"}` and a `weekday` one
+  `{"weekday": 1-7, "name": "Monday", "messages", "senders"}`, 1 being Monday.
+- `senders` are the distinct users of that bucket, so they do not add up across buckets.
+  A channel post or an anonymous admin's message has no user: it counts in `messages` only.
+  (The leaderboard leaves those messages out, so its counts may add up to less.)
+- Counts include messages later deleted, except for a token with hide deleted.
+- At most **1000 buckets** of time: a range of more is an `isError` result that says how many
+  it holds; use a larger bucket or a shorter range.
+- A chat the token does not reach answers with no buckets (`count: 0`) and no error,
+  whether it exists or not. So does a group that has no message up to `end_date` when no
+  `start_date` is given; the answer's `start_date` is then the same as its `end_date`.
 
 ### `telegram_popular_words`
 
@@ -974,6 +1025,13 @@ posted here?" reads every message in the group and de-duplicates — 2.3s over o
 236,490 messages to produce 292 names, and proportional to the group's size rather than the
 answer's, so it degrades exactly on the busiest groups. Migration `000023` adds the index,
 making the scan covering: 143ms, at about 8% growth in index size.
+
+**Counting by bucket names its index.** `telegram_message_activity` groups by arithmetic on
+`date`, which no index holds, so MySQL sees no use in one over another and walked the
+chat's message ids, reading every row: 1.3s for 500,000 messages of a synthetic group. All
+the statement needs is in `(chat_id, date, sender_user_id)`; with a hint for it, 0.45s. The
+buckets need no time zone table: hours, days and weeks are divisions of `date` plus the
+offset, and months come from the day's number.
 
 **A filtered leaderboard keeps away from `(chat_id, sender_user_id)`.** A filter on more
 than the sender and the date reads the messages' rows, and in that index's order, one
