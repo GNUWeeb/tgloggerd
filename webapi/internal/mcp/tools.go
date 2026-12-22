@@ -2029,6 +2029,9 @@ func (t *telegram) getUser(ctx context.Context, args map[string]any) (any, error
 		return nil, toolErr("no user with id " + bind + " in the archive")
 	}
 	r := rows[0]
+	if phonesHidden(ctx) {
+		delete(r, phoneField)
+	}
 	typ := r.str("type")
 	out := map[string]any{
 		"user_id":       r.i64("id"),
@@ -2144,9 +2147,14 @@ func (t *telegram) getUserHistory(ctx context.Context, args map[string]any) (any
 	}
 	bind := strconv.FormatInt(uid, 10)
 	lim := strconv.Itoa(clampLimit(args))
-	want, err := parseKinds(args, []string{"names", "usernames", "bios", "phone_numbers", "photos"})
+	kinds := userKinds(ctx)
+	picked, err := parseKinds(args, kinds)
 	if err != nil {
 		return nil, err
+	}
+	want := map[string]bool{}
+	for i, k := range kinds {
+		want[k] = picked[i]
 	}
 	out := map[string]any{"user_id": uid}
 	// A user the token's owner does not see answers as an unknown one:
@@ -2155,14 +2163,14 @@ func (t *telegram) getUserHistory(ctx context.Context, args map[string]any) (any
 		if err != nil {
 			return nil, err
 		}
-		for i, k := range []string{"names", "usernames", "bios", "phone_numbers", "photos"} {
-			if want[i] {
+		for _, k := range kinds {
+			if want[k] {
 				out[k] = []any{}
 			}
 		}
 		return out, nil
 	}
-	if want[0] {
+	if want["names"] {
 		if err := t.histList(ctx, out, "names",
 			"SELECT first_name, last_name, created_at FROM "+
 				"telegram_user_hist_name WHERE user_id = ? "+
@@ -2171,7 +2179,7 @@ func (t *telegram) getUserHistory(ctx context.Context, args map[string]any) (any
 			return nil, err
 		}
 	}
-	if want[1] {
+	if want["usernames"] {
 		rows, err := execTool(ctx, t.db,
 			"SELECT username, action, kind, is_collectible, "+
 				"created_at FROM telegram_user_hist_usernames_events "+
@@ -2195,7 +2203,7 @@ func (t *telegram) getUserHistory(ctx context.Context, args map[string]any) (any
 		}
 		out["usernames"] = list
 	}
-	if want[2] {
+	if want["bios"] {
 		if err := t.histList(ctx, out, "bios",
 			"SELECT bio, created_at FROM telegram_user_hist_bio "+
 				"WHERE user_id = ? ORDER BY id DESC LIMIT "+lim,
@@ -2203,8 +2211,8 @@ func (t *telegram) getUserHistory(ctx context.Context, args map[string]any) (any
 			return nil, err
 		}
 	}
-	if want[3] {
-		if err := t.histList(ctx, out, "phone_numbers",
+	if want[phonesKind] {
+		if err := t.histList(ctx, out, phonesKind,
 			"SELECT phone_number, created_at "+
 				"FROM telegram_user_hist_phone_num "+
 				"WHERE user_id = ? ORDER BY id DESC LIMIT "+lim,
@@ -2212,7 +2220,7 @@ func (t *telegram) getUserHistory(ctx context.Context, args map[string]any) (any
 			return nil, err
 		}
 	}
-	if want[4] {
+	if want["photos"] {
 		rows, err := execTool(ctx, t.db,
 			"SELECT h.file_id, h.created_at, f.on_disk "+
 				"FROM telegram_user_hist_profile_photo h "+
@@ -2226,6 +2234,16 @@ func (t *telegram) getUserHistory(ctx context.Context, args map[string]any) (any
 		out["photos"] = t.photoList(ctx, rows)
 	}
 	return out, nil
+}
+
+const phonesKind = "phone_numbers"
+
+// userKinds is the categories of a user's history there are under ctx.
+func userKinds(ctx context.Context) []string {
+	if phonesHidden(ctx) {
+		return []string{"names", "usernames", "bios", "photos"}
+	}
+	return []string{"names", "usernames", "bios", phonesKind, "photos"}
 }
 
 // seesUser is whether the token's owner sees user uid on the web
@@ -2284,14 +2302,16 @@ func (t *telegram) getUsers(ctx context.Context, args map[string]any) (any, erro
 	var c compiled
 	if v, ok := args["filter"]; ok {
 		var err error
-		if c, err = compile(userSchema, v); err != nil {
+		if c, err = compile(usersOf(ctx), v); err != nil {
 			return nil, err
 		}
 	}
 	if c.sql == "" {
-		return nil, toolErr("a filter is required: give at least " +
-			"one of user_id, username, " +
-			"phone_number or a name")
+		names := "user_id, username, phone_number or a name"
+		if phonesHidden(ctx) {
+			names = "user_id, username or a name"
+		}
+		return nil, toolErr("a filter is required: give at least one of " + names)
 	}
 	offset, err := clampOffset(args)
 	if err != nil {
@@ -2327,7 +2347,7 @@ func (t *telegram) getUsers(ctx context.Context, args map[string]any) (any, erro
 	}
 	users := []any{}
 	for _, r := range rows {
-		users = append(users, map[string]any{
+		u := map[string]any{
 			"user_id":       r.i64("id"),
 			"first_name":    r.str("first_name"),
 			"last_name":     r.str("last_name"),
@@ -2342,7 +2362,11 @@ func (t *telegram) getUsers(ctx context.Context, args map[string]any) (any, erro
 			"is_scam":       r.i64("is_scam") != 0,
 			"is_fake":       r.i64("is_fake") != 0,
 			"first_seen":    r.str("created_at"),
-		})
+		}
+		if phonesHidden(ctx) {
+			delete(u, phoneField)
+		}
+		users = append(users, u)
 	}
 	return map[string]any{"users": users, "count": len(users)}, nil
 }

@@ -64,7 +64,8 @@ in the admin UI as a hint and is never acted on; see `migrations/000022` for why
 
 `telegram_get_users` is deliberately *not* gated: it describes accounts, not
 conversations, and returns the same profile data the web UI already shows — including
-phone numbers where the archive has them. On a token a member or an admin owns, the
+phone numbers where the archive has them, unless the token's policy
+[hides them](#token-policy-go-service). On a token a member or an admin owns, the
 user tools (`telegram_get_users`, `telegram_get_user`, `telegram_get_user_history`)
 describe only the users that owner sees on the web
 ([decision](../../docs/design/decisions/2026-11-22-mcp-token-owner-view.md)), by the
@@ -186,6 +187,14 @@ such as a bot that answers in a chat. Its settings are independent:
   configured. Opening the link fetches the file from Telegram and stores it
   ([Opening a file link](#opening-a-file-link)). Group photos, profile photos and the
   photo histories keep to stored files. **No file URLs** wins over it.
+- **Hide phone numbers** (`hide_phone_numbers`, web migration 000025,
+  [decision](../../docs/design/decisions/2026-12-23-mcp-hide-phones.md)): no user tool
+  knows of phone numbers. `telegram_get_user` and the rows of `telegram_get_users` have no
+  `phone_number`, `telegram_get_user_history` has no `phone_numbers`, and asking for
+  either, as a filter field or a kind, is the `isError` result of an unknown one, so a
+  number can not be confirmed by searching for it. The descriptions in `tools/list` still
+  name them. Text is not looked into: a number written in a message, a bio or a name
+  stays.
 
 The defaults are a token's behaviour before the policy, so a token without one answers
 byte for byte as before. The policy is read with the token on every request. Each part
@@ -1014,7 +1023,8 @@ hostile text may be compromised:
   "telegram_list_groups", "telegram_list_group_senders", "telegram_message_activity"],
   "no_file_urls": true, "hide_deleted": true, "require_group_id": true}`; leave out the
   tools the program does not use, and for one that reads the files itself set
-  `no_file_urls` to false and `link_unstored_files` to true;
+  `no_file_urls` to false and `link_unstored_files` to true; for one that looks up
+  members with `telegram_get_user` set `hide_phone_numbers` to true;
 - the groups exposed **`mcp_readable`** only, not `web_public`, unless their chat is
   meant to be public on the web too (Exposure).
 
@@ -1464,7 +1474,8 @@ The Go service serves the administration as JSON operations
   for a superadmin.
 - Policy ([Token policy](#token-policy-go-service)): `policy` is
   `{"tools": [names], "no_file_urls": b, "hide_deleted": b,
-  "require_group_id": b, "link_unstored_files": b}`, written when minting or by PATCH, which
+  "require_group_id": b, "link_unstored_files": b,
+  "hide_phone_numbers": b}`, written when minting or by PATCH, which
   replaces it as a whole; a field left out is its default (no tools for
   every tool, false for each switch), so `{}` is the default policy
   again. A tool `/mcp` does not have is 400
@@ -1523,7 +1534,8 @@ The Go service serves the administration as JSON operations
   `mcp_token_revoke`, `mcp_token_transfer` (`from <id> to <id>`, 0 for
   no owner record), `mcp_token_scope` (`token <id>: <entries>`, or
   `all exposed groups`), `mcp_token_policy` (`token <id>: `, then `no file URLs; `,
-  `hide deleted; `, `require group_id; ` and `link unstored files; ` when set, then
+  `hide deleted; `, `require group_id; `, `link unstored files; ` and
+  `hide phone numbers; ` when set, then
   `tools <names>` or `every tool`,
   so a row cut to 255 characters loses tool names, never a switch; at
   minting only when it is not the default), beside the ownership rows `owner_set` and

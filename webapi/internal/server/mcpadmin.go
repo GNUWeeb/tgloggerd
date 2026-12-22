@@ -447,14 +447,15 @@ func (s *Server) createMcpToken(w http.ResponseWriter, r *http.Request) {
 
 // mcpPolicyIn is a token's policy as a body gives it
 // (decisions/2026-12-21-mcp-token-policy.md,
-// 2026-12-22-mcp-require-group.md, 2026-12-23-mcp-unstored-links.md);
-// a field left out is its default.
+// 2026-12-22-mcp-require-group.md, 2026-12-23-mcp-unstored-links.md,
+// 2026-12-23-mcp-hide-phones.md); a field left out is its default.
 type mcpPolicyIn struct {
 	Tools             []string `json:"tools"`
 	NoFileURLs        bool     `json:"no_file_urls"`
 	HideDeleted       bool     `json:"hide_deleted"`
 	RequireGroupID    bool     `json:"require_group_id"`
 	LinkUnstoredFiles bool     `json:"link_unstored_files"`
+	HidePhoneNumbers  bool     `json:"hide_phone_numbers"`
 }
 
 // mcpPolicyJSON is a token's policy in the tokens list
@@ -465,6 +466,7 @@ type mcpPolicyJSON struct {
 	HideDeleted       bool     `json:"hide_deleted"`
 	RequireGroupID    bool     `json:"require_group_id"`
 	LinkUnstoredFiles bool     `json:"link_unstored_files"`
+	HidePhoneNumbers  bool     `json:"hide_phone_numbers"`
 }
 
 func policyJSON(p webdb.MCPTokenPolicy) mcpPolicyJSON {
@@ -473,7 +475,7 @@ func policyJSON(p webdb.MCPTokenPolicy) mcpPolicyJSON {
 		tools = []string{}
 	}
 	return mcpPolicyJSON{Tools: tools, NoFileURLs: p.NoFileURLs, HideDeleted: p.HideDeleted,
-		RequireGroupID: p.RequireGroupID, LinkUnstoredFiles: p.LinkUnstoredFiles}
+		RequireGroupID: p.RequireGroupID, LinkUnstoredFiles: p.LinkUnstoredFiles, HidePhoneNumbers: p.HidePhoneNumbers}
 }
 
 // tokenPolicy checks a policy from a request body: every tool it names
@@ -501,6 +503,7 @@ func (s *Server) tokenPolicy(w http.ResponseWriter, r *http.Request, v scope.Vie
 	}
 	p.NoFileURLs, p.HideDeleted, p.RequireGroupID = in.NoFileURLs, in.HideDeleted, in.RequireGroupID
 	p.LinkUnstoredFiles = in.LinkUnstoredFiles
+	p.HidePhoneNumbers = in.HidePhoneNumbers
 	return p, true
 }
 

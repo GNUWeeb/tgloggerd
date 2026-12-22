@@ -3933,10 +3933,10 @@ paths:
         (McpTokensProps.tool_options) is 400 bad_request, and nothing
         is changed. An unchanged policy audits nothing; a change is
         audited as mcp_token_policy (token <id>: "no file URLs", "hide
-        deleted", "require group_id" and "link unstored files" when set,
-        then tools <names> or every tool, so a row cut to its length
-        loses tool names, never a switch). The policy is applied from
-        the token's next request on.
+        deleted", "require group_id", "link unstored files" and "hide
+        phone numbers" when set, then tools <names> or every tool, so a
+        row cut to its length loses tool names, never a switch). The
+        policy is applied from the token's next request on.
       security:
         - session: []
           csrf: []
@@ -11392,8 +11392,9 @@ components:
       description: >-
         What a token may do (web/docs/mcp.md "Token policy",
         decisions/2026-12-21-mcp-token-policy.md,
-        2026-12-22-mcp-require-group.md and
-        2026-12-23-mcp-unstored-links.md). tools is the tools it
+        2026-12-22-mcp-require-group.md,
+        2026-12-23-mcp-unstored-links.md and
+        2026-12-23-mcp-hide-phones.md). tools is the tools it
         may call, by name, each once in the order of tools/list; empty
         for every tool. Any other tool is, for this token, a tool that
         does not exist: tools/list leaves it out and a call answers as
@@ -11407,10 +11408,12 @@ components:
         scope. link_unstored_files gives a
         message's file that is not stored, and a link preview's image,
         a link too, when opening it may fetch the file from Telegram;
-        no_file_urls wins over it. A field left out when writing
+        no_file_urls wins over it. hide_phone_numbers leaves phone
+        numbers out of the user tools, as a value, as history and as
+        something to search by. A field left out when writing
         is its default: empty and false, which is a token's behaviour
         without a policy.
-      required: [tools, no_file_urls, hide_deleted, require_group_id, link_unstored_files]
+      required: [tools, no_file_urls, hide_deleted, require_group_id, link_unstored_files, hide_phone_numbers]
       properties:
         tools:
           type: array
@@ -11423,6 +11426,8 @@ components:
         require_group_id:
           type: boolean
         link_unstored_files:
+          type: boolean
+        hide_phone_numbers:
           type: boolean
     McpTokenPolicyWrite:
       type: object
@@ -11441,6 +11446,8 @@ components:
         require_group_id:
           type: boolean
         link_unstored_files:
+          type: boolean
+        hide_phone_numbers:
           type: boolean
     McpRead:
       type: object

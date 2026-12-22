@@ -112,6 +112,10 @@ everything in one `.env` splits it once with `scripts/split-env.py`.
 Changes a running deployment needs to know about when it upgrades,
 newest first.
 
+- Web migration 000025 adds a setting to the policy of an MCP token
+  (web_mcp_tokens: hide_phone_numbers), off for every token: turned on,
+  no user tool returns a phone number or finds a user by one. The
+  webapi service applies it when it starts; there is no step by hand.
 - Web migration 000024 adds a setting to the policy of an MCP token
   (web_mcp_tokens: link_unstored_files), off for every token: turned
   on, a message's file that is not stored has a link too, and opening

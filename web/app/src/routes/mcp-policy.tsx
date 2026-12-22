@@ -2,10 +2,12 @@
 // An MCP token's policy on the tokens page: the tools it may call
 // (none ticked: every tool), whether its answers may carry file links,
 // whether it sees deleted messages, whether each call has to name its
-// chat, and whether files that are not stored are linked too
+// chat, whether files that are not stored are linked too, and whether
+// it is shown phone numbers
 // (decisions/2026-12-21-mcp-token-policy.md,
 // decisions/2026-12-22-mcp-require-group.md,
-// decisions/2026-12-23-mcp-unstored-links.md). The list's summary and
+// decisions/2026-12-23-mcp-unstored-links.md,
+// decisions/2026-12-23-mcp-hide-phones.md). The list's summary and
 // the form's editor.
 import { Pill } from '../ui/primitives.tsx';
 import { Switch } from '../ui/forms.tsx';
@@ -14,11 +16,11 @@ import type { S } from '../api/schema.ts';
 export type Policy = S['McpTokenPolicy'];
 
 // A token's behaviour without a policy.
-export const NO_POLICY: Policy = { tools: [], no_file_urls: false, hide_deleted: false, require_group_id: false, link_unstored_files: false };
+export const NO_POLICY: Policy = { tools: [], no_file_urls: false, hide_deleted: false, require_group_id: false, link_unstored_files: false, hide_phone_numbers: false };
 export const isNoPolicy = (p: Policy) => !p.tools.length && !p.no_file_urls && !p.hide_deleted
-	&& !p.require_group_id && !p.link_unstored_files;
+	&& !p.require_group_id && !p.link_unstored_files && !p.hide_phone_numbers;
 export const samePolicy = (a: Policy, b: Policy) => a.no_file_urls === b.no_file_urls && a.hide_deleted === b.hide_deleted
-	&& a.require_group_id === b.require_group_id && a.link_unstored_files === b.link_unstored_files
+	&& a.require_group_id === b.require_group_id && a.link_unstored_files === b.link_unstored_files && a.hide_phone_numbers === b.hide_phone_numbers
 	&& a.tools.length === b.tools.length && a.tools.every((t) => b.tools.includes(t));
 
 export function PolicySummary({ policy }: { policy: Policy }) {
@@ -30,6 +32,7 @@ export function PolicySummary({ policy }: { policy: Policy }) {
 			{policy.hide_deleted && <Pill tone="muted">No deleted messages</Pill>}
 			{policy.require_group_id && <Pill tone="muted">One chat per call</Pill>}
 			{policy.link_unstored_files && <Pill>Links to unstored files</Pill>}
+			{policy.hide_phone_numbers && <Pill tone="muted">No phone numbers</Pill>}
 		</span>
 	);
 }
@@ -49,6 +52,7 @@ export function PolicyEditor({ value, onChange, options }: { value: Policy; onCh
 			<Switch checked={value.hide_deleted} onChange={(on) => onChange({ ...value, hide_deleted: on })} label="Hide deleted messages, with their earlier versions" />
 			<Switch checked={value.require_group_id} onChange={(on) => onChange({ ...value, require_group_id: on })} label="One chat per call: a search or list of messages that names no group_id is refused" />
 			<Switch checked={value.link_unstored_files} onChange={(on) => onChange({ ...value, link_unstored_files: on })} label="Link files that are not stored: opening such a link fetches the file from Telegram" />
+			<Switch checked={value.hide_phone_numbers} onChange={(on) => onChange({ ...value, hide_phone_numbers: on })} label="Hide phone numbers: users are shown without them and cannot be found by them" />
 		</div>
 	);
 }

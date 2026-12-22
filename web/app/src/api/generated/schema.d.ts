@@ -1243,7 +1243,7 @@ export interface paths {
          *
          *     scope replaces the token's scope as a whole (McpScopeWrite; an empty list makes it read every exposed group again). An entry of an unknown kind, with an id of the wrong sign, naming a federation that does not exist, a group the viewer cannot see (unless the token already holds that entry: it is kept as it is, so a form sending the whole scope back saves) or an unknown user, or more than 200 entries, is 400 bad_request, and nothing is changed. A private entry is written only by a superadmin, on a token owned by a superadmin or without an owner record; anyone else is 403 forbidden, so an admin editing a token that still holds an inactive private entry drops it to save. An unchanged scope audits nothing; a change is audited as mcp_token_scope, with the entries written. The scope is applied from the token's next request on.
          *
-         *     policy replaces the token's policy as a whole (McpTokenPolicyWrite; a field left out is its default, so {} is the default policy again). A tool that /mcp does not have (McpTokensProps.tool_options) is 400 bad_request, and nothing is changed. An unchanged policy audits nothing; a change is audited as mcp_token_policy (token <id>: "no file URLs", "hide deleted", "require group_id" and "link unstored files" when set, then tools <names> or every tool, so a row cut to its length loses tool names, never a switch). The policy is applied from the token's next request on.
+         *     policy replaces the token's policy as a whole (McpTokenPolicyWrite; a field left out is its default, so {} is the default policy again). A tool that /mcp does not have (McpTokensProps.tool_options) is 400 bad_request, and nothing is changed. An unchanged policy audits nothing; a change is audited as mcp_token_policy (token <id>: "no file URLs", "hide deleted", "require group_id", "link unstored files" and "hide phone numbers" when set, then tools <names> or every tool, so a row cut to its length loses tool names, never a switch). The policy is applied from the token's next request on.
          */
         patch: operations["renameMcpToken"];
         trace?: never;
@@ -4387,13 +4387,14 @@ export interface components {
             };
             tool_options: string[];
         };
-        /** @description What a token may do (web/docs/mcp.md "Token policy", decisions/2026-12-21-mcp-token-policy.md, 2026-12-22-mcp-require-group.md and 2026-12-23-mcp-unstored-links.md). tools is the tools it may call, by name, each once in the order of tools/list; empty for every tool. Any other tool is, for this token, a tool that does not exist: tools/list leaves it out and a call answers as an unknown tool. no_file_urls leaves every file link out of its answers (media, photos, a link preview's image), keeping the metadata and the address of the page a link preview shows. hide_deleted leaves deleted messages out of every message tool, with their edit history and deletion details. require_group_id refuses a call of a message tool that names no chat in its group_id, which otherwise reads every group in the token's scope. link_unstored_files gives a message's file that is not stored, and a link preview's image, a link too, when opening it may fetch the file from Telegram; no_file_urls wins over it. A field left out when writing is its default: empty and false, which is a token's behaviour without a policy. */
+        /** @description What a token may do (web/docs/mcp.md "Token policy", decisions/2026-12-21-mcp-token-policy.md, 2026-12-22-mcp-require-group.md, 2026-12-23-mcp-unstored-links.md and 2026-12-23-mcp-hide-phones.md). tools is the tools it may call, by name, each once in the order of tools/list; empty for every tool. Any other tool is, for this token, a tool that does not exist: tools/list leaves it out and a call answers as an unknown tool. no_file_urls leaves every file link out of its answers (media, photos, a link preview's image), keeping the metadata and the address of the page a link preview shows. hide_deleted leaves deleted messages out of every message tool, with their edit history and deletion details. require_group_id refuses a call of a message tool that names no chat in its group_id, which otherwise reads every group in the token's scope. link_unstored_files gives a message's file that is not stored, and a link preview's image, a link too, when opening it may fetch the file from Telegram; no_file_urls wins over it. hide_phone_numbers leaves phone numbers out of the user tools, as a value, as history and as something to search by. A field left out when writing is its default: empty and false, which is a token's behaviour without a policy. */
         McpTokenPolicy: {
             tools: string[];
             no_file_urls: boolean;
             hide_deleted: boolean;
             require_group_id: boolean;
             link_unstored_files: boolean;
+            hide_phone_numbers: boolean;
         };
         /** @description A token's policy as written (McpTokenPolicy); a field left out is its default. */
         McpTokenPolicyWrite: {
@@ -4402,6 +4403,7 @@ export interface components {
             hide_deleted?: boolean;
             require_group_id?: boolean;
             link_unstored_files?: boolean;
+            hide_phone_numbers?: boolean;
         };
         /**
          * @description One tools/call of the token (web/docs/mcp.md "Read record"): what it named and got, never message text, filter values or the token. called_at is when the call started running; owner_id the token's owner at the call, null for a token without an owner record (the superadmins'); client where the call came from, as the request log names it; tool the tool asked for, an unknown tool's name as sent (at most 64 characters), empty when the call named none; chat_ids the call's group_id and group_ids, each once, at most 100; items the answer's count when it has one, 1 for a single object, 0 on an error; outcome ok, tool_error (an isError result) or rpc_error (a JSON-RPC error, such as an unknown tool), and error whether it is not ok.

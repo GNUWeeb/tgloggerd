@@ -12,12 +12,13 @@ import (
 
 // A TOKEN'S POLICY (decisions/2026-12-21-mcp-token-policy.md,
 // decisions/2026-12-22-mcp-require-group.md,
-// decisions/2026-12-23-mcp-unstored-links.md).
+// decisions/2026-12-23-mcp-unstored-links.md,
+// decisions/2026-12-23-mcp-hide-phones.md).
 //
 // The scope (scope.go) says which chats a token reads; the policy says
 // what it may do with them, for a token given to a program that cannot
 // be fully trusted, such as a bot answering in a chat. It is stored
-// with the token (web_mcp_tokens, web migrations 000022 to 000024),
+// with the token (web_mcp_tokens, web migrations 000022 to 000025),
 // read with it on every request (ResolveToken) and put in the context
 // (WithPolicy). The zero Policy is every token's before the policy
 // existed, and changes nothing. Each part is enforced in ONE place:
@@ -40,6 +41,11 @@ import (
 //   - LinkUnstoredFiles: the one part that gives more. A message's file
 //     that is not stored has a link too, when opening it may fetch the
 //     file from Telegram (telegram.mediaURL). NoFileURLs wins over it.
+//   - HidePhoneNumbers: no user tool knows of phone numbers. Each asks
+//     phonesHidden: the statements still read the column, the answers
+//     leave it out, and the filter field and the history's kind are
+//     unknown ones (usersOf, userKinds). Text is not looked into: a
+//     number somebody wrote in a message or a bio is part of it.
 
 // Policy is what one token may do.
 type Policy struct {
@@ -50,12 +56,13 @@ type Policy struct {
 	HideDeleted       bool
 	RequireGroupID    bool
 	LinkUnstoredFiles bool
+	HidePhoneNumbers  bool
 }
 
 // IsZero is whether p is the default, every tool and no switch on.
 func (p Policy) IsZero() bool {
 	return len(p.Tools) == 0 && !p.NoFileURLs && !p.HideDeleted &&
-		!p.RequireGroupID && !p.LinkUnstoredFiles
+		!p.RequireGroupID && !p.LinkUnstoredFiles && !p.HidePhoneNumbers
 }
 
 // allowsTool is whether the token may call (and see) tool name.
@@ -78,6 +85,9 @@ func policyOf(ctx context.Context) Policy {
 
 // urlsAllowed is whether an answer under ctx may carry a /files link.
 func urlsAllowed(ctx context.Context) bool { return !policyOf(ctx).NoFileURLs }
+
+// phonesHidden is whether an answer under ctx leaves phone numbers out.
+func phonesHidden(ctx context.Context) bool { return policyOf(ctx).HidePhoneNumbers }
 
 // ToolNames is every tool the server has, in the order of tools/list:
 // what a token's allowlist may name.
