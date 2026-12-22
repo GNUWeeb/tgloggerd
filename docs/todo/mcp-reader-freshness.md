@@ -31,7 +31,6 @@ too.
 - mcp-search-paging
 - mcp-require-group
 - mcp-counting
-- mcp-reply-stats
 
 ## Done when
 
