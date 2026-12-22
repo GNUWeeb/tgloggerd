@@ -29,7 +29,6 @@ too.
 ## Depends on
 
 - mcp-search-paging
-- mcp-require-group
 - mcp-counting
 - mcp-reply-stats
 
