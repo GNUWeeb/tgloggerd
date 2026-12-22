@@ -136,7 +136,7 @@ read them, only for a token that has any, so every other answer stays as it was.
 A token may also carry a **policy**
 ([decision](../../docs/design/decisions/2026-12-21-mcp-token-policy.md),
 web migration 000022), for a token given to a program that cannot be fully trusted,
-such as a bot that answers in a chat. Its three settings are independent:
+such as a bot that answers in a chat. Its settings are independent:
 
 - **Tools** (`allowed_tools`): the tools it may call; none for every tool. Any other
   tool does not exist for it: `tools/list` lists only the allowed ones, and a call of
@@ -162,12 +162,23 @@ such as a bot that answers in a chat. Its three settings are independent:
   messages'. The stored counters
   (`message_count` of groups and users, `messages_total`, `distinct_senders`) still
   count them.
+- **Require a chat** (`require_group_id`, web migration 000023,
+  [decision](../../docs/design/decisions/2026-12-22-mcp-require-group.md)): each call
+  names the chat it reads. `telegram_search_messages` and
+  `telegram_list_recent_messages`, the message tools that otherwise read every group in
+  the scope when called without a `group_id`, answer an `isError` result instead: `this
+  token must name one chat: pass group_id`. `null` is no `group_id`, and a `group_id`
+  condition inside the filter does not count: it need not bound the filter. Other tools
+  answer as without the setting: `telegram_list_groups` still lists the groups there are
+  to name, and `telegram_get_group` still takes `group_ids`, which names each group and
+  returns no message. It is a guard against a program's mistake and not a narrower scope:
+  the token still reads any chat of its scope, one per call.
 
 The defaults are a token's behaviour before the policy, so a token without one answers
 byte for byte as before. The policy is read with the token on every request. Each part
 is enforced in one place: the allowlist in `Server` (`protocol.go`), the URLs in
-`telegram.fileURL` and the row emitter (`messageRow`), deleted messages in the gate
-(`liveCond`, `gate.go`).
+`telegram.fileURL` and the row emitter (`messageRow`), deleted messages (`liveCond`) and
+the required chat (`chatGate`) in the gate (`gate.go`).
 
 ## Authentication
 
@@ -436,7 +447,8 @@ which is no `group_id`, is an `isError` result
 ([decision](../../docs/design/decisions/2026-12-22-mcp-require-group.md)): `group_id must
 be an integer, such as -1009999999999`, or `group_id is required and must be an integer`
 from a tool that cannot do without it. So a chat's id passed as a string never searches
-or lists every group the token reaches, as a call without one does.
+or lists every group the token reaches, as a call without one does unless the token's
+policy requires a chat.
 
 `last_message_date`, in `telegram_list_groups` when asked and always in
 `telegram_get_group`, is the unix `date` of the group's newest stored message (the one
@@ -764,12 +776,14 @@ hostile text may be compromised:
 - owned by a **member** account holding only `mcp_tokens`, granted the groups it reads;
 - **scoped** to one federation holding those groups (Token scopes);
 - with the **policy** (Token policy) `{"tools": ["telegram_search_messages",
-  "telegram_list_groups"], "no_file_urls": true, "hide_deleted": true}`;
+  "telegram_list_groups"], "no_file_urls": true, "hide_deleted": true,
+  "require_group_id": true}`;
 - the groups exposed **`mcp_readable`** only, not `web_public`, unless their chat is
   meant to be public on the web too (Exposure).
 
 With it the user tools (phone numbers), edit history, deleted messages and file URLs
-are out of reach, and the groups stay closed to signed-out visitors.
+are out of reach, a search that names no chat is refused, and the groups stay closed to
+signed-out visitors.
 
 ### The request
 
@@ -807,10 +821,11 @@ same on both.
 
 - `group_id`: the one supergroup's chat id, as a JSON **integer**. Always pass it: it is
   what bounds the call to the chat, and `message_id` conditions need it. One that is not
-  an integer (a string such as `"-100..."`) is an `isError` result, but a call without
-  one is not refused: it searches every group the token reaches. tgloggerd bounds a token
-  to its scope, not to one chat; keeping each call to the chat being answered is the
-  program's job, or give each chat a token of its own scoped to that one group.
+  an integer (a string such as `"-100..."`) is an `isError` result for every token, and
+  so, under `require_group_id`, is a call without one, which otherwise searches every
+  group the token reaches. Neither check knows which chat is being answered: passing
+  that chat's id, and not another's, is the program's job, or give each chat a token of
+  its own scoped to that one group.
 - `filter`: an `and` of any of these conditions, each optional (with none, leave
   `filter` out or keep only `deleted`):
   - `deleted = false`. Redundant under hide deleted, harmless, and correct for a token
@@ -887,8 +902,8 @@ archive has caught up. Without the parameter the answer has no such key.
   scope or the owner's grants) answers **as an empty group**: `count: 0`, never an
   error that would confirm the group exists.
 - A filter to fix (a wrong operator, a `match` over its limits, a bad date), or a
-  `group_id` that is not an integer: a result with `isError: true` and a message saying
-  what to change.
+  `group_id` that is missing (under `require_group_id`) or not an integer: a result with
+  `isError: true` and a message saying what to change.
 - An unknown tool, a tool outside the policy, a missing `name` or `arguments` that are
   not an object: a JSON-RPC error, `-32602`.
 - A bad, revoked or refused token (its owner deactivated or no longer holding

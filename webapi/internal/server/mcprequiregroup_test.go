@@ -8,6 +8,7 @@ package server
 import (
 	"encoding/json"
 	"maps"
+	"strings"
 	"testing"
 )
 
@@ -147,5 +148,135 @@ func TestMCPGroupIDType(t *testing.T) {
 	if got := errorText(e.call("telegram_get_messages", map[string]any{"group_id": nil,
 		"message_ids": []any{101 << 20}})); got != required {
 		t.Errorf("get_messages with group_id null: %q", got)
+	}
+}
+
+// requireGroup turns the live token's require_group_id on or off.
+func (e *mcpEnv) requireGroup(on bool) {
+	e.t.Helper()
+	e.webExec("UPDATE web_mcp_tokens SET require_group_id = ? WHERE id = 1", on)
+}
+
+const mustNameChat = "this token must name one chat: pass group_id"
+
+// With require_group_id a message tool called without a group_id is an
+// error, whatever its filter names; everything else answers as it does
+// for the same token without the setting: a call that names a chat, the
+// tools that take no group_id, and an unreadable group as an empty one.
+func TestMCPPolicyRequireGroup(t *testing.T) {
+	t.Parallel()
+	e, rl := readsEnv(t)
+	e.privateChat()
+	e.setScope("private", mcpTono, "group", mcpG1, "group", mcpG2)
+	call := func(tool string, args map[string]any) string {
+		t.Helper()
+		return e.rpc(1, "tools/call", map[string]any{"name": tool, "arguments": args})
+	}
+
+	inG1 := map[string]any{"field": "group_id", "op": "=", "value": mcpG1}
+	refused := []struct {
+		tool string
+		args map[string]any
+	}{
+		{"telegram_search_messages", map[string]any{}},
+		{"telegram_search_messages", map[string]any{"group_id": nil, "limit": 5}},
+		{"telegram_search_messages", map[string]any{"limit": 0, "include_total": true}},
+		// A group in the filter is not the call's chat.
+		{"telegram_search_messages", map[string]any{"filter": inG1}},
+		{"telegram_search_messages", map[string]any{"filter": map[string]any{"or": []any{inG1,
+			map[string]any{"field": "text", "op": "match", "value": "kernel"}}}}},
+		{"telegram_list_recent_messages", map[string]any{}},
+		{"telegram_list_recent_messages", map[string]any{"group_id": nil, "compact": true}},
+	}
+	same := []struct {
+		tool string
+		args map[string]any
+	}{
+		{"telegram_search_messages", map[string]any{"group_id": mcpG1, "include_total": true}},
+		{"telegram_search_messages", map[string]any{"group_id": mcpTono}},
+		{"telegram_search_messages", map[string]any{"group_id": mcpG3}},
+		{"telegram_search_messages", map[string]any{"group_id": "-1002000000001"}},
+		{"telegram_list_recent_messages", map[string]any{"group_id": mcpG2}},
+		{"telegram_list_recent_messages", map[string]any{"group_id": mcpTono}},
+		{"telegram_list_recent_messages", map[string]any{"group_id": mcpG3}},
+		// Each group is named, and no message is read.
+		{"telegram_get_group", map[string]any{"group_ids": []any{mcpG1, mcpG2, mcpG3}}},
+		// Required by the tool itself, in its own words.
+		{"telegram_get_messages", map[string]any{"message_ids": []any{101 << 20}}},
+	}
+	for _, c := range policyCalls() {
+		if _, named := c.args["group_id"]; named || c.tool != "telegram_search_messages" &&
+			c.tool != "telegram_list_recent_messages" {
+			same = append(same, struct {
+				tool string
+				args map[string]any
+			}{c.tool, c.args})
+		}
+	}
+
+	// Without the setting a call that names no chat reads the scope.
+	for _, c := range refused {
+		if a := call(c.tool, c.args); !strings.Contains(a, `"isError":false`) {
+			t.Errorf("%s %v without the policy: %s", c.tool, c.args, a)
+		}
+	}
+	if g := groupIDs(e.call("telegram_search_messages", map[string]any{"limit": 200})); len(g) != 2 {
+		t.Errorf("a search without the policy covers %v, want both groups", g)
+	}
+	before := make([]string, len(same))
+	for i, c := range same {
+		before[i] = call(c.tool, c.args)
+	}
+	seen := len(readRows(t, e, rl))
+
+	e.requireGroup(true)
+	for _, c := range refused {
+		r := e.call(c.tool, c.args)
+		if got := errorText(r); got != mustNameChat {
+			t.Errorf("%s %v: %q %v", c.tool, c.args, got, r)
+		}
+	}
+	// The read record keeps each as a call that failed and named no
+	// chat.
+	rows := readRows(t, e, rl)[seen:]
+	if len(rows) != len(refused) {
+		t.Errorf("%d records, want %d", len(rows), len(refused))
+	}
+	for i, r := range rows {
+		if want := "|" + refused[i].tool + "|[]|0|tool_error"; !strings.HasSuffix(r, want) {
+			t.Errorf("record %q, want one ending in %q", r, want)
+		}
+	}
+	for i, c := range same {
+		if got := call(c.tool, c.args); got != before[i] {
+			t.Errorf("%s %v changed: %s\nwant %s", c.tool, c.args, got, before[i])
+		}
+	}
+	// A wrong type is that error, not a missing group_id.
+	if got := errorText(e.call("telegram_search_messages", map[string]any{"group_id": "-1002000000001"})); got !=
+		"group_id must be an integer, such as -1009999999999" {
+		t.Errorf("a string group_id: %q", got)
+	}
+
+	// Next to the other settings: a tool outside the allowlist is an
+	// unknown one, before the chat is looked at, and a call that names
+	// its chat sees no deleted message.
+	e.setPolicy([]string{"telegram_search_messages"}, true, true)
+	if a := call("telegram_list_recent_messages", map[string]any{}); !strings.Contains(a,
+		`"message":"Unknown tool: telegram_list_recent_messages"`) {
+		t.Errorf("a tool outside the allowlist: %s", a)
+	}
+	if got := errorText(e.call("telegram_search_messages", map[string]any{})); got != mustNameChat {
+		t.Errorf("with the other settings: %q", got)
+	}
+	if n := e.count("telegram_search_messages", map[string]any{"group_id": mcpG1}); n != float64(12) {
+		t.Errorf("G1 has %v messages, want its 12 live ones", n)
+	}
+
+	// Off again, the whole scope.
+	e.setPolicy(nil, false, false)
+	e.requireGroup(false)
+	if g := groupIDs(e.call("telegram_search_messages", map[string]any{"limit": 200})); len(g) != 2 {
+		t.Errorf("turned off again, a search covers %v, want both groups", g)
 	}
 }

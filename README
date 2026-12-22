@@ -116,6 +116,11 @@ newest first.
   as a string, is now an error on every tool. The search and the recent
   messages took it as no group_id and answered from every group the
   token reads. A client that sends one has to send the number.
+- Web migration 000023 adds a setting to the policy of an MCP token
+  (web_mcp_tokens: require_group_id), off for every token: turned on,
+  a search or a list of recent messages that names no group is refused.
+  The webapi service applies it when it starts; there is no step by
+  hand. Rolling it back drops the setting, not the rest of the policy.
 - The webapi service can also serve /mcp, and nothing else, on a Unix
   socket in a host directory (WEBAPI_MCP_SOCKET), for an MCP client
   on the same host under another Docker daemon. It is off unless

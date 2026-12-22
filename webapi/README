@@ -1154,10 +1154,10 @@ over HTTP is a few lines of the standard library.
     why). A use stamps last_used_at. The route takes no session and no
     CSRF token. What a token reads is the exposure list narrowed by its
     scope and its owner's web view (internal/mcp/scope.go); what it may
-    do with it, its policy (web migration 000022: the tools it may call,
-    no file URLs, no deleted messages; internal/mcp/policy.go), is read
-    with the token on every request. A token without a policy answers
-    as in the Drogon web.
+    do with it, its policy (web migrations 000022 and 000023: the tools
+    it may call, no file URLs, no deleted messages, a chat named in each
+    call; internal/mcp/policy.go), is read with the token on every
+    request. A token without a policy answers as in the Drogon web.
   - Exposure: the tools read only the groups on the curated list
     telegram_public_groups that are readable over MCP (mcp_readable,
     migration 000055; whether a group is public on the web, web_public,

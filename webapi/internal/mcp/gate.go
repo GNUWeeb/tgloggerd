@@ -49,6 +49,9 @@ import (
 // first and last message dates, and list_groups' last_message_date, add
 // liveCond.
 //
+// A token whose policy requires a group_id gets no gate over every
+// readable group: chatGate refuses a call that names no chat.
+//
 // Direct messages are out of reach but through the scope: only
 // private.go names their table, which a grep for its name checks
 // (mcp_test.go).
@@ -146,8 +149,13 @@ func (t *telegram) msgGate(ctx context.Context, args map[string]any) (gate, erro
 }
 
 // chatGate is msgGate for chat want when named, else for every
-// readable group.
+// readable group, which a token whose policy requires a group_id is
+// refused. A group_id condition in the call's filter names no chat: it
+// may sit under "or" or "not" and bound nothing.
 func (t *telegram) chatGate(ctx context.Context, want int64, named bool) (gate, error) {
+	if !named && policyOf(ctx).RequireGroupID {
+		return gate{}, toolErr("this token must name one chat: pass group_id")
+	}
 	rd, err := t.readable(ctx)
 	if err != nil {
 		return gate{}, err

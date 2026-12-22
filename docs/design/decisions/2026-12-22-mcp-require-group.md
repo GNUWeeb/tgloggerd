@@ -33,3 +33,32 @@ to be shown another's messages.
   captured requests (`testdata/mcp/cases.json`) passes a wrong
   `group_id`, so no override was needed.
 - `tools/list` is unchanged: the schemas already said `integer`.
+
+## A policy that requires one
+
+- `require_group_id` is a setting of the token's policy
+  (2026-12-21-mcp-token-policy.md), stored with it in `web_mcp_tokens`
+  (web migration 000023, additive) and read with it on every request.
+  With it a message tool called without a `group_id`, or with null, is
+  an `isError` result: `this token must name one chat: pass group_id`.
+- It is opt-in, and the default is no. This amends the last bullet of
+  [2026-12-22-mcp-preview-address.md](2026-12-22-mcp-preview-address.md),
+  which decided that no policy requires a `group_id`: a token without
+  the setting keeps reading its whole scope when a search names no chat,
+  as decided there.
+- One place, `chatGate` in `internal/mcp/gate.go`: under the setting no
+  gate over every readable group is ever built, so no message statement
+  can run over them, a later tool's included. Today it stops
+  `telegram_search_messages` and `telegram_list_recent_messages`; every
+  other message tool requires a `group_id` itself.
+- A `group_id` condition in the filter does not count. It may sit under
+  "or" or "not" and bound nothing, and telling when it does bound the
+  filter is a second rule that could be wrong; the argument is always
+  there to use.
+- `telegram_list_groups` is not affected: a program finds there which
+  chats it can name. Nor is `telegram_get_group` with `group_ids`: the
+  call names every group it reads, and answers their titles and counts,
+  no message. The user tools take no `group_id`.
+- It guards against a program's mistake, not against the program: a
+  token can still read each chat of its scope, one per call. What a
+  token must never read belongs outside its scope.
