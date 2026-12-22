@@ -726,7 +726,7 @@ describe('mcp token policy', () => {
 
 	it('is checked in the stand-in: a tool /mcp does not have is refused', () => {
 		const p = fixture<McpTokensProps>('/mcp-admin/tokens').props;
-		expect(p.tool_options).toHaveLength(14);
+		expect(p.tool_options).toHaveLength(17);
 		const laptop = tokenOf('laptop').id;
 		expect(adminApi('PATCH', `mcp/tokens/${laptop}`, { policy: { tools: ['telegram_send_message'] } }, 'superadmin')[0]).toBe(400);
 		expect(adminApi('POST', 'mcp/tokens', { name: 'x', policy: { tools: ['nope'] } }, 'superadmin')[0]).toBe(400);

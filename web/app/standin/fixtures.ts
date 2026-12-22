@@ -1238,7 +1238,8 @@ const mcpMine = (s) => mcpToks.filter((t) => managesMcp(s, t.owner));
 const MCP_TOOLS = ['telegram_count_user_messages', 'telegram_get_group', 'telegram_get_group_history',
 	'telegram_get_message_history', 'telegram_get_messages', 'telegram_get_user', 'telegram_get_user_history',
 	'telegram_get_users', 'telegram_list_group_admins', 'telegram_list_group_senders', 'telegram_list_groups',
-	'telegram_list_recent_messages', 'telegram_popular_words', 'telegram_search_messages'];
+	'telegram_list_recent_messages', 'telegram_message_activity', 'telegram_popular_words', 'telegram_reply_pairs',
+	'telegram_search_messages', 'telegram_top_messages'];
 type McpPolicy = { tools: string[]; no_file_urls: boolean; hide_deleted: boolean; require_group_id: boolean };
 const MCP_POLICIES: Record<number, McpPolicy> = {
 	2: { tools: ['telegram_list_groups', 'telegram_search_messages'], no_file_urls: true, hide_deleted: true, require_group_id: true },
