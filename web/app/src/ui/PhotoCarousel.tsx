@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A user's or a group's recorded photos in a carousel over the page
 // (GET /api/users/{id}/photos, /api/groups/{id}/photos): the current
 // photo first, then the others newest first; opened at the photo asked

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Dummy people for the user and group pages: a user with every profile
 -- field the logger records and a long change history, a contact whose
 -- own name was never seen and whose real-name lookup is pending, and a

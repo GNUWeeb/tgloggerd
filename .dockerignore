@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
 # The image builds from ./Dockerfile and COPYies only the signing key of
 # Oracle's MySQL apt repository -- the source tree is bind-mounted at run time
 # (see docker-compose.yml). So exclude everything else from the context that

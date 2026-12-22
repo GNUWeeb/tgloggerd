@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Web accounts and roles
 
 The web has several accounts, each with one role

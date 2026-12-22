@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The message kinds of web/docs/message-kinds.md in the stand-in: one
 // sample message of each kind in a sample group (and a private call and
 // a service message in a private chat), the service messages' actions,

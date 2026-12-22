@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // "Look up real name" (web/docs/contact-names.md): the logging account
 // removes a contact, reads the name the user set and adds the contact
 // back exactly as it was. A superadmin action, confirmed first.

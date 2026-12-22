@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The stand-in's list search: it models the Go lists' rules, which the
 // list pages are tested against.
 import { describe, expect, it } from 'vitest';

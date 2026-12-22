@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A group's Polls tab (route group_polls, /groups/{id}/polls): its
 // polls, newest message first, each as the chat draws a poll (question,
 // type, results, the quiz's correct option) with its sender, the date,

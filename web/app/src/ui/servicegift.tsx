@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A gift on its service line, as Telegram shows it (docs/todo/msg-gifts.md):
 // the gift's sticker, an upgraded gift's model sticker over its
 // backdrop with its symbol, title, number and rarities, the price,

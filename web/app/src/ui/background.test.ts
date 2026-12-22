@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A chat background's fill as CSS: only colours built from integers.
 import { describe, expect, it } from 'vitest';
 import { fillCss, rgb } from './background.tsx';

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The page frame: sidebar (only the pages the viewer has, pinned groups
 // first), breadcrumbs and the content area. Menu entries come from the
 // viewer's `nav` page keys; hidden pages are absent, never disabled.

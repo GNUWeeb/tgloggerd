@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Group administrators and their privileges, plus a change history.
 -- Telegram does not push admin changes to a regular user account
 -- (updateChatMember is bots-only), so the admin list is fetched on first

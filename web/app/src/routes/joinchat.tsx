@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Integrations > Join chat: preview a group by invite link or username,
 // choose federations to file it in, join (web/docs/join-chat.md, with
 // the federation step of web-accounts.md section 3). A join that waits

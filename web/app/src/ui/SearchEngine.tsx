@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The search engine's options on the lists it answers (the messages'
 // text, users' bio, groups' description), offered only when the engine
 // is configured and available for the list (EngineProps.engine): typo

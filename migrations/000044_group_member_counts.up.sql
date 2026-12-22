@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- A group's member count as Telegram last reported it, when, and whether
 -- the account may list its members (docs/design/group-members.md). The
 -- daemon writes them whenever Telegram sends a group's full info or a

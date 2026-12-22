@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Content kinds, the exact TDLib class and structured detail for messages
 -- (docs/design/message-types.md sections 4.1 and 4.2), and every other
 -- column the message types design adds to the two message tables (sections

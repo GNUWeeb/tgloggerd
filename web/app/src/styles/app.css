@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* App styles (design direction A, "Console") */
 .app {
 	--bg: #fafafa; --panel: #ffffff; --side: #f4f4f5; --border: #e4e4e7; --border-2: #d4d4d8;
@@ -289,7 +290,9 @@
 	.app .a-cmdk { width: 36px; padding: 0; justify-content: center; }
 	.app .a-cmdk span, .app .a-cmdk kbd { display: none; }
 	.app .a-content { padding: 16px; }
-	.app .a-table { display: none; }
+	/* Only a table with a list to take its place (DataTable in ui/list.tsx);
+	   any other scrolls sideways in its a-tablescroll. */
+	.app .a-tablescroll:has(~ .a-list) { display: none; }
 	.app .a-list { display: block; }
 	.app .a-list a { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
 	.app .a-list-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -317,7 +320,9 @@
 .app .a-quick { height: 28px; padding: 0 10px; border-radius: 999px; border: 1px dashed var(--border-2); background: none; color: var(--fg-2); font-weight: 550; cursor: pointer; }
 .app .a-quick:hover { color: var(--fg); border-style: solid; }
 .app .a-quick.on { background: var(--fg); color: var(--bg); border: 1px solid var(--fg); }
-.app .a-tablescroll { overflow-x: auto; border-radius: 12px 12px 0 0; }
+/* The containing block of the hidden labels (a-sr) in its cells, which
+   would otherwise widen the page by where they are in the row. */
+.app .a-tablescroll { position: relative; overflow-x: auto; border-radius: 12px 12px 0 0; }
 .app .a-table th { position: static; }
 .app .a-rowlink:hover { color: var(--accent-text); }
 .app .a-list-row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
@@ -545,10 +550,12 @@
 .app .a-field { display: grid; gap: 6px; }
 .app .a-field-label { font-weight: 550; font-size: 13px; }
 .app .a-field-hint { color: var(--fg-3); font-size: 12px; }
-.app .a-field input, .app .a-inputwrap {
+/* Not a switch (Switch in ui/forms.tsx), which keeps its own size; :where
+   leaves the rule's weight as it is for those that override it. */
+.app .a-field input:where(:not(.a-switch)), .app .a-inputwrap {
 	height: 36px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); padding: 0 10px; width: 100%; color: var(--fg);
 }
-.app .a-field input:focus, .app .a-inputwrap:focus-within { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.app .a-field input:where(:not(.a-switch)):focus, .app .a-inputwrap:focus-within { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .app .a-inputwrap { display: flex; align-items: center; gap: 6px; padding-right: 4px; }
 .app .a-inputwrap input { border: 0; height: 100%; padding: 0; background: none; box-shadow: none !important; }
 /* Masks a secret typed into a text field (SecretInput in ui/forms.tsx). */
@@ -760,7 +767,7 @@
 .app .a-tokscope-cell { max-width: 320px; }
 .app .a-tokscope { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .app .a-tokscope .a-pill { margin-right: 0; }
-.app .a-tokpolicy-tools { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 2px 12px; }
+.app .a-tokpolicy-tools { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: 8px 12px; }
 .app .a-tokpolicy-tools code { font-size: 12px; }
 .app .a-tokscope-e.off { background: var(--hover); color: var(--fg-3); text-decoration: line-through; }
 .app .a-tokscope-e.hidden { background: var(--hover); color: var(--fg-3); font-style: italic; }
@@ -768,8 +775,6 @@
 .app .a-tokscope-flag { margin-left: 4px; font-size: 10.5px; text-transform: uppercase; letter-spacing: .03em; color: var(--danger); text-decoration: none; display: inline-block; }
 .app .a-tokscope-more { border: 0; background: none; padding: 0 4px; color: var(--accent-text); font-size: 12px; cursor: pointer; }
 .app .a-tokscope-more:hover { text-decoration: underline; }
-.app .a-tokscope-pending { display: flex; align-items: flex-start; gap: 6px; margin: 0 0 10px; padding: 8px 10px; border-radius: 8px; background: var(--hover); color: var(--fg-2); font-size: 13px; }
-.app .a-tokscope-pending svg { flex: none; margin-top: 2px; }
 .app .a-tokscope-none { display: inline-flex; align-items: center; gap: 4px; flex-basis: 100%; color: var(--danger); font-size: 12px; }
 .app .a-tokscope-edit { display: grid; gap: 12px; }
 .app .a-tokscope-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }

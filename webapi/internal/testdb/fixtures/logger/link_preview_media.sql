@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Dummy link previews with their type's extras and their own media,
 -- for the link preview card's tests; loaded after "sample" and "chats"
 -- (their groups and messages are referred to). Invented; nothing here

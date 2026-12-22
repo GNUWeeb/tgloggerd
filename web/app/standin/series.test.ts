@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The stand-in's dashboard series, as the dashboard-stats contract has
 // the Go service answer it: the 400s, every period zero-filled and
 // snapped in the viewer's timezone, the limits, and a live end.

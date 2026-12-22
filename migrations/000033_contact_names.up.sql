@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Keep a user's own name apart from the name the logging account saved them
 -- under as a contact.
 --

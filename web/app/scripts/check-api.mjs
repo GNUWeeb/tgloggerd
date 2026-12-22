@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Fails when src/api/generated/ is not what `npm run gen:api` makes
 // from webapi/openapi.yaml, so the client cannot drift from the
 // description. Runs the same pinned generator; needs no network.

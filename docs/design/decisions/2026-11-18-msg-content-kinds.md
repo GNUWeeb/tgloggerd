@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Decision log: 2026-11-18, Content kinds and the exact TDLib class
 
 Decided by the TDLib session on 2026-11-18 and approved by the

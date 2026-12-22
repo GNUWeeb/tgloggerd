@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // A widget message (chat-widget.tsx): its box at its size in the chat
 // and on the message page, and its HTML only ever as text on the

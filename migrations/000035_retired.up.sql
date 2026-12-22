@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Retired number: no migration was ever applied as 000035.
 --
 -- The number was reserved for a migration that went out under a higher

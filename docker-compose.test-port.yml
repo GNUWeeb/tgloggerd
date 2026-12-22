@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
 # Publishes the test MySQL of docker-compose.test.yml on the host's
 # loopback, for running tests outside a container:
 #

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The user and group pages on the fuller profile: new fields, usernames
 // with their kind, username events, and timelines paged by cursor.

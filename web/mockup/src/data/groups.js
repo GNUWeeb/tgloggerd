@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 import { rng, mulberry32, NOW, DAY, iso, queryRows } from './seed.js';
 import { users } from './users.js';
 

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Extra, sparse per-user attributes split out of the users table. Most users
 -- leave all of these at their defaults (e.g. no bio, no custom appearance), so
 -- a row exists here only when at least one field is set; the daemon deletes the

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The entity cache (web-live-client.md section 2): users' and groups'
 // display fields and counters, fetched again through GET /api/entities
 // when an event names them, so a rename or a new count shows in every

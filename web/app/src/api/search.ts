@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Chat search for the pickers: GET /api/chats/search. The server
 // filters by the viewer's scope; an empty `q` lists the busiest chats
 // first. Paged by an opaque cursor.

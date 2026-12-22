@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EntityStore, BATCH_MS } from './entities.ts';
 import type { Clock } from './manager.ts';

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // Photos where forwarding and the menu name chats and bots: a route's
 // chat, a pinned group, a Telegram bot; their initials when there is

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- The topics of forum groups (docs/design/message-types.md section 4.5).
 -- A forum mixes many conversations in one chat; each group message names
 -- its topic in topic_kind/topic_id (added by 000034), and this table says

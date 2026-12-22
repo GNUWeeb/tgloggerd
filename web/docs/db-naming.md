@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Database table naming convention
 
 tgloggerd is growing from a Telegram-only logger into a hub that integrates

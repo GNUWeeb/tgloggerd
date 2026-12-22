@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A rich message's page blocks (RichDetail, web/docs/message-kinds.md,
 // "Rich messages"): headings, paragraphs, lists, quotes, tables, media
 // and the rest, drawn as React nodes, never as HTML. Their text goes

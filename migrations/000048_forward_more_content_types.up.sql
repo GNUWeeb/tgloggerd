@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- More per-route content-type filters for both forwarding directions
 -- (decision 2026-11-20-fwd-more-types), beside those of migration 000031.
 --

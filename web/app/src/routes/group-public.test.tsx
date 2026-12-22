@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // An exposed group's public page: for a signed-out visitor, and for a
 // signed-in viewer whose scope does not see the group.

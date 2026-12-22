@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Normalized usernames (td_api::usernames). Telegram enforces a global
 -- username namespace: at most one user holds a given username at a time.
 -- Each username therefore has at most one row (UNIQUE), and ownership is

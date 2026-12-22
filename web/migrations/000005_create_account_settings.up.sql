@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Settings per account (docs/design/web-accounts.md section 7): the
 -- preferences, pinned groups, saved searches, and a record of each
 -- session so an account can list its sessions and end one

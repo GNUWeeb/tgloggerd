@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Decision log: 2026-11-18, The daemon's event stream
 
 Decided while implementing `daemon-event-stream`, for

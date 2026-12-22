@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Message types: storing every kind of Telegram message faithfully
 
 Status: approved and built 2026-11-18: the daemon stores every kind
@@ -723,6 +725,12 @@ NULL` and `topic_id BIGINT NULL` for `message.topic_id`, indexed with
 message (comments of a channel post in its discussion group); direct
 and saved-messages topics keep TDLib's id. A copy of a message without
 a topic leaves a stored one in place.
+
+Telegram marks a message merely posted in a forum topic as a reply to
+the topic's first message. TDLib leaves `reply_to` out of such a
+message, so it is stored without a reply target: every stored reply in
+a forum is one somebody made. The comments of a channel post are real
+replies to the post's copy in the discussion group, and are stored so.
 
 The topics are in `telegram_forum_topics` (migration 000039), keyed by
 `(chat_id, topic_id)`: `name`, `is_name_implicit`, `icon_color`,

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // A shared contact's vCard under its card: the other numbers, the
 // address, the organisation and the .vcf download, only for a viewer

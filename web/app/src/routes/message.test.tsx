@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The message page's parity with the Drogon one: channel posts, who a
 // message was posted as, signatures, where a forward came from, and

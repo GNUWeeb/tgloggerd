@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- History of user name changes.
 -- A new row is inserted every time tgloggerd observes a user's
 -- first_name or last_name change.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 import { useEffect, type ReactNode } from 'react';
 import { NavProvider, useNav } from './nav.tsx';
 import { LiveProvider } from './live/react.tsx';

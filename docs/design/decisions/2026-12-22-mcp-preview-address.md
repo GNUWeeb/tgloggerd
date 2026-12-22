@@ -1,4 +1,11 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Decision log: 2026-12-22, What a token's policy leaves open
+
+Amended on 2026-12-22 by
+[2026-12-22-mcp-require-group.md](2026-12-22-mcp-require-group.md): a
+policy may require a `group_id`. A token without that setting keeps
+reading its whole scope when a search names no chat.
 
 Decided by the project owner on 2026-12-22, amending
 [2026-12-21-mcp-token-policy.md](2026-12-21-mcp-token-policy.md):

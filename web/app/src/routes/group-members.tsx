@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The group page's Members tab: Telegram's member list, a page at a
 // time, or why it is not available.
 import { useEffect, useRef, useState } from 'react';

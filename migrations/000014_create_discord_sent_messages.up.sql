@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- discord_endpoints interns the distinct Discord webhook URLs that forwarded
 -- messages were posted to, so discord_sent_messages can reference one by a
 -- small id instead of repeating the ~120-byte URL on every row.

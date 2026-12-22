@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Dummy files and polls for the group page's Files and Polls tabs
 -- (internal/server/grouptabs_test.go), loaded after "sample" (its users
 -- are the senders, its Assembly Lounge channel posts in a message).

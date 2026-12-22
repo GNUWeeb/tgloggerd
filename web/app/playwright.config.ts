@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The browser suite: real Chromium against the development stand-in.
 // Every worker starts its own stand-in on a free port (e2e/fixtures.ts),
 // and every test resets it first, so tests run in parallel without

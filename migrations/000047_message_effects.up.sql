@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- The effects a message can carry (meta.effect_id; docs/design/
 -- message-types.md section 4.12). A message keeps only the effect's id;
 -- the web needs its emoji and animations to show it. An effect is not a

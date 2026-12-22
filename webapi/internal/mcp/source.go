@@ -28,7 +28,12 @@ type msgSource struct {
 	// table without one (the groups'): only a private chat's rows
 	// carry is_outgoing, so the group answers keep their shape.
 	outgoing string
-	schema   schema // the fields a filter may name
+	// rangeHint has a statement read a chat's range of dates and
+	// nothing else (searchMessages, for "contains"). It names the
+	// full-text index too: MySQL refuses a MATCH whose index a hint
+	// leaves out, and without one that index serves nothing.
+	rangeHint string
+	schema    schema // the fields a filter may name
 	// selectCols decorates an already-chosen set of messages. The
 	// statement timeout is here, on the outermost SELECT: MySQL
 	// ignores the hint inside a derived table, so it has to be on the
@@ -80,6 +85,14 @@ func (s *msgSource) outgoingCol() string {
 	return ", " + s.outgoing + " AS is_outgoing "
 }
 
+// chatIndex is the name of one of the table's indexes that begin with
+// chat_id, for an optimizer hint: "chat_date" is (chat_id, date, sender)
+// and "chat_sender" (chat_id, sender). Both message tables have them,
+// named alike (migrations 000023 and 000024).
+func (s *msgSource) chatIndex(what string) string {
+	return "idx_" + strings.TrimPrefix(s.table, "telegram_") + "_" + what
+}
+
 // respell is a filter schema with the group table's column names
 // replaced by another table's.
 func respell(s schema, r *strings.Replacer) schema {
@@ -107,7 +120,8 @@ var groupSource = newSource(msgSource{
 	chatTitle: "g.title",
 	senderName: "TRIM(CONCAT(" + ownName("su", "first_name") + ", ' ', " +
 		ownName("su", "last_name") + "))",
-	schema: msgSchema,
+	rangeHint: "INDEX(m idx_group_messages_chat_date, ftx_group_messages_text)",
+	schema:    msgSchema,
 })
 
 // ownName is the column col (first_name or last_name) of the

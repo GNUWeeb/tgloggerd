@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Search, filters, a sortable table (a card list on phones) and a pager
 // for the advanced-search pages. All list state lives in the URL; every
 // change navigates, and the server answers with the filtered page.

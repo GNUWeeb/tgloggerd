@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // "Fetch from Telegram": a big unstored file (url null, fetch set) shows
 // the button instead of "not stored" wherever it is drawn (chat media,

@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # MCP server (`/mcp`)
 
 A [Model Context Protocol](https://modelcontextprotocol.io) endpoint that lets a language
@@ -6,8 +8,7 @@ groups an administrator has explicitly exposed.
 
 The Go service serves it (`webapi/internal/mcp`, transport in
 `webapi/internal/server/mcp.go`). It is the port of the retired Drogon web's endpoint, which
-was built on [`src/gwmcp`](../../src/gwmcp/README.md), a self-contained library with no
-tgloggerd dependency, and it answers as that endpoint did, byte for byte: its tests replay a
+was built on gwmcp, a C++ library since removed from the tree, and it answers as that endpoint did, byte for byte: its tests replay a
 set of requests against the Drogon web's captured answers (`webapi/README`, MCP). This
 document covers the HTTP transport, authentication, the filter grammar, and the tools. One
 difference: the Go service authorises a token by its owner, the Drogon web did by its
@@ -112,7 +113,8 @@ narrows it, except for private chats.
 A private chat is read by **naming it**: pass its chat id (the peer user's id, positive)
 as `group_id` to `telegram_search_messages`, `telegram_list_recent_messages`,
 `telegram_get_messages`, `telegram_get_message_history`, `telegram_popular_words`,
-`telegram_list_group_senders` or `telegram_count_user_messages`. The answers have the
+`telegram_top_messages`, `telegram_reply_pairs`, `telegram_list_group_senders`,
+`telegram_count_user_messages` or `telegram_message_activity`. The answers have the
 groups' shape: `group_id` is the chat id, `group_title` the peer's name, and there are
 no channel posts. A private message also carries `is_outgoing`, true for one the
 logging account sent (with `compact`, only when true; `fields` may name it, though it
@@ -122,9 +124,10 @@ the logging account as its sender (`sender_user_id`, `sender_name`,
 account (`GET /v1/status`); until then its sender is 0 with an empty name. The same
 holds for `telegram_get_message_history` (`sender_user_id`, `is_outgoing`), for
 `telegram_list_group_senders`, which lists the logging account among the chat's
-senders, and for `telegram_count_user_messages` and a `sender_user_id` filter, which
-count its messages under its id. Searching
-or listing recent messages without a `group_id` covers groups only, and the group tools
+senders, for `telegram_message_activity`, which counts it as one, and for
+`telegram_count_user_messages` and a `sender_user_id` filter, which count its messages
+under its id. Searching or listing recent messages without a `group_id` covers groups
+only, and the group tools
 (`telegram_get_group`, `telegram_get_group_history`, `telegram_list_group_admins`)
 answer a private chat's id as any unreadable id. `telegram_list_groups` adds
 `private_chats` (`chat_id`, `name`, `username`) and a `private_chats_note` saying how to
@@ -135,7 +138,7 @@ read them, only for a token that has any, so every other answer stays as it was.
 A token may also carry a **policy**
 ([decision](../../docs/design/decisions/2026-12-21-mcp-token-policy.md),
 web migration 000022), for a token given to a program that cannot be fully trusted,
-such as a bot that answers in a chat. Its three settings are independent:
+such as a bot that answers in a chat. Its settings are independent:
 
 - **Tools** (`allowed_tools`): the tools it may call; none for every tool. Any other
   tool does not exist for it: `tools/list` lists only the allowed ones, and a call of
@@ -155,18 +158,31 @@ such as a bot that answers in a chat. Its three settings are independent:
   `deleted_at`, `order_by: "deleted_at"` find nothing); their edit history, link
   preview and deletion details are not reachable, an id asked for by
   `telegram_get_messages` is in `missing_ids` and `telegram_get_message_history`
-  answers as for an unknown id; popular words, the senders' leaderboard and
-  `telegram_count_user_messages` do not count them, and `telegram_get_group`'s first
-  and last message dates and `telegram_list_groups`' `last_message_date` are the live
-  messages'. The stored counters
+  answers as for an unknown id; popular words, the senders' leaderboard,
+  `telegram_count_user_messages` and `telegram_message_activity` do not count them;
+  `telegram_top_messages`, `telegram_reply_pairs` and a row's `reply_count` leave out
+  deleted messages and deleted replies alike; and `telegram_get_group`'s first and last
+  message dates and `telegram_list_groups`' `last_message_date` are the live messages'.
+  The stored counters
   (`message_count` of groups and users, `messages_total`, `distinct_senders`) still
   count them.
+- **Require a chat** (`require_group_id`, web migration 000023,
+  [decision](../../docs/design/decisions/2026-12-22-mcp-require-group.md)): each call
+  names the chat it reads. `telegram_search_messages` and
+  `telegram_list_recent_messages`, the message tools that otherwise read every group in
+  the scope when called without a `group_id`, answer an `isError` result instead: `this
+  token must name one chat: pass group_id`. `null` is no `group_id`, and a `group_id`
+  condition inside the filter does not count: it need not bound the filter. Other tools
+  answer as without the setting: `telegram_list_groups` still lists the groups there are
+  to name, and `telegram_get_group` still takes `group_ids`, which names each group and
+  returns no message. It is a guard against a program's mistake and not a narrower scope:
+  the token still reads any chat of its scope, one per call.
 
 The defaults are a token's behaviour before the policy, so a token without one answers
 byte for byte as before. The policy is read with the token on every request. Each part
 is enforced in one place: the allowlist in `Server` (`protocol.go`), the URLs in
-`telegram.fileURL` and the row emitter (`messageRow`), deleted messages in the gate
-(`liveCond`, `gate.go`).
+`telegram.fileURL` and the row emitter (`messageRow`), deleted messages (`liveCond`) and
+the required chat (`chatGate`) in the gate (`gate.go`).
 
 ## Authentication
 
@@ -326,19 +342,20 @@ Groups nest, so `(A OR B) AND NOT C` is expressible — which the flat grammar b
 ```json
 {"and": [
   {"field": "text", "op": "match", "value": "kernel panic"},
-  {"or": [{"field": "group_id", "op": "=", "value": -1001483770714},
-          {"field": "group_id", "op": "=", "value": -1001062351210}]},
+  {"or": [{"field": "group_id", "op": "=", "value": -1009999999999},
+          {"field": "group_id", "op": "=", "value": -1009999999998}]},
   {"not": {"field": "content_type", "op": "=", "value": "photo"}},
   {"field": "date", "op": "between", "value": ["2026-01-01", "2026-06-30"]}
 ]}
 ```
 
 **Operators:** `=` `!=` `<` `>` `<=` `>=` `contains` `not_contains` `starts_with` `in`
-`between` `is_null` `is_not_null` `match`.
+`between` `is_null` `is_not_null` `match`. `text`, a full-text field, takes `match` and
+`contains` only.
 
 **Guards:** depth 8, 64 nodes, 512-byte values, 100 items in an `in`, and at most 4
-`match` conditions. A filter arrives from a model and may be arbitrarily shaped by
-accident.
+`match` conditions and 4 `contains` conditions on `text`. A filter arrives from a model
+and may be arbitrarily shaped by accident.
 
 **Dates** accept `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SS`, or an integer unix timestamp;
 `m.date` is a unix BIGINT internally. An unparseable date is an error rather than a silent
@@ -355,7 +372,8 @@ an offset, e.g. `2026-01-31T23:59:59+07:00`.
 without one the call is refused. Across every readable group the ids would name one
 message in each, and the group list times the ids is enough ranges that MySQL gives up on
 them and walks the whole date index instead, up to the statement timeout. To fetch known
-messages, `telegram_get_messages` (a `group_id` and up to 100 ids) is the direct route.
+messages, `telegram_get_messages` (a `group_id` and up to 100 ids) is the direct route; to
+page by id, `order_by: "message_id"` ([below](#paging-a-live-archive)).
 
 **`match`** is MySQL boolean-mode full text: `+must -exclude "phrase"` all work. Words
 shorter than three characters are ignored by the index (`innodb_ft_min_token_size`).
@@ -369,6 +387,35 @@ to, so unbounded terms and short prefix wildcards make a match expensive whateve
 limit. The limits keep each match cheap. Terms are counted the way MySQL splits them:
 letters, digits and `_` (and any non-ASCII character) make a word, everything else
 separates words, so `e-mail*` is the wildcard `mail*`.
+
+**`contains` on `text`** finds a literal piece of the text
+([decision](../../docs/design/decisions/2026-12-22-mcp-text-contains.md)): short words
+(`gw`), parts of words, and Japanese or Chinese, which `match` cannot split at spaces.
+Nothing in the value is an operator. It compares as the column does: case and accents are
+ignored, and so is hiragana or katakana, full or half width. A message without text
+contains nothing, so a `not` around it keeps such a message.
+
+No index serves it: every message it may match is read. So a call with it needs
+
+- a `group_id`, the argument (a `group_id` condition in the filter does not count); a
+  private chat of the token's scope works too;
+- a range of dates that bounds the **whole filter**: `date` conditions that are the filter
+  itself or sit in its outermost `and` (or an `and` within that), not under an `or` or a
+  `not`. A start is required (`>=`, `>`, `=` or `between`); without an end (`<=`, `<`) the
+  range ends now. It may be at most **92 days** long.
+
+```json
+{"group_id": -1009999999999, "order_by": "date",
+ "filter": {"and": [
+   {"field": "date", "op": "between", "value": ["2026-01-01", "2026-01-31"]},
+   {"field": "text", "op": "contains", "value": "gw"}
+ ]}}
+```
+
+The value has at least 1 character. A call that breaks one of these rules is an `isError`
+result that says what to add or change. For a longer time, make several calls. `contains`
+never changes the order of the answer: with a `match` beside it, relevance still is the
+order unless `order_by` is given. `not_contains` and `starts_with` on `text` are refused.
 
 ### Three timestamps, and why that matters
 
@@ -411,6 +458,10 @@ row and every other projection leave it out, so their answers are as before): `t
 a bot's message, `false` for a person's and for a message without a sender, such as a
 channel post. `compact` drops it when `false`.
 
+`reply_count` and `reaction_count` are row keys of the same kind, returned only when
+`fields` names them, on every tool that returns message rows; see
+[Replies and reactions as statistics](#replies-and-reactions-as-statistics).
+
 ## Tools
 
 | Tool | Notes |
@@ -420,8 +471,9 @@ channel post. `compact` drops it when `false`.
 | `telegram_search_messages` | Full filter tree. `include_total` is off by default. |
 | `telegram_get_users` | By `user_id`, `username`, `phone_number` or name. Requires a filter. |
 | `telegram_list_group_admins` | A group's admins, owner first, with the privileges each holds. |
-| `telegram_list_group_senders` | Message-count leaderboard for a group, busiest first. Optional date range. |
+| `telegram_list_group_senders` | Message-count leaderboard for a group, busiest first. Optional date range and [filters](#filtering-the-leaderboard). |
 | `telegram_count_user_messages` | How many messages one user sent to one group. Optional date range. |
+| `telegram_message_activity` | A group's messages per hour, day, week or month, or by hour of the day or weekday. [Below](#telegram_message_activity). |
 | `telegram_get_user` | One user's full record by id: names, usernames, bio, phone, birthday, flags. |
 | `telegram_get_user_history` | How a profile changed over time: names, usernames, bios, phones, photos. |
 | `telegram_get_group` | One group's full record: usernames, photo, counts, participant count, message span. |
@@ -429,6 +481,16 @@ channel post. `compact` drops it when `false`.
 | `telegram_get_message_history` | ONE message's earlier versions and its deletion record. `format: "diff"` for unified diffs. |
 | `telegram_get_messages` | **Batch.** Up to 100 messages of a group by id; `include_history` inlines every revision. |
 | `telegram_popular_words` | A group's most-used words, noise filtered. Defaults to the last 30 days. |
+| `telegram_top_messages` | A group's most replied-to or most reacted messages. Optional date range. |
+| `telegram_reply_pairs` | Who replies to whom in a group, with counts. Optional date range. |
+
+**`group_id`** is a JSON integer on every tool that takes one. Any other value but `null`,
+which is no `group_id`, is an `isError` result
+([decision](../../docs/design/decisions/2026-12-22-mcp-require-group.md)): `group_id must
+be an integer, such as -1009999999999`, or `group_id is required and must be an integer`
+from a tool that cannot do without it. So a chat's id passed as a string never searches
+or lists every group the token reaches, as a call without one does unless the token's
+policy requires a chat.
 
 `last_message_date`, in `telegram_list_groups` when asked and always in
 `telegram_get_group`, is the unix `date` of the group's newest stored message (the one
@@ -478,10 +540,11 @@ a regular account, so the list is refreshed by polling and can lag a very recent
 Only privileges actually held are listed — 17 booleans, mostly false, are noise.
 
 `telegram_list_group_senders` measures **participation, not membership**. It can only see
-people who have posted, so lurkers never appear; counts include messages later deleted; and
-channel posts and anonymous-admin messages are excluded, since those are sent by the chat
-rather than by a user. The same three caveats apply to `telegram_count_user_messages`,
-which is the single-user form of the same question.
+people who have posted, so lurkers never appear; counts include messages later deleted
+(unless `include_deleted: false` leaves them out); and channel posts and anonymous-admin
+messages are excluded, since those are sent by the chat rather than by a user. The same
+three caveats apply to `telegram_count_user_messages`, which is the single-user form of the
+same question.
 
 Both take **`start_date` and `end_date`**, inclusive, in any format the filter grammar
 accepts (`2026-01-01`, `2026-01-01T10:00:00Z`, or a unix timestamp). A plain-date
@@ -505,6 +568,85 @@ unrelated message of this one. Such a row carries `reply_is_cross_chat: true` in
 and neither the other chat nor its message id, matching the anonymous web view above,
 which shows no preview of a cross-chat reply. Both keys follow `reply_to_message_id` in
 `fields`.
+
+### Replies and reactions as statistics
+
+Three views of the replies and reactions the archive stores
+([decision](../../docs/design/decisions/2026-12-22-mcp-reply-stats.md)).
+
+**On a message row**, when `fields` names them:
+
+- `reply_count`: how many archived messages of the **same chat** reply to it, `0`
+  included. It is counted from the replies themselves, not Telegram's own number, which
+  is missing on most messages.
+- `reaction_count`: the sum of its stored reactions' counts. The key is **absent** when
+  the archive never received reactions for the message, and `0` when it did and all were
+  withdrawn.
+
+Asking for either costs one more statement per page, over the page's rows alone.
+
+**`telegram_top_messages`** ranks a group's messages by one of them:
+
+```json
+{"group_id": -1009999999999, "by": "reactions", "start_date": "2026-01-01",
+ "end_date": "2026-01-31", "limit": 3, "fields": ["date", "sender_username", "text"]}
+```
+```json
+{"group_id": -1009999999999, "by": "reactions", "count": 1, "limit": 3,
+ "start_date": 1767225600, "end_date": 1769903999,
+ "messages": [{"message_id": 123456700000, "date": 1767225900, "text": "Release day",
+               "sender_username": "someone", "reaction_count": 12}]}
+```
+
+| Argument | |
+|---|---|
+| `group_id` | Required. |
+| `by` | Required: `replies` or `reactions`. |
+| `start_date`, `end_date` | When the ranked message was **sent**, not when it was answered; as for the leaderboard. |
+| `limit` | 1-50, default 10. |
+| `fields`, `truncate_text`, `include_media`, `compact` | The row's shape, as below. |
+
+The rows are ordinary message rows, highest first, newer first among equals. Each carries
+the count it is ranked by, whatever `fields` says; a message without any is not listed.
+
+**`telegram_reply_pairs`** counts who replies to whom:
+
+```json
+{"group_id": -1009999999999, "user_id": 1000000001, "limit": 1}
+```
+```json
+{"group_id": -1009999999999, "count": 1, "limit": 1, "range": "all time",
+ "pairs": [{"from": {"user_id": 1000000001, "first_name": "Some", "last_name": "One",
+                     "username": "someone", "is_bot": false},
+            "to": {"user_id": 1000000002, "first_name": "Some Bot", "last_name": "",
+                   "username": "some_bot", "is_bot": true},
+            "replies": 42}]}
+```
+
+| Argument | |
+|---|---|
+| `group_id` | Required. |
+| `start_date`, `end_date` | When the **reply** was sent; as for the leaderboard. |
+| `user_id` | Only pairs this user is in, on either side. |
+| `include_self` | Default `false`: replies to one's own messages are left out. |
+| `limit` | 1-200, default 50. |
+
+A pair has a direction: `from` sent the replies, `to` the messages they answer, so two
+people answering each other are two pairs. Most replies first; equal pairs in the order of
+their ids. A reply by or to a message without a user sender (a channel post, an anonymous
+admin) is in no pair, though it is in `reply_count`.
+
+What the numbers mean:
+
+- **Reactions understate.** They are the totals as last delivered to the logging account,
+  which is not told of most later changes, so say that they may be low when quoting one.
+- A reply counts when both messages are archived. One in another chat never does.
+- In a forum group a message that only belongs to a topic is no reply to the topic's first
+  message. A comment on a channel post is a reply to the post's copy in the discussion
+  group, and counts.
+- Deleted messages and replies count, as in the other counts, unless the token hides
+  them (`hide_deleted`): then neither shows or counts.
+- A group the token does not read answers as one without messages: an empty list.
 
 ### Link previews
 
@@ -575,9 +717,24 @@ stopped regardless of what was inserted meanwhile.
   not a position. Add an explicit `order_by` to page a text search.
 - A short page is the end, and carries no cursor.
 
-`order: "asc" | "desc"` (default `desc`) and `order_by: date | edit_date | deleted_at`
-control the sort. `limit: 0` with `include_total: true` returns just the count, so a job
-can be sized before it is paged.
+`order: "asc" | "desc"` (default `desc`) and
+`order_by: date | edit_date | deleted_at | message_id` control the sort. `limit: 0` with
+`include_total: true` returns just the count, so a job can be sized before it is paged.
+
+**`order_by: "message_id"`** is for paging through one chat, either way
+([decision](../../docs/design/decisions/2026-12-22-mcp-page-by-id.md)). Ids grow as
+messages arrive, so it is the order they came in, and it needs the call's `group_id` (a
+private chat of the token's scope works too): without one the call is refused with the
+words of a `message_id` condition without one. A page is read from its cursor, or from the
+`message_id <` (or `>`) condition, on, and reading stops when it is full, so it costs the
+same at any age. Under `order_by: "date"` a `message_id <` condition does not say where to
+start: every newer message is read and dropped first, and a page far back runs into the
+time limit.
+
+The other way round, a `date` condition does not bound what `order_by: "message_id"` reads:
+messages outside the dates are read and dropped until the page is full or the chat ends.
+For a window of dates use `order_by: "date"`; to page back to some date by `message_id`,
+leave the date out of the filter and stop at the first message older than it.
 
 ### Edits and deletions: the two-call pattern
 
@@ -589,12 +746,12 @@ edited message. On this archive that is roughly sixty calls. It is now two:
 // 1. what changed, and which of those actually have a recoverable revision
 {"filter": {"field": "edit_date", "op": "between",
             "value": ["2026-08-17", "2026-08-25"]},
- "group_id": -1001483770714, "order_by": "edit_date", "limit": 200,
+ "group_id": -1009999999999, "order_by": "edit_date", "limit": 200,
  "fields": ["message_id", "sender_username", "edit_date", "previous_version_count"],
  "include_media": false, "compact": true}
 
 // 2. the revisions themselves, for as many as 100 messages at once
-{"group_id": -1001483770714, "message_ids": [1314576, 1314540, ...],
+{"group_id": -1009999999999, "message_ids": [123456700000, 123455600000, ...],
  "include_history": true}
 ```
 
@@ -629,6 +786,93 @@ call. Use it instead of looping:
 `{groups, missing_ids}` instead of a single object. A repeated id is looked up once, in
 the order first given. Only a group that is not readable is in `missing_ids`; a statement
 that fails for a readable one (a timeout) fails the whole call with its error.
+
+### Freshness in an answer
+
+`telegram_search_messages`, `telegram_list_group_senders`, `telegram_count_user_messages`,
+`telegram_message_activity`, `telegram_top_messages` and `telegram_reply_pairs` take
+`include_freshness: true` ([decision](../../docs/design/decisions/2026-12-22-mcp-answer-freshness.md))
+and then say as well whether the token reads the group (`group_readable`) and when its
+newest stored message was sent (`last_message_date`), as
+[the reading contract](#freshness) describes. `telegram_count_user_messages` already has a
+`last_message_date`, the user's own, so there the group's is `group_last_message_date`.
+It is about one chat: a search without `group_id` is refused with it.
+
+### Filtering the leaderboard
+
+`telegram_list_group_senders` counts only some of a group's messages when it is given any
+of these ([decision](../../docs/design/decisions/2026-12-22-mcp-sender-filters.md)):
+
+| Argument | Counts only |
+|---|---|
+| `after_message_id`, `before_message_id` | messages with a greater, or a smaller, `message_id`; the message named is not counted. |
+| `content_type` | one kind of message: `photo`, `sticker`, `poll`, … (`tools/list` has every kind). |
+| `match` | messages whose text matches one full-text value, with the syntax and limits of [`match`](#filter-grammar). |
+| `exclude_bots: true` | messages of senders that are not bots. |
+| `include_deleted: false` | messages that were not deleted later. A token with hide deleted never counts those, whatever this says. |
+
+They apply together, along with `start_date` and `end_date`, to the board, to its pages
+(`limit`, `offset`) and to `total_senders` alike. "Who talked the most about the kernel
+since that message, bots aside":
+
+```json
+{"group_id": -1009999999999, "after_message_id": 123456700000,
+ "match": "kernel", "exclude_bots": true, "include_total": true}
+```
+
+The answer repeats each filter that is set under its own name (`"match": "kernel"`,
+`"exclude_bots": true`), and one bounded by message ids does not say `"range": "all time"`.
+A filter of the wrong type, an unknown `content_type`, a `match` over its limits and ids
+with none between them are `isError` results. `null` is an argument left out, and a call
+without filters answers as it always did.
+
+### `telegram_message_activity`
+
+A group's messages counted over time, in one call, with the number of different people who
+sent them ([decision](../../docs/design/decisions/2026-12-22-mcp-activity.md)).
+
+| Argument | Meaning |
+|---|---|
+| `group_id` | Required. A private chat in the token's scope works too. |
+| `bucket` | Required. `hour`, `day`, `week` or `month` for a time line; `hour_of_day` or `weekday` to add up the whole range. |
+| `start_date`, `end_date` | The range, inclusive. Default: from the group's first message, until now. |
+| `utc_offset` | Where days and hours begin: `+07:00`, `-03:30`, `Z`; `-12:00` to `+14:00`, default `+00:00`. A fixed offset: it does not follow summer time. |
+| `sender_user_id` | Only this user's messages. |
+
+```json
+{"group_id": -1009999999999, "bucket": "day", "utc_offset": "+07:00",
+ "start_date": "2026-01-01", "end_date": "2026-01-03"}
+```
+
+```json
+{"group_id": -1009999999999, "bucket": "day", "utc_offset": "+07:00",
+ "start_date": 1767200400, "end_date": 1767459599, "messages": 215, "count": 3,
+ "buckets": [
+  {"start": 1767200400, "start_local": "2026-01-01T00:00:00+07:00", "messages": 143, "senders": 21},
+  {"start": 1767286800, "start_local": "2026-01-02T00:00:00+07:00", "messages": 0, "senders": 0},
+  {"start": 1767373200, "start_local": "2026-01-03T00:00:00+07:00", "messages": 72, "senders": 15}
+ ]}
+```
+
+- **A plain date is a day at `utc_offset`** here, not a UTC day as in the other tools
+  (with the default offset it is the same). A time with an offset or a unix timestamp is
+  the instant it names, and a time without an offset is UTC.
+- The answer always states the range it counted, in unix seconds. `messages` is the total
+  and `count` the number of buckets. Empty buckets are listed, so the time line has no gaps.
+- `start` is the bucket's first second and `start_local` the same at `utc_offset`. The first
+  and the last bucket may be cut by the range: they count only what lies inside it, and the
+  first one's `start` may be before `start_date`. Weeks begin on Monday.
+- An `hour_of_day` bucket is `{"hour": 0-23, "messages", "senders"}` and a `weekday` one
+  `{"weekday": 1-7, "name": "Monday", "messages", "senders"}`, 1 being Monday.
+- `senders` are the distinct users of that bucket, so they do not add up across buckets.
+  A channel post or an anonymous admin's message has no user: it counts in `messages` only.
+  (The leaderboard leaves those messages out, so its counts may add up to less.)
+- Counts include messages later deleted, except for a token with hide deleted.
+- At most **1000 buckets** of time: a range of more is an `isError` result that says how many
+  it holds; use a larger bucket or a shorter range.
+- A chat the token does not reach answers with no buckets (`count: 0`) and no error,
+  whether it exists or not. So does a group that has no message up to `end_date` when no
+  `start_date` is given; the answer's `start_date` is then the same as its `end_date`.
 
 ### `telegram_popular_words`
 
@@ -744,8 +988,9 @@ A program that answers in a chat (a bot) may read that chat's earlier messages f
 here instead of keeping a log of its own: the archive sees every message and every
 deletion it observed. This section is the **contract** such a reader relies on; what
 it names is kept working, and a change to it is a breaking change
-([decision](../../docs/design/decisions/2026-12-22-mcp-reader-fields.md)). The
-program, never a model, builds the calls; the model never holds the token or writes a
+([decision](../../docs/design/decisions/2026-12-22-mcp-reader-fields.md); the counting
+tools and freshness [joined it later](../../docs/design/decisions/2026-12-22-mcp-answer-freshness.md)).
+The program, never a model, builds the calls; the model never holds the token or writes a
 filter. Every id below is a placeholder.
 
 ### The token
@@ -756,12 +1001,15 @@ hostile text may be compromised:
 - owned by a **member** account holding only `mcp_tokens`, granted the groups it reads;
 - **scoped** to one federation holding those groups (Token scopes);
 - with the **policy** (Token policy) `{"tools": ["telegram_search_messages",
-  "telegram_list_groups"], "no_file_urls": true, "hide_deleted": true}`;
+  "telegram_list_groups", "telegram_list_group_senders", "telegram_message_activity"],
+  "no_file_urls": true, "hide_deleted": true, "require_group_id": true}`; leave out the
+  tools the program does not use;
 - the groups exposed **`mcp_readable`** only, not `web_public`, unless their chat is
   meant to be public on the web too (Exposure).
 
 With it the user tools (phone numbers), edit history, deleted messages and file URLs
-are out of reach, and the groups stay closed to signed-out visitors.
+are out of reach, a search that names no chat is refused, and the groups stay closed to
+signed-out visitors.
 
 ### The request
 
@@ -785,51 +1033,68 @@ same on both.
     "group_id": -1009999999999,
     "filter": {"and": [
       {"field": "deleted", "op": "=", "value": false},
-      {"field": "date", "op": ">=", "value": 1767225600},
-      {"field": "date", "op": "<", "value": 1767312000},
       {"field": "message_id", "op": "<", "value": 123456789012},
       {"field": "sender_user_id", "op": "=", "value": 1000000001},
       {"field": "text", "op": "match", "value": "\"exact phrase\""}
     ]},
-    "order_by": "date", "order": "desc", "limit": 50, "truncate_text": 2000,
+    "order_by": "message_id", "order": "desc", "limit": 50, "truncate_text": 2000,
     "fields": ["message_id", "date", "sender_user_id", "sender_name", "sender_username",
                "sender_is_bot", "text", "reply_to_message_id", "media"]
   }}}
 ```
 
 - `group_id`: the one supergroup's chat id, as a JSON **integer**. Always pass it: it is
-  what bounds the call to the chat, and `message_id` conditions need it. A call without
-  one, or with one that is not an integer (a string such as `"-100..."`), is not refused:
-  it searches every group the token reaches. tgloggerd bounds a token to its scope, not
-  to one chat; keeping each call to the chat being answered is the program's job, or
-  give each chat a token of its own scoped to that one group.
+  what bounds the call to the chat, and `message_id` conditions need it. One that is not
+  an integer (a string such as `"-100..."`) is an `isError` result for every token, and
+  so, under `require_group_id`, is a call without one, which otherwise searches every
+  group the token reaches. Neither check knows which chat is being answered: passing
+  that chat's id, and not another's, is the program's job, or give each chat a token of
+  its own scoped to that one group.
 - `filter`: an `and` of any of these conditions, each optional (with none, leave
   `filter` out or keep only `deleted`):
   - `deleted = false`. Redundant under hide deleted, harmless, and correct for a token
     without it.
-  - `date` `>=` and `<`, unix seconds: a window of send time. (`YYYY-MM-DD` works too, as
-    a whole UTC day; see Filter grammar.)
+  - `date` `>=` and `<`, unix seconds: a window of send time, best read with
+    `order_by: "date"` (below). (`YYYY-MM-DD` works too, as a whole UTC day; see Filter
+    grammar.)
   - `message_id` `>` and `<`: the ids exactly as answers return them (the archive's
     stored id, not Telegram's short server id); never compute one.
   - `sender_user_id =`: one author's messages.
-  - `text match`: full text, the **only** operator `text` has (`contains` on `text` is
-    an `isError` result). The value is MySQL boolean-mode syntax, so a literal phrase
+  - `text match`: full text. The value is MySQL boolean-mode syntax, so a literal phrase
     goes in **double quotes** (`"\"exact phrase\""`), which keeps the `+ - * ( ) < > ~`
     of the phrase from acting as operators; strip `"` from the phrase itself. Words
     shorter than 3 characters are ignored, so a phrase made only of such words matches
     nothing. At most 10 terms (a quoted phrase counts once) and 2 wildcards (`word*`,
     3 or more characters before the `*`), and at most 4 `match` conditions per filter;
     more is an `isError` result (see `match` under Filter grammar).
-- `order_by: "date"`, `order: "desc"`: newest first. Give `order_by` explicitly: a
-  `match` without it orders by relevance, which has no cursor.
+  - `text contains`: a literal piece of the text, as it is, with no quoting: for words
+    under 3 characters, parts of words, and Japanese or Chinese. It needs `date`
+    conditions beside it in the same `and` that span at most 92 days (`>=` alone runs to
+    now), else it is an `isError` result saying what to add; at most 4 per filter. Use
+    `order_by: "date"` and page by `next_cursor`: each call reads what is left of the
+    range (see `contains` under Filter grammar).
+- `order_by: "message_id"`, `order: "desc"`: newest first, and the way to page a chat: a
+  page starts at its `message_id` condition or cursor and stops when it is full, so one
+  from years back is as fast as the newest. Give `order_by` explicitly: a `match` without
+  it orders by relevance, which has no cursor.
+- `order_by: "date"` is newest first too, and the one for a **window of dates**: with
+  `date` conditions it reads that window and no more. Page it by `next_cursor`.
 - `limit`: up to 50 is what a reader asks for (the server takes 1-200, default 50).
 - `truncate_text`: bytes of text per message, cut on a UTF-8 boundary.
 - `include_media`: left out (on), so `media` is there.
 - `fields`: exactly these. `message_id` is always returned.
 
 To page back, ask again with `message_id <` the oldest id of the last page, or pass its
-`next_cursor` back as `cursor` (same `order_by`). To read what arrived since, use
-`message_id >` the newest id seen.
+`next_cursor` back as `cursor` (same `order_by`). To go back only to some date, leave
+`date` out and stop at the first message older than it. To read what arrived since, use
+`message_id >` the newest id seen, with `order: "asc"` to take it oldest first.
+
+`message_id` conditions with `order_by: "date"`, the earlier form of this contract, keep
+working, but such a call reads every message newer than the bound first: the further back,
+the slower, until it fails at the time limit. Combining the two the other way, `date`
+conditions with `order_by: "message_id"`, is right as well but reads on through the
+messages outside the dates, to the end of the chat when the window has too few left to
+fill the page.
 
 ### The answer
 
@@ -837,7 +1102,7 @@ To page back, ask again with `message_id <` the oldest id of the last page, or p
 with `result.isError: false`:
 
 ```json
-{"count": 2, "limit": 50, "offset": 0, "order": "desc", "order_by": "date",
+{"count": 2, "limit": 50, "offset": 0, "order": "desc", "order_by": "message_id",
  "messages": [
   {"message_id": 123456700000, "date": 1767225900, "sender_user_id": 1000000002,
    "sender_name": "Some Bot", "sender_username": "some_bot", "sender_is_bot": true,
@@ -861,25 +1126,73 @@ with `result.isError: false`:
   `filename` and `extension` when known (a photo usually has no file name). With no
   file URLs it never has `url`.
 
+### Counting
+
+Two tools count in the database, so a program need not page through messages to do it.
+Both take `group_id` and a range, `start_date` and `end_date`, in unix seconds or as
+`YYYY-MM-DD`, both inclusive.
+
+**Who posts most**, `telegram_list_group_senders`:
+
+```json
+{"group_id": -1009999999999, "start_date": 1767225600, "end_date": 1767311999,
+ "after_message_id": 123455600000, "limit": 10, "include_total": true}
+```
+
+```json
+{"group_id": -1009999999999, "start_date": 1767225600, "end_date": 1767311999,
+ "after_message_id": 123455600000, "total_senders": 21, "count": 1, "limit": 10, "offset": 0,
+ "senders": [{"user_id": 1000000001, "first_name": "Some", "last_name": "One",
+   "username": "someone", "is_bot": false, "messages_in_group": 42}]}
+```
+
+- Arguments: `group_id`, `start_date`, `end_date`, `limit` (1-200, default 50) and
+  `include_total`, and the bounds `after_message_id` and `before_message_id`, neither
+  counting the message it names: a program told to forget everything before a message
+  needs only its id. The other [filters](#filtering-the-leaderboard) work here too.
+- Keys: `group_id`, `start_date` and `end_date` when given, `total_senders` with
+  `include_total`, and `senders`, busiest first, each with the keys above. Other keys may
+  be there (`is_verified`, `messages_total`); ignore them.
+
+**Messages over time**, [`telegram_message_activity`](#telegram_message_activity): the
+arguments, the answer and the limit of 1000 buckets as that section describes them.
+
 ### Freshness
+
+`include_freshness: true` on the search and on the counting tools adds two keys to the
+answer, so that one call tells what it found and whether to trust it:
+
+```json
+{"group_readable": true, "last_message_date": 1767225900}
+```
+
+- `group_readable`: whether the token reads the group. `false` means "not readable with
+  this token" and no more: a group that is not exposed, one outside the scope and one that
+  does not exist answer alike.
+- `last_message_date`: the unix date of the group's newest stored message (live messages
+  only, under hide deleted), absent for a group with none or one not readable. It is read
+  before the messages are, so the answer is never older than it says. Compare it with the
+  time of the message being answered to tell whether the archive has caught up.
+
+It needs `group_id`. For the groups a token reads, all at once:
 
 ```json
 {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
   "name": "telegram_list_groups", "arguments": {"include_last_message_date": true}}}
 ```
 
-lists the groups the token reads, each with `last_message_date`: the unix date of its
-newest stored message (live messages only, under hide deleted), absent for a group with
-none. Compare it with the time of the message being answered to tell whether the
-archive has caught up. Without the parameter the answer has no such key.
+lists the groups the token reads, each with the same `last_message_date`. Without either
+parameter an answer has none of these keys.
 
 ### Errors and the unreachable
 
 - A group the token does not reach (not exposed, not readable over MCP, outside the
   scope or the owner's grants) answers **as an empty group**: `count: 0`, never an
   error that would confirm the group exists.
-- A filter to fix (a wrong operator, a `match` over its limits, a bad date): a result
-  with `isError: true` and a message saying what to change.
+- A filter to fix (a wrong operator, a `match` or `contains` over its limits, a
+  `contains` without dates, a bad date), or a `group_id` that is missing (under
+  `require_group_id`) or not an integer: a result with `isError: true` and a message
+  saying what to change.
 - An unknown tool, a tool outside the policy, a missing `name` or `arguments` that are
   not an object: a JSON-RPC error, `-32602`.
 - A bad, revoked or refused token (its owner deactivated or no longer holding
@@ -939,11 +1252,43 @@ range becomes one contiguous stretch of index walked in reverse, which supplies 
 `ORDER BY` for free. The two changes are a pair — reverting either one alone puts the
 query back over the timeout.
 
+**Paging a chat by id walks `uq_group_messages_chat_msg`.** `order_by: "message_id"` is a
+range of `(chat_id, message_id)` read from its end and stopped at the limit, with
+`message_id` conditions, `date` conditions and hide deleted alike. Measured on a synthetic
+table of 480,000 messages in four chats, 240,000 of them in the one read, a page of 50 below
+an id from the middle of the chat's history: 50 index entries. The same page ordered by
+`date` walked 240,101 entries of the date index first. A `date` range narrow enough that
+sorting it costs less than the walk is read from `(chat_id, date)` instead.
+
+**`contains` on `text` is tied to `(chat_id, date)`.** It reads every message of its range,
+and MySQL, expecting to fill the page early, prefers an index in the order asked for: with
+a rare value that walk reads the other chats' messages of those dates, or the chat's of
+every other date. On the same table, a value found once in 90 days of the chat (19,737
+messages) read 39,473 messages ordered by `date`, and all 240,000 of the chat ordered by
+`message_id`. A hint on the id selection and on the count (`msgSource.rangeHint`) makes it
+the 19,737 in either order. It names the full-text index as well, since MySQL refuses a
+`MATCH` whose index a hint leaves out; a `match` that must hold is still served from there.
+
 **Listing a group's senders needs `(chat_id, sender_user_id)`.** Without it, "who has ever
 posted here?" reads every message in the group and de-duplicates — 2.3s over one group's
 236,490 messages to produce 292 names, and proportional to the group's size rather than the
 answer's, so it degrades exactly on the busiest groups. Migration `000023` adds the index,
 making the scan covering: 143ms, at about 8% growth in index size.
+
+**Counting by bucket names its index.** `telegram_message_activity` groups by arithmetic on
+`date`, which no index holds, so MySQL sees no use in one over another and walked the
+chat's message ids, reading every row: 1.3s for 500,000 messages of a synthetic group. All
+the statement needs is in `(chat_id, date, sender_user_id)`; with a hint for it, 0.45s. The
+buckets need no time zone table: hours, days and weeks are divisions of `date` plus the
+offset, and months come from the day's number.
+
+**A filtered leaderboard keeps away from `(chat_id, sender_user_id)`.** A filter on more
+than the sender and the date reads the messages' rows, and in that index's order, one
+sender after another, they lie scattered over the table. Measured on a synthetic group of
+500,000 messages, the live ones take 2.6 s that way and 1.0 s through an index that visits
+them about as they are stored, so an optimizer hint leaves that index out (`senderFilter`)
+and MySQL picks among the rest: the range of the message ids or of the dates, or the kind's
+`(content_type, date)`.
 
 At most `MCP_THREADS` tool calls (default 2) run at once and the others wait for a turn,
 which bounds the read-only connections MCP holds. (The Drogon web ran the tools on an
@@ -1089,10 +1434,11 @@ The Go service serves the administration as JSON operations
   the groups readable over MCP the viewer sees, and `private`, true
   for a superadmin.
 - Policy ([Token policy](#token-policy-go-service)): `policy` is
-  `{"tools": [names], "no_file_urls": b, "hide_deleted": b}`, written
-  when minting or by PATCH, which replaces it as a whole; a field left
-  out is its default (no tools for every tool, false, false), so `{}`
-  is the default policy again. A tool `/mcp` does not have is 400
+  `{"tools": [names], "no_file_urls": b, "hide_deleted": b,
+  "require_group_id": b}`, written when minting or by PATCH, which
+  replaces it as a whole; a field left out is its default (no tools for
+  every tool, false for each switch), so `{}` is the default policy
+  again. A tool `/mcp` does not have is 400
   `bad_request` and nothing is written, the token's name and scope
   given with it included; each tool is kept once, in the order of
   `tools/list`. Whoever manages the token sets its policy; a PATCH with
@@ -1147,8 +1493,8 @@ The Go service serves the administration as JSON operations
   id>` when minted for another account), `mcp_token_rename`,
   `mcp_token_revoke`, `mcp_token_transfer` (`from <id> to <id>`, 0 for
   no owner record), `mcp_token_scope` (`token <id>: <entries>`, or
-  `all exposed groups`), `mcp_token_policy` (`token <id>: `, then `no file URLs; `
-  and `hide deleted; ` when set, then `tools <names>` or `every tool`,
+  `all exposed groups`), `mcp_token_policy` (`token <id>: `, then `no file URLs; `,
+  `hide deleted; ` and `require group_id; ` when set, then `tools <names>` or `every tool`,
   so a row cut to 255 characters loses tool names, never a switch; at
   minting only when it is not the default), beside the ownership rows `owner_set` and
   `owner_transfer` (with the group or the token's id and name, never
@@ -1186,7 +1532,7 @@ No grants beyond those in `migrations/000022` and `web/migrations/000003` are ne
 ## Trying it
 
 ```bash
-curl -s -X POST http://10.0.88.7:8081/mcp \
+curl -s -X POST https://logger.example.org/mcp \
   -H 'Authorization: Bearer tgmcp_…' \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \

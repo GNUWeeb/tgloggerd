@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The stand-in's text entities, as the text-entities contract has the
 // Go service send them: every type on the samples, offsets in UTF-16
 // units, mentions resolved only to users the viewer may see, and []

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Dummy administration rows of the web's schema, loaded after
 -- "accounts" (its accounts are referred to). Invented; the token
 -- digests are of made-up tokens that open nothing.

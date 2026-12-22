@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 module tgloggerd/webapi
 
 go 1.26.0

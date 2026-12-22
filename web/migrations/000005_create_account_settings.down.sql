@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Drops the preferences, pins, saved searches and session records.
 -- Roll both web services back first: they read these tables on every
 -- signed-in request.

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Drop in reverse dependency order: the two FK children first, then the
 -- tables they reference, then the standalone entity tables.
 ALTER TABLE telegram_discord_sent_messages

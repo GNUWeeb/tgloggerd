@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Documents previewed by their extension (docs/todo/web-doc-preview.md,
 // web/docs/media.md "Documents"), as Go renders and serves them: the
 // extension table, the sample documents of the kinds group, and the

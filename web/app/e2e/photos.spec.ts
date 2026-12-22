@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A person's photos: one no longer stored, whose fetch fails, shows a
 // placeholder in the history and in the viewer, never a broken image.
 import { test, expect } from './fixtures.ts';

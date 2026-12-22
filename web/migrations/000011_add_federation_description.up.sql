@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- A federation's description (docs/design/web-accounts.md section 3):
 -- free text its admins and the superadmins keep about it, shown on its
 -- details page. At most 2000 characters, newlines and tabs allowed;

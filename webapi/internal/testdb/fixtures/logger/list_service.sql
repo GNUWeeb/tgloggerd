@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Service messages for the message lists' service_type, loaded after
 -- "sample": a service row and a plain row, the newest of their list,
 -- in a group and in a private chat. Invented, like "sample".

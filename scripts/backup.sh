@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Daily backup of a running deployment, for a cron job: dumps the
 # MySQL schemas, copies TDLib's session and the secret env files into

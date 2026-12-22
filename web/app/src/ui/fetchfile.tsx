@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // "Fetch from Telegram": the button a file shows when it has a fetch
 // path but no url (a big unstored file, which no page view fetches by
 // itself), and the state of each fetch. The state is kept per fetch

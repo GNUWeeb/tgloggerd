@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Web accounts: roles, federations, ownership and settings
 
 Status: designed 2026-11-18 with the project owner. The roles

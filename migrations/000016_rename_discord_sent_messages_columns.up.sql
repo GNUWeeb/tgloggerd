@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Rename discord_sent_messages columns to name each id by the platform it
 -- belongs to. The table is a discord_* table, so its own Discord id needs no
 -- prefix, while the source-message ids point at the external Telegram side:

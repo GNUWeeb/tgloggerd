@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Remove the empty first-sight phone rows.
 --
 -- The phone history started every user with the phone seen first, which

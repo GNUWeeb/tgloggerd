@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # tgloggerd web — documentation
 
 Developer docs for the tgloggerd web UI (React, Go and MySQL).

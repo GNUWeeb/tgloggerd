@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Polls and quizzes (docs/design/message-types.md section 4.4). A poll
 -- changes after it is sent -- votes arrive, options are added, it closes --
 -- and TDLib announces that with updatePoll, keyed by the poll id rather

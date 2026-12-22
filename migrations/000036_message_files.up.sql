@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- The files a message carries beyond its main one
 -- (docs/design/message-types.md section 4.3): a video's cover, the video of
 -- a live photo, each item of paid media, a game's or an invoice's picture,

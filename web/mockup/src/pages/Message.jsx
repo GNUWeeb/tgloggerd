@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 import { MessageCircle, Forward, Pencil, Trash2, CornerUpLeft, Copy, Link2 } from 'lucide-react';
 import { Link } from '../router.jsx';
 import Shell from '../ui/Shell.jsx';

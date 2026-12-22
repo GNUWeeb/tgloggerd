@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Indexes for the web pages that read a slice of a big table and then
 -- fetched every matching row for one more column:
 --

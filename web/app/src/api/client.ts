@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The one way the application calls the API: openapi-fetch over the
 // types generated from webapi/openapi.yaml, so a path, parameter or
 // body the description does not have fails to compile.

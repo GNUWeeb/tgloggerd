@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Web application's own tables. These live in a SEPARATE database
 -- (tgloggerd_web) owned by the web app's read-write user, kept apart from
 -- the logger's tgloggerd schema which the web app only reads. This keeps

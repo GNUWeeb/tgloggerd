@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Gives the MCP tokens back the owners they had before the up
 -- migration, read from the audit rows it wrote ("superadmin-transfer"):
 -- an owner_transfer row's token goes back to its "from" account, an

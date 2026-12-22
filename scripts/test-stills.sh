@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Test of the stills service (docker/stills/, docker-compose.yml service
 # stills) as it is deployed: builds its image, runs the server's unit

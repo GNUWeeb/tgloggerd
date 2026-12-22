@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A group's Files tab (route group_files, /groups/{id}/files?kind=):
 // the files of its messages, newest message first, in sub tabs by kind,
 // drawn as the files page draws them (ui/filegrid.tsx), each with its

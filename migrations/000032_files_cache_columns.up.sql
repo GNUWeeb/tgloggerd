@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- The columns that turn the file store into a cache in front of Telegram
 -- (docs/design/storage-cache.md section 3).
 --

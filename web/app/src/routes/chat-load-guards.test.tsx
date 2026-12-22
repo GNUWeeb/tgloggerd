@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The chat's window loads belong to the window that asked for them: an
 // answer that comes back after the page moved to another window (a

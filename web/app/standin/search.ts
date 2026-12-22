@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The stand-in's list search, as the Go lists run it (ListState,
 // web/docs/search-api.md): a list's own filter keys and the fields of
 // its search registry, joined by AND and OR (AND binds tighter), with a

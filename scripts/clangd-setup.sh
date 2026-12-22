@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Sets up clangd on the host for this checkout, whose code is built in the
 # project image (docker-compose.yml, `/workspace`), not on the host.

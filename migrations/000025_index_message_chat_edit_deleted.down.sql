@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
 ALTER TABLE telegram_private_messages
 	DROP INDEX idx_private_messages_chat_edit,
 	DROP INDEX idx_private_messages_chat_deleted;

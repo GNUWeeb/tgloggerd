@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A vertical change timeline, optionally grouped by month.
 import { monthLabel } from '../data/seed.js';
 

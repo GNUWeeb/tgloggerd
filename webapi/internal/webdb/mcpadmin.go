@@ -43,7 +43,8 @@ func unixPtr(v sql.NullFloat64) *time.Time {
 
 const mcpTokenColumns = "SELECT t.id, t.name, COALESCE(o.user_id, 0), t.web_user_id, " +
 	"UNIX_TIMESTAMP(t.created_at), UNIX_TIMESTAMP(t.last_used_at), " +
-	"UNIX_TIMESTAMP(t.revoked_at), t.allowed_tools, t.no_file_urls, t.hide_deleted " +
+	"UNIX_TIMESTAMP(t.revoked_at), t.allowed_tools, t.no_file_urls, t.hide_deleted, " +
+	"t.require_group_id " +
 	"FROM web_mcp_tokens t " +
 	"LEFT JOIN web_resource_relations o ON o.resource_type = ? AND o.resource_id = t.id " +
 	"AND o.relation = ? "
@@ -56,7 +57,7 @@ func scanMCPToken(row scanner) (MCPToken, error) {
 		tools         []byte
 	)
 	if err := row.Scan(&t.ID, &t.Name, &t.OwnerID, &t.MinterID, &created, &used, &revoked,
-		&tools, &t.Policy.NoFileURLs, &t.Policy.HideDeleted); err != nil {
+		&tools, &t.Policy.NoFileURLs, &t.Policy.HideDeleted, &t.Policy.RequireGroupID); err != nil {
 		return t, err
 	}
 	if err := t.Policy.scanTools(t.ID, tools); err != nil {
@@ -117,8 +118,8 @@ func CreateMCPToken(ctx context.Context, db *sql.DB, minter, owner uint64, name 
 	}
 	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx, "INSERT INTO web_mcp_tokens (web_user_id, name, token_sha256, "+
-		"allowed_tools, no_file_urls, hide_deleted) VALUES (?, ?, ?, ?, ?, ?)",
-		minter, name, sha256, tools, policy.NoFileURLs, policy.HideDeleted)
+		"allowed_tools, no_file_urls, hide_deleted, require_group_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+		minter, name, sha256, tools, policy.NoFileURLs, policy.HideDeleted, policy.RequireGroupID)
 	if err != nil {
 		return 0, err
 	}

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Media thumbnails and type icons. Real thumbnails come from the server
 // (`thumb`, a /files/<token> URL); without one, an icon stands in.
 import { FileText, Image, Video, Mic, Music, Sticker, Film, Play, CloudOff, Type as TextIcon, Info, CirclePlay, MapPin, Building2, Contact, Dices, Gamepad2, ChartColumn, ListChecks, CircleDashed, Star, Receipt, Gift, Phone, LayoutTemplate, AppWindow, TimerOff, CircleHelp, MessageSquareDashed, type LucideIcon } from 'lucide-react';

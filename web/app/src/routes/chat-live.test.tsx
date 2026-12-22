@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The chat's live events for messages inside the window: edits and
 // deletions update the message in place, and messages the daemon

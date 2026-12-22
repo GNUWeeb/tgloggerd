@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 import { useCallback, useState } from 'react';
 import { MessageCircle, Type, AtSign, Quote, Image, ShieldCheck, Hash, CalendarDays, Users as UsersIcon, Globe, Crown, EyeOff, Gem, Pin, PinOff } from 'lucide-react';
 import Shell from '../ui/Shell.tsx';

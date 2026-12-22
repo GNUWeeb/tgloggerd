@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Dummy senders whose stored first and last name may be the logging
 -- account's address-book label (migration 000033), in an exposed group,
 -- for the tests that no viewer short of full access is shown one.

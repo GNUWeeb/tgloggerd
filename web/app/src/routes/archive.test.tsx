@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The archive's list and detail pages: groups, files, messages, a user,
 // a group, a message, the dashboard, and a missing page.

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Dummy web accounts, invented for tests and for the web app's
 -- stand-in, whose sample accounts they follow
 -- (web/mockup/src/data/accounts.js). Every password is "password".

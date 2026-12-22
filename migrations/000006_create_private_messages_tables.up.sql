@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Private messages for one-to-one chats (not groups).
 -- Each Telegram message is keyed by (chat_id, message_id).
 -- Soft-deleted messages keep their row with is_deleted = 1.

@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Backups
 
 `scripts/backup.sh` writes one backup set a day for a running

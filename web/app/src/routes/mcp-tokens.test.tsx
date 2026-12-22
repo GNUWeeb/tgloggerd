@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The MCP tokens page per role: who owns each token and who minted it,
 // minting for another owner, renaming, and (superadmins) transferring.
@@ -442,22 +443,6 @@ describe('the mcp token scope form', () => {
 	});
 });
 
-// Until the Go service serves /mcp, production reads every exposed
-// group whatever a token's scope says; the page says so.
-describe('mcp token scope notice', () => {
-	const NOTICE = /Scopes take effect once MCP is served by the new web service; until then every token reads all exposed groups\./;
-	beforeEach(() => setup());
-
-	it('is shown above the token list and in the scope editor', () => {
-		fakeApi('superadmin');
-		renderPage('/mcp-admin/tokens');
-		expect(screen.getAllByText(NOTICE)).toHaveLength(1);
-		fireEvent.click(screen.getByRole('button', { name: /Mint a token/ }));
-		const dlg = screen.getByRole('dialog');
-		expect(within(dlg).getByText(NOTICE)).toBeTruthy();
-	});
-});
-
 // Why an entry is inactive comes from the server (inactive_reason),
 // one hover text per reason.
 describe('mcp token scope: why an entry is inactive', () => {
@@ -670,8 +655,8 @@ describe('mcp token scope: a federation hidden from the viewer', () => {
 	});
 });
 
-// A token's policy (decisions/2026-12-21-mcp-token-policy.md): what it
-// may do with what it reads.
+// A token's policy (decisions/2026-12-21-mcp-token-policy.md,
+// 2026-12-22-mcp-require-group.md): what it may do with what it reads.
 describe('mcp token policy', () => {
 	const tokenOf = (name: string) => fixture<McpTokensProps>('/mcp-admin/tokens').props.tokens.find((t) => t.name === name)!;
 	const policyGroup = () => within(dialog()).getByRole('group', { name: 'Policy' });
@@ -691,6 +676,7 @@ describe('mcp token policy', () => {
 		expect(within(r).getByText('2 tools').closest('[title]')!.getAttribute('title')).toBe('telegram_list_groups, telegram_search_messages');
 		expect(within(r).getByText('No file links')).toBeTruthy();
 		expect(within(r).getByText('No deleted messages')).toBeTruthy();
+		expect(within(r).getByText('One chat per call')).toBeTruthy();
 	});
 
 	it('mints a token limited to the tools ticked, in the order of tools/list', async () => {
@@ -703,10 +689,11 @@ describe('mcp token policy', () => {
 		toggle('telegram_list_groups');
 		toggle(/No file links/);
 		toggle(/Hide deleted messages/);
+		toggle(/One chat per call/);
 		fireEvent.click(within(dialog()).getByRole('button', { name: 'Mint' }));
 		await waitFor(() => expect(callsTo(calls, 'POST', '/api/mcp/tokens')).toHaveLength(1));
 		expect(callsTo(calls, 'POST', '/api/mcp/tokens')[0]!.body).toEqual({ name: 'reader', policy: {
-			tools: ['telegram_list_groups', 'telegram_search_messages'], no_file_urls: true, hide_deleted: true } });
+			tools: ['telegram_list_groups', 'telegram_search_messages'], no_file_urls: true, hide_deleted: true, require_group_id: true } });
 	});
 
 	it('sends a changed policy as a whole, and nothing when unchanged', async () => {
@@ -715,7 +702,14 @@ describe('mcp token policy', () => {
 		toggle(/Hide deleted messages/);
 		save();
 		await waitFor(() => expect(callsTo(calls, 'PATCH', path)).toHaveLength(1));
-		expect(callsTo(calls, 'PATCH', path)[0]!.body).toEqual({ policy: { tools: [], no_file_urls: false, hide_deleted: true } });
+		expect(callsTo(calls, 'PATCH', path)[0]!.body).toEqual({ policy: { tools: [], no_file_urls: false, hide_deleted: true, require_group_id: false } });
+		cleanupDialog();
+		// One chat per call alone is a change too.
+		const chat = openPolicy('laptop', { 'PATCH /api/mcp/tokens/:id': () => undefined });
+		toggle(/One chat per call/);
+		save();
+		await waitFor(() => expect(callsTo(chat, 'PATCH', path)).toHaveLength(1));
+		expect(callsTo(chat, 'PATCH', path)[0]!.body).toEqual({ policy: { tools: [], no_file_urls: false, hide_deleted: false, require_group_id: true } });
 		cleanupDialog();
 		const again = openPolicy('research-agent');
 		save();
@@ -732,13 +726,15 @@ describe('mcp token policy', () => {
 
 	it('is checked in the stand-in: a tool /mcp does not have is refused', () => {
 		const p = fixture<McpTokensProps>('/mcp-admin/tokens').props;
-		expect(p.tool_options).toHaveLength(14);
+		expect(p.tool_options).toHaveLength(17);
 		const laptop = tokenOf('laptop').id;
 		expect(adminApi('PATCH', `mcp/tokens/${laptop}`, { policy: { tools: ['telegram_send_message'] } }, 'superadmin')[0]).toBe(400);
 		expect(adminApi('POST', 'mcp/tokens', { name: 'x', policy: { tools: ['nope'] } }, 'superadmin')[0]).toBe(400);
 		expect(adminApi('PATCH', `mcp/tokens/${laptop}`, { policy: { tools: ['telegram_search_messages', 'telegram_get_group'], no_file_urls: true } }, 'superadmin')).toEqual([204, null]);
-		expect(tokenOf('laptop').policy).toEqual({ tools: ['telegram_get_group', 'telegram_search_messages'], no_file_urls: true, hide_deleted: false });
+		expect(tokenOf('laptop').policy).toEqual({ tools: ['telegram_get_group', 'telegram_search_messages'], no_file_urls: true, hide_deleted: false, require_group_id: false });
+		expect(adminApi('PATCH', `mcp/tokens/${laptop}`, { policy: { require_group_id: true } }, 'superadmin')).toEqual([204, null]);
+		expect(tokenOf('laptop').policy).toEqual({ tools: [], no_file_urls: false, hide_deleted: false, require_group_id: true });
 		expect(adminApi('PATCH', `mcp/tokens/${laptop}`, { policy: {} }, 'superadmin')).toEqual([204, null]);
-		expect(tokenOf('laptop').policy).toEqual({ tools: [], no_file_urls: false, hide_deleted: false });
+		expect(tokenOf('laptop').policy).toEqual({ tools: [], no_file_urls: false, hide_deleted: false, require_group_id: false });
 	});
 });

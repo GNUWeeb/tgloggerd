@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A small JSON Schema validator for the keywords webapi/openapi.yaml
 // uses (type, enum, const, properties, required, additionalProperties,
 // minProperties, items, prefixItems, minItems, maxItems, minimum,

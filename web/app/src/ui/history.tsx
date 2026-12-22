@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Change timelines of users and groups, page by page: the page carries
 // the newest page and the cursor of the next (history_next); older
 // pages come from GET /api/{users|groups}/{id}/history?before=.

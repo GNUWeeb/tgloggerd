@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The search engine's options on the message lists: offered only when
 // the engine is available, and what the answer adds (which backend

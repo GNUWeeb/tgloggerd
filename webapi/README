@@ -1143,9 +1143,12 @@ the gwmcp library and its MCP tools): the same path, transport,
 methods, tools, arguments and answers, byte for byte, and the same
 bearer tokens. web/docs/mcp.md describes the behaviour; internal/mcp is the
 engine (JSON-RPC framing, initialize, ping, tools/list, tools/call, the
-fourteen telegram_* tools, the filter tree, the word lists) and
+telegram_* tools, the filter tree, the word lists) and
 internal/server/mcp.go the transport. No third-party module: JSON-RPC
 over HTTP is a few lines of the standard library.
+
+Tools the Drogon web did not have: telegram_top_messages and
+telegram_reply_pairs (internal/mcp/replystats.go).
 
   - Tokens: "Authorization: Bearer tgmcp_<64 hex>", else ?key=, looked
     up in web_mcp_tokens by SHA-256 (web migration 000003). Missing,
@@ -1154,24 +1157,32 @@ over HTTP is a few lines of the standard library.
     why). A use stamps last_used_at. The route takes no session and no
     CSRF token. What a token reads is the exposure list narrowed by its
     scope and its owner's web view (internal/mcp/scope.go); what it may
-    do with it, its policy (web migration 000022: the tools it may call,
-    no file URLs, no deleted messages; internal/mcp/policy.go), is read
-    with the token on every request. A token without a policy answers
-    as in the Drogon web.
+    do with it, its policy (web migrations 000022 and 000023: the tools
+    it may call, no file URLs, no deleted messages, a chat named in each
+    call; internal/mcp/policy.go), is read with the token on every
+    request. A token without a policy answers as in the Drogon web.
   - Exposure: the tools read only the groups on the curated list
     telegram_public_groups that are readable over MCP (mcp_readable,
     migration 000055; whether a group is public on the web, web_public,
     is never read here), never one that merely has a public username.
     The message tools go through one gate, msgGate (internal/mcp/
-    gate.go), which binds the listed ids as constants; the group tools
-    carry the list as a condition of their statement; the user tools are
-    not limited to it, as in the Drogon web. Nothing in internal/mcp
-    names the private messages table (a test checks).
+    gate.go), which binds the listed ids as constants and refuses a
+    group_id that is not an integer rather than read every group; the
+    group tools carry the list as a condition of their statement; the
+    user tools are not limited to it, as in the Drogon web. Nothing in
+    internal/mcp names the private messages table (a test checks).
   - The two query-plan traps of web/docs/mcp.md are avoided the same
     way: message scans choose their ids from the message table alone and
     join the display columns onto at most limit rows (runMessageQuery),
     and recent messages are one indexed walk per exposed group, merged
-    (listRecent).
+    (listRecent). A chat is paged with order_by message_id, a walk of
+    (chat_id, message_id) that costs the same at any age. "contains" on
+    a message's text has no index and reads every message it may match:
+    it is allowed only for one chat over at most 92 days
+    (internal/mcp/contains.go), and the statement is tied to the index
+    that reads just those.
+  - include_freshness, on the search and the counting tools, is added
+    around their handlers in one place (internal/mcp/freshness.go).
   - Answers are written by internal/mcp's own encoder, which spells
     them as the Drogon web's JSON library did (sorted keys, no HTML
     escaping, "25.0" for a whole double), so the answers stayed the
@@ -1182,16 +1193,16 @@ over HTTP is a few lines of the standard library.
     known difference is the text of a JSON parse error, which quotes
     each JSON parser's own message; testdata/mcp/overrides.json holds
     the answers given otherwise on purpose, each with why (tools/list
-    since the message rows' sender_is_bot and telegram_list_groups'
-    include_last_message_date were added).
+    for every tool and argument added since).
   - The word lists of telegram_popular_words are the Drogon web's
     (stopwords.go, generated from its Stopwords.hpp, keeps that file's
     MIT attribution; noisewords.go is its NoiseWords.hpp plus one
     word); a test checks their sizes.
   - At most MCP_THREADS tool calls run at once; the rest wait for a
     turn, so slow queries hold at most that many connections of the
-    read-only pool. Every statement carries the 5-second
-    MAX_EXECUTION_TIME of the Drogon code.
+    read-only pool. The statements that search or scan messages carry
+    the 5-second MAX_EXECUTION_TIME of the Drogon code; short lookups by
+    a key (a group's first and last message, a name, the token) do not.
   - MCP_LOG_REQUESTS=1 logs the shape of each request (whether a
     credential came, never its value; Origin, MCP-Protocol-Version,
     User-Agent) as an "mcp-trace" line. The request log line never has
@@ -1212,12 +1223,12 @@ over HTTP is a few lines of the standard library.
     list's rule); a chat the viewer may not see (Scope.SeesChat) is
     left out and counted, with what that call got (readJSON).
   - The policy: POST and PATCH /api/mcp/tokens[/{id}] take "policy"
-    (tools, no_file_urls, hide_deleted; tokenPolicy checks the tools
-    against mcp.Server.ToolNames), the tokens list shows it with
-    tool_options, and a change is audited as mcp_token_policy. /mcp
-    enforces it in internal/mcp: the allowlist in Server, the URLs in
-    telegram.fileURL and messageRow, deleted messages in the gate
-    (liveCond).
+    (tools, no_file_urls, hide_deleted, require_group_id; tokenPolicy
+    checks the tools against mcp.Server.ToolNames), the tokens list
+    shows it with tool_options, and a change is audited as
+    mcp_token_policy. /mcp enforces it in internal/mcp: the allowlist in
+    Server, the URLs in telegram.fileURL and messageRow, deleted
+    messages (liveCond) and the required chat (chatGate) in the gate.
 
 ## Routing /mcp through nginx
 
@@ -1783,3 +1794,5 @@ version as the image, with GOFLAGS unset (-mod=vendor would stop go get).
 The go directive in go.mod is the oldest Go the code and its modules
 need, not the image's version; raising the image's toolchain does not
 change it.
+
+SPDX-License-Identifier: GPL-2.0-or-later

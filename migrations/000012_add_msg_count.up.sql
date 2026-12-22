@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Per-entity message counters. `users.msg_count` counts messages a user has
 -- sent (in groups and private chats); `groups.msg_count` counts messages sent
 -- to the group. They drive a periodic full-info refetch (every 10th message).

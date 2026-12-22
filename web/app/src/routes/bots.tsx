@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Platform forwarding > Bots (decisions/2026-11-18-ownership-and-bots.md):
 // the viewer's Telegram and Discord bots, or every bot with its owner
 // for admins and superadmins. A token is write-only: typed once, never
@@ -165,27 +166,29 @@ function Bots({ page }: { page: PageData<BotsProps> }) {
 			<div className="a-toolbar"><Seg value={kind} onChange={setKind} items={[['all', 'All'], ['discord', 'Discord'], ['telegram', 'Telegram']]} /></div>
 			<div className="a-card a-tablecard">
 				{rows.length ? (
-					<table className="a-table">
-						<thead><tr><th>Bot</th><th>Kind</th><th>Status</th>{p.show_owner && <th>Owner</th>}<th className="r">Routes</th><th>On</th><th /></tr></thead>
-						<tbody>{rows.map((b) => {
-							const [label, tone, advice] = BOT_STATUS[b.status];
-							return (
-								<tr key={b.id} className={b.enabled ? '' : 'a-off'}>
-									<td><span className="a-usercell"><BotAvatar b={b} size={28} /><span><BotName b={b} className="a-uname" /><span className="a-handle">{b.identity ? (b.identity.username ? `@${b.identity.username}` : `id ${b.identity.user_id}`) : 'not logged in yet'}</span></span></span></td>
-									<td>{KIND_LABEL[b.kind]}</td>
-									<td className="a-botstatus"><Pill tone={tone}>{label}</Pill>{advice && <span className="a-muted sm a-block">{advice}</span>}{b.status_detail && <span className="a-muted sm a-block" title="As discordd reported it">{b.status_detail}</span>}{b.status_at && <span className="a-muted sm a-block">{ago(b.status_at, v)}</span>}</td>
-									{p.show_owner && <td><span className={b.owner.active ? '' : 'a-muted'}>{b.owner.name}</span></td>}
-									<td className="r num">{b.routes}</td>
-									<td><Switch checked={b.enabled} onChange={(on) => void act(() => ok(api.PATCH('/api/bots/{id}', { params: { path: { id: b.id } }, body: { enabled: on } })))} label={<span className="a-sr">{b.enabled ? `Disable ${b.name}` : `Enable ${b.name}`}</span>} /></td>
-									<td className="a-rowactions">
-										<button type="button" className="a-icon-btn" aria-label={`Edit ${b.name}`} onClick={() => setEdit(b)}><Pencil size={15} /></button>
-										{b.transfer_candidates.length > 0 && <button type="button" className="a-icon-btn" aria-label={`Give ${b.name} to another account`} onClick={() => setGiving(b)}><UsersIcon size={15} /></button>}
-										<button type="button" className="a-icon-btn a-danger-hover" aria-label={`Remove ${b.name}`} onClick={() => { if (confirm(`Remove ${b.name}? Its token is deleted.`)) void act(() => ok(api.DELETE('/api/bots/{id}', { params: { path: { id: b.id } } }))); }}><Trash2 size={15} /></button>
-									</td>
-								</tr>
-							);
-						})}</tbody>
-					</table>
+					<div className="a-tablescroll">
+						<table className="a-table">
+							<thead><tr><th>Bot</th><th>Kind</th><th>Status</th>{p.show_owner && <th>Owner</th>}<th className="r">Routes</th><th>On</th><th /></tr></thead>
+							<tbody>{rows.map((b) => {
+								const [label, tone, advice] = BOT_STATUS[b.status];
+								return (
+									<tr key={b.id} className={b.enabled ? '' : 'a-off'}>
+										<td><span className="a-usercell"><BotAvatar b={b} size={28} /><span><BotName b={b} className="a-uname" /><span className="a-handle">{b.identity ? (b.identity.username ? `@${b.identity.username}` : `id ${b.identity.user_id}`) : 'not logged in yet'}</span></span></span></td>
+										<td>{KIND_LABEL[b.kind]}</td>
+										<td className="a-botstatus"><Pill tone={tone}>{label}</Pill>{advice && <span className="a-muted sm a-block">{advice}</span>}{b.status_detail && <span className="a-muted sm a-block" title="As discordd reported it">{b.status_detail}</span>}{b.status_at && <span className="a-muted sm a-block">{ago(b.status_at, v)}</span>}</td>
+										{p.show_owner && <td><span className={b.owner.active ? '' : 'a-muted'}>{b.owner.name}</span></td>}
+										<td className="r num">{b.routes}</td>
+										<td><Switch checked={b.enabled} onChange={(on) => void act(() => ok(api.PATCH('/api/bots/{id}', { params: { path: { id: b.id } }, body: { enabled: on } })))} label={<span className="a-sr">{b.enabled ? `Disable ${b.name}` : `Enable ${b.name}`}</span>} /></td>
+										<td className="a-rowactions">
+											<button type="button" className="a-icon-btn" aria-label={`Edit ${b.name}`} onClick={() => setEdit(b)}><Pencil size={15} /></button>
+											{b.transfer_candidates.length > 0 && <button type="button" className="a-icon-btn" aria-label={`Give ${b.name} to another account`} onClick={() => setGiving(b)}><UsersIcon size={15} /></button>}
+											<button type="button" className="a-icon-btn a-danger-hover" aria-label={`Remove ${b.name}`} onClick={() => { if (confirm(`Remove ${b.name}? Its token is deleted.`)) void act(() => ok(api.DELETE('/api/bots/{id}', { params: { path: { id: b.id } } }))); }}><Trash2 size={15} /></button>
+										</td>
+									</tr>
+								);
+							})}</tbody>
+						</table>
+					</div>
 				) : <p className="a-muted a-empty">{p.bots.length ? 'No bot of this kind.' : 'No bots yet. Add one to use it in a Discord to Telegram route.'}</p>}
 			</div>
 			{adding && <AddBot onClose={() => setAdding(false)} onSaved={() => void refresh()} />}

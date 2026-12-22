@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A forwarding route's content types against the real stand-in: a
 // group made mixed by hand, saved in option order, and summed up in the
 // route list.

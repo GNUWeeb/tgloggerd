@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Index (content_type, date) on the message tables so filtering by content
 -- type (e.g. only photos) is fast: the COUNT and the date-ordered page both
 -- become index range scans instead of scanning millions of rows. Leading

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A group's files and polls in the stand-in (the group_files and
 // group_polls page routes and their JSON twins GET
 // /api/groups/{id}/files and /polls), as the Go service is to answer

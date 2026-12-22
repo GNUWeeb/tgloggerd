@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The forwarding content types each direction's bridge honours, in the
 // order the route form lists them (T2DProps / D2TProps type_options),
 // as the Go service sends them.

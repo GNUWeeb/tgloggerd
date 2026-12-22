@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 import { describe, expect, it } from 'vitest';
 import { documentHtml, scriptJson } from './document.ts';
 import type { PageData } from '../src/page.ts';

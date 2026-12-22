@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- discord_webhooks cleanup:
 --  * Drop chat_title: it was a denormalized snapshot of the chat's name taken
 --    at save time. The admin UI now resolves the current title by joining

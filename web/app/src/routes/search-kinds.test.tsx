@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The message search's fields that need one chat (needs_chat): offered
 // only once a chat id = filter, joined by AND, pins the list to a chat.

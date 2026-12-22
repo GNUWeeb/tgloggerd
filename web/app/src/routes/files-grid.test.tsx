@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The files grid: it scrolls for more instead of paging, in batches that
 // always end on a full row; the list view keeps its pages.

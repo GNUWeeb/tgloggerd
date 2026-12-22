@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
 # tgloggerd -- the Telegram logger daemon, its MySQL store, and the web UI.
 #
 # Settings and secrets live in env/ (env/README): env/settings.env holds every

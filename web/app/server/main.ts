@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The render service: serves protocol version 1 on a Unix socket for the
 // Go service (docs/design/web-ssr.md sections 4 and 8).
 //

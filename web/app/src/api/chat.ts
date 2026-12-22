@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A window of a chat's messages, oldest first, for scrolling and live
 // updates: GET /api/chats/{scope}/{id}/messages.
 import type { ChatWindow } from '../types.ts';

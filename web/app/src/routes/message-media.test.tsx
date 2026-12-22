@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // A message's own page draws its media as the chat does: each kind with
 // the chat's component, the placeholder for unstored media, and the

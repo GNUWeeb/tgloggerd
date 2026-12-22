@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Fixture page data for the stand-in, built from the mockup's synthetic
 // data (web/mockup/src/data). Loaded through Vite, so it can import the
 // mockup's modules. Development only: the Go service is the real source.
@@ -1231,17 +1232,19 @@ function managesMcp(s, owner: number) {
 const mcpOwners = (s) => accounts.filter((a) => a.active && (a.role !== 'member' || a.abilities.includes('mcp_tokens')) && managesMcp(s, a.id)).sort((a, b) => a.username.localeCompare(b.username));
 const mcpMine = (s) => mcpToks.filter((t) => managesMcp(s, t.owner));
 // The tools of /mcp, in the order of tools/list, and each token's
-// policy (decisions/2026-12-21-mcp-token-policy.md); the research
-// agent's reads one chat's history only, as a bot answering in it would.
+// policy (decisions/2026-12-21-mcp-token-policy.md,
+// 2026-12-22-mcp-require-group.md); the research agent's reads one
+// chat's history only, as a bot answering in it would.
 const MCP_TOOLS = ['telegram_count_user_messages', 'telegram_get_group', 'telegram_get_group_history',
 	'telegram_get_message_history', 'telegram_get_messages', 'telegram_get_user', 'telegram_get_user_history',
 	'telegram_get_users', 'telegram_list_group_admins', 'telegram_list_group_senders', 'telegram_list_groups',
-	'telegram_list_recent_messages', 'telegram_popular_words', 'telegram_search_messages'];
-type McpPolicy = { tools: string[]; no_file_urls: boolean; hide_deleted: boolean };
+	'telegram_list_recent_messages', 'telegram_message_activity', 'telegram_popular_words', 'telegram_reply_pairs',
+	'telegram_search_messages', 'telegram_top_messages'];
+type McpPolicy = { tools: string[]; no_file_urls: boolean; hide_deleted: boolean; require_group_id: boolean };
 const MCP_POLICIES: Record<number, McpPolicy> = {
-	2: { tools: ['telegram_list_groups', 'telegram_search_messages'], no_file_urls: true, hide_deleted: true },
+	2: { tools: ['telegram_list_groups', 'telegram_search_messages'], no_file_urls: true, hide_deleted: true, require_group_id: true },
 };
-const mcpPolicyOf = (id: number): McpPolicy => MCP_POLICIES[id] ?? { tools: [], no_file_urls: false, hide_deleted: false };
+const mcpPolicyOf = (id: number): McpPolicy => MCP_POLICIES[id] ?? { tools: [], no_file_urls: false, hide_deleted: false, require_group_id: false };
 // A policy from a body, as Go checks it: a tool /mcp does not have is
 // 400; each tool once, in the order of tools/list.
 function checkMcpPolicy(p): [number, unknown] {
@@ -1249,7 +1252,7 @@ function checkMcpPolicy(p): [number, unknown] {
 	const tools: unknown[] = Array.isArray(p.tools) ? p.tools : [];
 	const bad = tools.find((t) => !MCP_TOOLS.includes(String(t)));
 	if (bad !== undefined) return [400, { error: 'bad_request', message: `${String(bad)} is not a tool of the MCP endpoint; a token's policy allows tools by their names in tools/list.` }];
-	return [200, { tools: MCP_TOOLS.filter((t) => tools.includes(t)), no_file_urls: !!p.no_file_urls, hide_deleted: !!p.hide_deleted }];
+	return [200, { tools: MCP_TOOLS.filter((t) => tools.includes(t)), no_file_urls: !!p.no_file_urls, hide_deleted: !!p.hide_deleted, require_group_id: !!p.require_group_id }];
 }
 
 // Each token's scope (McpScopeEntry): federations, groups and, given by

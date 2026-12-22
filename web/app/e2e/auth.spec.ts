@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Signing in and out through real redirects and cookies, and the pages
 // email links lead to.
 import { test, expect } from './fixtures.ts';

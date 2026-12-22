@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 import { Download, LayoutGrid, List, MessageSquare, CloudOff, CloudDownload, Copy } from 'lucide-react';
 import { Modal } from '../ui/forms.jsx';
 import { Link, useQuery } from '../router.jsx';

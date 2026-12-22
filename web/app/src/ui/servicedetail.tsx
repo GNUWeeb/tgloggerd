@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // What a service message's stored detail adds to its line: the new
 // group photo, how long a video chat ran or when it is planned, what was
 // pinned, the poll option added or removed, the topic and the community

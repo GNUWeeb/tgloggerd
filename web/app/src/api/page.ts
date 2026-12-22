@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Page data for browser navigation: GET /api/page/{path} returns the
 // same object the server embedded on first load (web-ssr.md section 7).
 // The page's own query string goes along as this request's.

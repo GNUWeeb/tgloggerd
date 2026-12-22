@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Custom emoji in a real browser: the stickers draw, and a chat full
 // of animated ones stays smooth, playing only those in view.
 import { test, expect } from './fixtures.ts';

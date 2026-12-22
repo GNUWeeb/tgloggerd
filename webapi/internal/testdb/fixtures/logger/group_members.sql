@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Dummy member counts for the group member tests (the daemon's cache
 -- of Telegram's counts in telegram_groups), loaded after "sample".
 -- Invented for tests.

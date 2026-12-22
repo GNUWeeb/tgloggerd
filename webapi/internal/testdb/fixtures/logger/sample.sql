@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Dummy data for the logger's schema: a few users, groups, messages and
 -- files. Invented for tests and for the web app's stand-in, whose
 -- named samples it follows (web/mockup/src/data: Dewi Kusuma and the

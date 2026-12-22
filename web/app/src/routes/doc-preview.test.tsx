@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // Documents previewed by their extension (web/docs/media.md,
 // "Documents"), on the stand-in's sample documents: a picture opens in

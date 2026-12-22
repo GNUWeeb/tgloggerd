@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Users table, modeled after the TDLib `user` object (td_api::user).
 -- Stores the last-known state of each Telegram user seen by tgloggerd.
 -- Volatile online/offline status is intentionally not stored here; per

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // Text entities where texts are shown: the chat's bubbles, edit
 // history, polls and checklists, and the message page, from the

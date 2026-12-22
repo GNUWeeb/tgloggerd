@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Web backend in Go
 
 Status: decided 2026-11-18, done: every step of section 5 is built,

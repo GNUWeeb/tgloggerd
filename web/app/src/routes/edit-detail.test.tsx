@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // What an earlier version of a message held besides its text (its
 // detail), in the chat's edit list and the message page's edit history:

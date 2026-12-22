@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Discord message logging, and the routing table that drives Discord ->
 -- Telegram forwarding (see src/discordd).
 --

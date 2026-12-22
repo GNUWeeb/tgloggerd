@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Revert the discord_sent_messages column renames (see the .up migration).
 -- Order matters: free the `message_id` name before reusing it.
 ALTER TABLE discord_sent_messages RENAME COLUMN message_id TO discord_message_id;

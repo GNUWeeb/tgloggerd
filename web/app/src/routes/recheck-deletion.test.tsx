@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // A deletion the daemon found by rechecking the chat against Telegram,
 // rather than one it saw live, reads as found on recheck wherever a

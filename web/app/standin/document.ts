@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The HTML document around the rendered markup, as the Go service
 // assembles it (docs/design/web-ssr.md section 5). The stand-in uses it
 // in development; it is also the reference for go-web-pages.

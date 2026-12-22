@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Files, built from the media of the generated messages.
 import { mulberry32, queryRows } from './seed.js';
 import { groupMessages, privateMessages, senderOf } from './messages.js';

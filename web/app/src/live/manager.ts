@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // One event stream per browser tab (web-live-client.md sections 3 and
 // 6). Components subscribe with the topics they show; the manager keeps
 // one EventSource for the union, reconnects when the union changes, and

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Discord bots in the database, one or more per account, instead of the one
 -- token in discordd's environment (decisions/2026-11-18-ownership-and-bots.md).
 --

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The dashboard's counts: exact or compact as the account chooses, and
 // current while the page is open.

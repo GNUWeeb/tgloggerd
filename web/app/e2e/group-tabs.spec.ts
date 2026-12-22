@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A group's Files and Polls tabs, in the browser.
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures.ts';

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A group's files and polls: the group_files and group_polls page
 // routes (/groups/{id}/files?kind=, /groups/{id}/polls) and their JSON
 // twins, GET /api/groups/{id}/files and /polls, which page backwards by

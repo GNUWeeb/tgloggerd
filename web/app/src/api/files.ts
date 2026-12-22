@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // "Fetch from Telegram" (fetchFile, web/docs/media.md): POST the fetch
 // path a media object or file row carries, and get the file's URL back.
 import { api, ok } from './client.ts';

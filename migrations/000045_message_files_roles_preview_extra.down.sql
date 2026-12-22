@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- The ENUM cannot shrink while rows hold the new roles: those rows go
 -- first (their telegram_files rows stay).
 DELETE FROM telegram_message_files

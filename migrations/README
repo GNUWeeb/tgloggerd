@@ -247,3 +247,5 @@ Rolling back
   forward with a fix. Undoing a migration (its down file, run by hand)
   drops what it added, data included; it is a decision of its own, not
   part of a rollback.
+
+SPDX-License-Identifier: GPL-2.0-or-later

@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Decision log: 2026-11-18, The janitor reports by default
 
 Decided by the coordinator on 2026-11-18, for

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Administration > Federations: named sets of groups that decide what
 // each admin manages (web-accounts.md section 3).
 import { useState } from 'react';

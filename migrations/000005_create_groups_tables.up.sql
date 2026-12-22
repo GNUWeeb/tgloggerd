@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Telegram group chats: basic groups, supergroups and broadcast
 -- channels. The data is assembled from several TDLib objects (chat,
 -- supergroup/basicGroup and their full info). Keyed by the Telegram

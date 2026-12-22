@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Drops the links, the known devices and the verification of the
 -- addresses (the addresses stay). Roll the Go web service back first:
 -- it reads these on every signed-in request.

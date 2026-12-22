@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Revert the discord_webhooks changes (see the .up migration). The dropped
 -- chat_title cannot be restored; re-add it empty so the schema round-trips.
 ALTER TABLE discord_webhooks RENAME COLUMN telegram_chat_type TO chat_type;

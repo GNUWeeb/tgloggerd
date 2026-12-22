@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // React side of the entity cache: one store per tab, fed by the live
 // events for the users and groups on screen, and hooks that show a
 // fetched value in place of the page's when it is newer than the page.

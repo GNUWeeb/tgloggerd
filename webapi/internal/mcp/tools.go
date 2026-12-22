@@ -76,10 +76,14 @@ func (t *telegram) tools() []Tool {
 		t.getGroupHistoryTool(),
 		t.listGroupAdminsTool(),
 		t.listRecentMessagesTool(),
-		t.listGroupSendersTool(),
-		t.countUserMessagesTool(),
+		t.withFreshness(lastDateKey, t.listGroupSendersTool()),
+		// last_message_date is the user's own there.
+		t.withFreshness("group_last_message_date", t.countUserMessagesTool()),
+		t.withFreshness(lastDateKey, t.messageActivityTool()),
 		t.popularWordsTool(),
-		t.searchMessagesTool(),
+		t.withFreshness(lastDateKey, t.topMessagesTool()),
+		t.withFreshness(lastDateKey, t.replyPairsTool()),
+		t.withFreshness(lastDateKey, t.searchMessagesTool()),
 		t.getMessagesTool(),
 		t.getMessageHistoryTool(),
 		t.getUserTool(),
@@ -121,9 +125,13 @@ func addRowShapeProps(props map[string]any) {
 			"text, is_forwarded, is_channel_post, reply_to_message_id, " +
 			"is_edited, is_deleted, edit_date, deleted_at, " +
 			"previous_version_count, history_available_via, media, " +
-			"link_preview, sender_is_bot. " +
+			"link_preview, sender_is_bot, reply_count, reaction_count. " +
 			"sender_is_bot (whether the sender is a bot account) is " +
 			"returned only when named here. " +
+			"So are reply_count (the archived replies to it from the " +
+			"same chat) and reaction_count (its reactions as last " +
+			"delivered to the archive, so often too low; absent when " +
+			"none were ever received). " +
 			"reply_to_message_id is a message of the same chat; a reply " +
 			"to another chat carries reply_is_cross_chat: true instead. " +
 			"message_id is always included -- it is the handle every " +
@@ -153,8 +161,8 @@ func addRowShapeProps(props map[string]any) {
 func addPagingProps(props map[string]any) {
 	props["order_by"] = map[string]any{
 		"type": "string",
-		"enum": strList("date", "edit_date", "deleted_at"),
-		"description": "Which timestamp to sort on. Default date (when sent). Use " +
+		"enum": strList("date", "edit_date", "deleted_at", "message_id"),
+		"description": "What to sort on. Default date (when sent). Use " +
 			"edit_date to list what changed, deleted_at to list what was " +
 			"removed -- both are index-backed. With a text match and no " +
 			"order_by, results come back by relevance instead, and you " +
@@ -162,7 +170,10 @@ func addPagingProps(props map[string]any) {
 			"match with an explicit order_by makes the database sort " +
 			"every hit and can exceed the time limit. deleted_at " +
 			"ordering considers only messages that were actually " +
-			"deleted.",
+			"deleted. message_id reads one chat in the order its messages " +
+			"arrived and needs group_id: use it to page through a chat's " +
+			"history, equally fast at any age. For a window of dates use " +
+			"date.",
 	}
 	props["order"] = map[string]any{
 		"type":        "string",
@@ -308,7 +319,7 @@ func (t *telegram) listGroups(ctx context.Context, args map[string]any) (any, er
 		// The freshness value, only when asked, so every other answer
 		// stays as it was: telegram_get_group's last_message_date.
 		if fresh {
-			d, err := t.spanEnd(ctx, strconv.FormatInt(r.i64("id"), 10), true)
+			d, err := t.spanEnd(ctx, groupSource, strconv.FormatInt(r.i64("id"), 10), true)
 			if err != nil {
 				return nil, err
 			}
@@ -402,6 +413,11 @@ func (t *telegram) getGroup(ctx context.Context, args map[string]any) (any, erro
 				seen[g] = true
 				ids = append(ids, g)
 			}
+		}
+		// Nothing reads group_id here, but one of the wrong type is a
+		// bug of the caller's on this tool as on every other.
+		if _, _, err := groupIDArg(args); err != nil {
+			return nil, err
 		}
 		rd, err := t.readable(ctx)
 		if err != nil {
@@ -531,7 +547,7 @@ func (t *telegram) getGroupOne(ctx context.Context, gid int64, rd readable) (map
 		if last {
 			key = "last_message_date"
 		}
-		d, err := t.spanEnd(ctx, bind, last)
+		d, err := t.spanEnd(ctx, groupSource, bind, last)
 		if err != nil {
 			return nil, err
 		}
@@ -553,7 +569,7 @@ func (t *telegram) getGroupOne(ctx context.Context, gid int64, rd readable) (map
 	return out, nil
 }
 
-// spanEnd is the date of group bind's first message, or its last one,
+// spanEnd is the date of chat bind's first message in src, or its last one,
 // by message id; 0 for none. It is an end of (chat_id, message_id),
 // walked from that end and stopped at the first row, not an aggregate
 // over date. A token that does not see deleted messages gets the live
@@ -561,14 +577,14 @@ func (t *telegram) getGroupOne(ctx context.Context, gid int64, rd readable) (map
 // an outer statement MySQL reads and sorts every message of the group
 // instead. date 0 is a real stored value for some rows, not a bound,
 // so it reads as none.
-func (t *telegram) spanEnd(ctx context.Context, bind string, last bool) (int64, error) {
+func (t *telegram) spanEnd(ctx context.Context, src *msgSource, bind string, last bool) (int64, error) {
 	dir := "ASC"
 	if last {
 		dir = "DESC"
 	}
 	dr, err := execTool(ctx, t.db,
 		"SELECT m.date FROM "+
-			"telegram_group_messages m "+
+			src.table+" m "+
 			"WHERE m.chat_id = ?"+liveCond(ctx)+" "+
 			"ORDER BY m.message_id "+dir+" LIMIT 1",
 		[]any{bind}, queryFailed)
@@ -928,9 +944,14 @@ func (t *telegram) listGroupSenders(ctx context.Context, args map[string]any) (a
 	if err != nil {
 		return nil, err
 	}
+	f, err := parseSenderFilter(ctx, args)
+	if err != nil {
+		return nil, err
+	}
 	// Aggregate first, decorate second: the inner statement is covered
 	// by (chat_id, sender_user_id), or (chat_id, date, sender_user_id)
-	// with a date range; the joins run over at most limit rows. A NULL
+	// with a date range; the joins run over at most limit rows. A filter
+	// (senderfilter.go) reads the messages' rows as well. A NULL
 	// sender is the chat itself (a channel post, an anonymous admin);
 	// in a private chat the logging account's messages count as its
 	// own once its id is known (private.go), before that as NULL. No
@@ -940,13 +961,14 @@ func (t *telegram) listGroupSenders(ctx context.Context, args map[string]any) (a
 		return nil, err
 	}
 	src := g.src
-	inner := "SELECT " + src.sender + " AS uid, COUNT(1) AS n " +
+	inner := "SELECT " + f.hint(g) + src.sender + " AS uid, COUNT(1) AS n " +
 		"FROM " + src.table + " m " +
 		"WHERE m.chat_id = ? " +
 		"  AND " + src.sender + " IS NOT NULL" +
 		g.sql +
 		dr.sql +
-		" GROUP BY " + src.sender + " " +
+		f.sql +
+		" GROUP BY " + src.sender + f.having + " " +
 		"ORDER BY n DESC LIMIT " + strconv.Itoa(limit) +
 		" OFFSET " + strconv.Itoa(offset)
 	stmt := "SELECT /*+ MAX_EXECUTION_TIME(5000) */ " +
@@ -959,6 +981,7 @@ func (t *telegram) listGroupSenders(ctx context.Context, args map[string]any) (a
 		"ORDER BY s.n DESC"
 	binds := append([]any{strconv.FormatInt(gid, 10)}, g.binds...)
 	binds = append(binds, dr.binds...)
+	binds = append(binds, f.binds...)
 	rows, err := execTool(ctx, t.db, stmt, binds, queryFailed)
 	if err != nil {
 		return nil, err
@@ -985,6 +1008,7 @@ func (t *telegram) listGroupSenders(ctx context.Context, args map[string]any) (a
 		"offset":   offset,
 	}
 	dr.stamp(out)
+	f.stamp(out)
 	if b, ok := boolArg(args, "include_total"); ok && b {
 		// Without a date range a group's senders are counted from
 		// (chat_id, sender_user_id), as the group's details count them.
@@ -999,6 +1023,9 @@ func (t *telegram) listGroupSenders(ctx context.Context, args map[string]any) (a
 			"  AND " + src.sender + " IS NOT NULL" +
 			g.sql +
 			dr.sql
+		if f.set() {
+			csql = f.countStmt(g, &dr)
+		}
 		cr, err := execTool(ctx, t.db, csql, binds, "count failed")
 		if err != nil {
 			return nil, err
@@ -1030,11 +1057,17 @@ func (t *telegram) listGroupSendersTool() Tool {
 			"every user who has sent a message, ordered by message " +
 			"count descending, with the count for each.\n\n" +
 			"Pass start_date and/or end_date to count only part of " +
-			"the history; with neither, it counts all time.\n\n" +
+			"the history; with neither, it counts all time. " +
+			"after_message_id and before_message_id bound it by message " +
+			"instead, content_type counts one kind of message (\"who " +
+			"posts the most photos\"), match only messages about " +
+			"something (\"who talks the most about X\"). Whatever is " +
+			"set applies together, to total_senders too.\n\n" +
 			"This is participation, not membership: it can only " +
 			"see people who have posted, so lurkers and members who " +
 			"joined without speaking do not appear. Counts include " +
-			"messages later deleted, since the archive keeps them.\n\n" +
+			"messages later deleted, since the archive keeps them, " +
+			"unless include_deleted is false.\n\n" +
 			"Channel posts and messages from anonymous admins are " +
 			"excluded, as those are sent by the channel rather than " +
 			"by a user.\n\n" +
@@ -1046,6 +1079,37 @@ func (t *telegram) listGroupSendersTool() Tool {
 			"offset":     map[string]any{"type": "integer"},
 			"start_date": map[string]any{"description": dateBoundProps["start_date"]},
 			"end_date":   map[string]any{"description": dateBoundProps["end_date"]},
+			"after_message_id": map[string]any{
+				"type": "integer",
+				"description": "Only count messages after this one: a " +
+					"message_id greater than it.",
+			},
+			"before_message_id": map[string]any{
+				"type": "integer",
+				"description": "Only count messages before this one: a " +
+					"message_id less than it.",
+			},
+			"content_type": map[string]any{
+				"type":        "string",
+				"enum":        strList(contentKinds...),
+				"description": "Only count messages of this kind.",
+			},
+			"match": map[string]any{
+				"type": "string",
+				"description": "Only count messages whose text matches: one " +
+					"full-text value, with the syntax and limits of op " +
+					"match in telegram_search_messages (words, +must, " +
+					"-not, \"a phrase\", word*).",
+			},
+			"exclude_bots": map[string]any{
+				"type":        "boolean",
+				"description": "Default false. Set true to leave bots out.",
+			},
+			"include_deleted": map[string]any{
+				"type": "boolean",
+				"description": "Default true. Set false to leave out messages " +
+					"that were deleted later.",
+			},
 			"include_total": map[string]any{
 				"type": "boolean",
 				"description": "Also return how many distinct users " +
@@ -1380,13 +1444,27 @@ func (t *telegram) searchMessages(ctx context.Context, args map[string]any) (any
 	}
 	// message_id is per chat: without group_id the gate's groups times
 	// the ids make so many ranges that MySQL walks the whole date index
-	// instead, up to the statement timeout.
-	if _, named := intValue(args["group_id"]); c.fields["message_id"] && !named {
-		return nil, toolErr("message_id is per chat; pass group_id, or use telegram_get_messages")
+	// instead, up to the statement timeout. Ordering by it has no
+	// meaning across chats either.
+	const perChat = "message_id is per chat; pass group_id, or use telegram_get_messages"
+	_, named := intValue(args["group_id"])
+	if c.fields["message_id"] && !named {
+		return nil, toolErr(perChat)
 	}
 	q := &queryReq{whereExtra: c.sql, binds: c.binds, gate: g}
+	if c.contains > 0 {
+		if err := checkContains(args["filter"], named, t.now()); err != nil {
+			return nil, err
+		}
+		// Whatever the order: walking another index in the order asked
+		// for reads past the range when the value is rare.
+		q.hint = g.src.rangeHint
+	}
 	if q.order, err = parseOrder(args, c.ftExpr); err != nil {
 		return nil, err
+	}
+	if q.order.key == "message_id" && !named {
+		return nil, toolErr(perChat)
 	}
 	if q.order.key == "relevance" {
 		q.orderBind = c.ftValue
@@ -1438,6 +1516,13 @@ func (t *telegram) searchMessagesTool() Tool {
 			"matches any time on it, <= and between include it, > " +
 			"starts after it. Give a time with an offset " +
 			"(2026-01-31T23:59:59+07:00) for a day elsewhere.\n\n" +
+			"text takes match and contains only. contains also needs " +
+			"group_id and a date range. Example -- \"ok\" anywhere in a " +
+			"message of January:\n" +
+			"{\"and\":[{\"field\":\"date\",\"op\":\"between\"," +
+			"\"value\":[\"2026-01-01\",\"2026-01-31\"]}," +
+			"{\"field\":\"text\",\"op\":\"contains\"," +
+			"\"value\":\"ok\"}]}\n\n" +
 			"Example -- messages mentioning \"kernel\" in either of " +
 			"two groups, excluding photos:\n" +
 			"{\"and\":[{\"field\":\"text\",\"op\":\"match\"," +
@@ -1470,7 +1555,10 @@ func (t *telegram) searchMessagesTool() Tool {
 			"SIZE AND PAGING. Use fields/truncate_text/include_media/" +
 			"compact to keep a wide scan small, cursor (not offset) to " +
 			"page a live archive, and limit: 0 with include_total when you " +
-			"only need to know how big the job is.",
+			"only need to know how big the job is. To read a chat back " +
+			"through its history, pass group_id with order_by: " +
+			"\"message_id\" and either the cursor or a message_id < " +
+			"condition; it is as fast years back as at the newest message.",
 		InputSchema: inputSchemaForMessages(true),
 		Handler:     t.searchMessages,
 	}
@@ -1570,6 +1658,9 @@ func (t *telegram) getMessages(ctx context.Context, args map[string]any) (any, e
 			g.sql + " ORDER BY m.message_id ASC"
 		rows, err := execTool(ctx, t.db, stmt, append(binds, g.binds...), queryFailed)
 		if err != nil {
+			return nil, err
+		}
+		if err := t.addCounts(ctx, g.src, rows, &o); err != nil {
 			return nil, err
 		}
 		for _, r := range rows {

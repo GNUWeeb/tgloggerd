@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Server rendering of web pages
 
 Status: decided 2026-11-18; the Go side is built (webapi/README
@@ -90,7 +92,7 @@ a fault in it cannot widen what a user may see.
   "request_id": "01JD3K7Q9S...",
   "build": "a1b2c3d4",
   "route": "group",
-  "url": "/groups/-1001669109501?tab=admins",
+  "url": "/groups/-1009999999999?tab=admins",
   "status": 200,
   "props": { "...": "the loader's result" },
   "viewer": {

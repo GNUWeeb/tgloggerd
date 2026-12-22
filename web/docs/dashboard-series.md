@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # The dashboard's message series
 
 `GET /api/dashboard/series` counts the messages logged per period over a

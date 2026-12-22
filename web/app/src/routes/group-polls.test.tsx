@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // A group's Polls tab: the chat's poll card for each poll, newest
 // first, with its sender, date and both message links, and older pages

@@ -24,15 +24,16 @@ import (
 // Where it is enforced:
 //
 //   - Every tool that returns MESSAGES goes through msgGate: search,
-//     recent, get_messages, message history, popular words. It also
-//     picks the table: a private chat in the token's scope, named by
-//     its id, is read from the private messages (private.go).
+//     recent, get_messages, message history, popular words, top
+//     messages, and reply pairs, which count them. It also picks the
+//     table: a private chat in the token's scope, named by its id, is
+//     read from the private messages (private.go).
 //   - The tools that return a GROUP or a per-group aggregate carry the
 //     readable groups as a condition in their own statement
 //     (readable.groupCond on the table's group column): list_groups,
 //     get_group, get_group_history, list_group_admins,
-//     list_group_senders, count_user_messages. The last two count a
-//     private chat in scope as well.
+//     list_group_senders, count_user_messages, message_activity. The
+//     last three count a private chat in scope as well.
 //   - The user tools (get_users, get_user, get_user_history) are not
 //     gated: they describe accounts, not conversations, as in the
 //     Drogon web. A token a member or an admin owns describes only the
@@ -48,6 +49,9 @@ import (
 // (message_count, distinct_senders) count every stored row; get_group's
 // first and last message dates, and list_groups' last_message_date, add
 // liveCond.
+//
+// A token whose policy requires a group_id gets no gate over every
+// readable group: chatGate refuses a call that names no chat.
 //
 // Direct messages are out of reach but through the scope: only
 // private.go names their table, which a grep for its name checks
@@ -114,19 +118,45 @@ func (t *telegram) readable(ctx context.Context) (readable, error) {
 	return out, nil
 }
 
+// groupIDArg is the chat a call names in args["group_id"]; named is
+// false when it names none, the key absent or null. A value of any
+// other type is an error, never a call that names no chat: "-100..."
+// in quotes would else read every group the token reaches
+// (decisions/2026-12-22-mcp-require-group.md). The tools that cannot do
+// without a chat refuse it before, by requireInt, in their own words.
+func groupIDArg(args map[string]any) (want int64, named bool, err error) {
+	v := args["group_id"]
+	if v == nil {
+		return 0, false, nil
+	}
+	want, named = intValue(v)
+	if !named {
+		return 0, false, toolErr("group_id must be an integer, such as -1009999999999")
+	}
+	return want, true, nil
+}
+
 // msgGate builds the gate over m.chat_id, narrowed to args["group_id"]
-// when that is an integer. A named group that is not readable gives a
-// gate that matches nothing rather than an error: refusing would
-// confirm the group exists. A named private chat in the token's scope
-// gives a gate over the private messages.
+// when the call names a chat (groupIDArg). A named group that is not
+// readable gives a gate that matches nothing rather than an error:
+// refusing would confirm the group exists. A named private chat in the
+// token's scope gives a gate over the private messages.
 func (t *telegram) msgGate(ctx context.Context, args map[string]any) (gate, error) {
-	want, named := intValue(args["group_id"])
+	want, named, err := groupIDArg(args)
+	if err != nil {
+		return gate{}, err
+	}
 	return t.chatGate(ctx, want, named)
 }
 
 // chatGate is msgGate for chat want when named, else for every
-// readable group.
+// readable group, which a token whose policy requires a group_id is
+// refused. A group_id condition in the call's filter names no chat: it
+// may sit under "or" or "not" and bound nothing.
 func (t *telegram) chatGate(ctx context.Context, want int64, named bool) (gate, error) {
+	if !named && policyOf(ctx).RequireGroupID {
+		return gate{}, toolErr("this token must name one chat: pass group_id")
+	}
 	rd, err := t.readable(ctx)
 	if err != nil {
 		return gate{}, err

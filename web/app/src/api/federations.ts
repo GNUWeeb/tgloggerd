@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A federation's details (/settings/federations/{id}): its groups page by
 // page, and changing its name and description.
 import { api, ok } from './client.ts';

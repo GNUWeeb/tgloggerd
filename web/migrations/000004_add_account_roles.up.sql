@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Several web accounts with three roles (docs/design/web-accounts.md
 -- section 2): superadmin, admin and member.
 --

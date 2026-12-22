@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Rich messages (docs/design/message-types.md sections 4.2 and 4.3), for
 -- the RichDetail the chat and the message page send. Loaded after
 -- "sample", whose users are the sender and the people named. Invented;

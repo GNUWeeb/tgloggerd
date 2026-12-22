@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
 # A MySQL for the web's tests only (scripts/test-web.sh, webapi/README).
 #
 # It is its own compose project, "tgloggerd-test", with its own network

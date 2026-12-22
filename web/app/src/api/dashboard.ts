@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The dashboard's counts on their own (GET /api/dashboard/kpis): the
 // same KPIs, in the same scope, as the dashboard's page data.
 import { api, ok } from './client.ts';

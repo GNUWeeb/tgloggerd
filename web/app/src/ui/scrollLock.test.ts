@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The shared page scroll lock: nested locks restore the page's own
 // value only after the last release, in either order.

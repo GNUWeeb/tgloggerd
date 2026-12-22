@@ -65,6 +65,51 @@ func requireInt(args map[string]any, name string) (int64, error) {
 	return v, nil
 }
 
+// optionalInt is args[name] as an integer, nil when it is left out or
+// null.
+func optionalInt(args map[string]any, name string) (*int64, error) {
+	v, ok := args[name]
+	if !ok || v == nil {
+		return nil, nil
+	}
+	n, ok := intValue(v)
+	if !ok {
+		return nil, toolErr(name + " must be an integer")
+	}
+	return &n, nil
+}
+
+// optionalBool is args[name] as a boolean, def when it is left out or
+// null.
+func optionalBool(args map[string]any, name string, def bool) (bool, error) {
+	v, ok := args[name]
+	if !ok || v == nil {
+		return def, nil
+	}
+	b, ok := v.(bool)
+	if !ok {
+		return false, toolErr(name + " must be true or false")
+	}
+	return b, nil
+}
+
+// optionalString is args[name] as a string that is not empty, "" when
+// it is left out or null.
+func optionalString(args map[string]any, name string) (string, error) {
+	v, ok := args[name]
+	if !ok || v == nil {
+		return "", nil
+	}
+	s, ok := v.(string)
+	if !ok || s == "" {
+		return "", toolErr(name + " must be a non-empty string")
+	}
+	if len(s) > maxValueLen {
+		return "", toolErr(name + " is too long (max " + strconv.Itoa(maxValueLen) + ")")
+	}
+	return s, nil
+}
+
 // usernameSubq is a user's current public username, by the column that
 // names the user.
 func usernameSubq(userCol string) string {
@@ -145,10 +190,14 @@ func parseDateRange(args map[string]any, defaultStart int64) (dateRange, error) 
 // when the deletion was observed.
 var msgSchema = schema{
 	{"text", "m.text", fFullText, "",
-		"message body; word-based, so words shorter than 3 characters are " +
-			"ignored by the index. A value takes at most 10 terms and 2 " +
-			"wildcards (word*, 3 or more characters before the *); a filter " +
-			"at most 4 match conditions", ""},
+		"message body. match is word-based, so words shorter than 3 " +
+			"characters are ignored by the index. A value takes at most 10 " +
+			"terms and 2 wildcards (word*, 3 or more characters before the " +
+			"*); a filter at most 4 match conditions. contains finds a " +
+			"literal piece of the text, case and accents ignored: use it for " +
+			"short words, parts of words, and text without spaces such as " +
+			"Japanese or Chinese. It needs group_id and a date range of at " +
+			"most 92 days in the outermost \"and\"; at most 4 per filter", ""},
 	{"group_id", "m.chat_id", fInt, "", "the group's id (negative)", ""},
 	{"sender_user_id", "m.sender_user_id", fInt, "", "author's Telegram user id", ""},
 	{"message_id", "m.message_id", fInt, "", "per-group message id; needs group_id " +
@@ -294,7 +343,8 @@ func parseRowOpts(args map[string]any) (rowOpts, error) {
 			if !ok {
 				return o, toolErr(`"fields" must contain strings`)
 			}
-			known := k == outgoingField || k == botField
+			known := k == outgoingField || k == botField ||
+				k == replyCountField || k == reactionCountField
 			for _, f := range rowFields {
 				if f == k {
 					known = true
@@ -501,6 +551,13 @@ func (t *telegram) messageRow(ctx context.Context, r row, o *rowOpts) map[string
 			j[outgoingField] = out
 		}
 	}
+	// The counts addCounts looked up (replystats.go), 0 with compact
+	// too; no reaction_count where the archive never received any.
+	for _, k := range []string{replyCountField, reactionCountField} {
+		if o.names(k) && !r.null(k) {
+			j[k] = r.i64(k)
+		}
+	}
 	// A reply's message id is its chat's, which may be another one
 	// than the row's: emitted alone, a caller would read it as a
 	// message of this chat, an unrelated one. Only a reply within the
@@ -576,9 +633,10 @@ func (t *telegram) messageRow(ctx context.Context, r row, o *rowOpts) map[string
 	return j
 }
 
-// orderSpec is how a scan is ordered. Only date, edit_date and
-// deleted_at have a (chat_id, <column>) index; relevance, the default
-// with a text match, has no cursor, a score not being a position.
+// orderSpec is how a scan is ordered. Only date, edit_date,
+// deleted_at and message_id have a (chat_id, <column>) index;
+// relevance, the default with a text match, has no cursor, a score not
+// being a position.
 type orderSpec struct {
 	key, col, keyExpr, valExpr, sql, extraWhere string
 	// score is the relevance's MATCH, selected as score by the id
@@ -601,7 +659,7 @@ func parseOrder(args map[string]any, ftExpr string) (orderSpec, error) {
 	if v, ok := args["order_by"]; ok && v != nil {
 		s, ok := v.(string)
 		if !ok {
-			return o, toolErr(`"order_by" must be a string: date, edit_date or deleted_at`)
+			return o, toolErr(`"order_by" must be a string: date, edit_date, deleted_at or message_id`)
 		}
 		o.key, explicit = s, true
 	}
@@ -616,8 +674,14 @@ func parseOrder(args map[string]any, ftExpr string) (orderSpec, error) {
 		// bare. Rows never deleted have no position to resume from.
 		o.col, o.keyExpr, o.valExpr = "m.deleted_at", "UNIX_TIMESTAMP(m.deleted_at)", "FROM_UNIXTIME(?)"
 		o.extraWhere = " AND m.deleted_at IS NOT NULL"
+	case "message_id":
+		// Within one chat, which searchMessages asks for, this is a
+		// walk of uq_group_messages_chat_msg from the bound or the
+		// cursor on, stopped at the limit: as cheap far back as at
+		// the newest message.
+		o.col, o.keyExpr, o.valExpr = "m.message_id", "m.message_id", "?"
 	default:
-		return o, toolErr(`"order_by" must be one of: date, edit_date, deleted_at`)
+		return o, toolErr(`"order_by" must be one of: date, edit_date, deleted_at, message_id`)
 	}
 	dir := "DESC"
 	if o.asc {
@@ -646,6 +710,7 @@ type queryReq struct {
 	binds        []any // whereExtra's
 	order        orderSpec
 	orderBind    string // the relevance term: the score's, and the order's
+	hint         string // an optimizer hint for the id selection and the count
 	cursor       cursor
 	limit        int
 	offset       int
@@ -687,7 +752,11 @@ func (t *telegram) runMessageQuery(ctx context.Context, q *queryReq) (map[string
 		if q.order.score != "" {
 			score = ", " + q.order.score + " AS score"
 		}
-		inner := "SELECT m.id, " + q.order.keyExpr + " AS ckey" + score + " " +
+		hint := ""
+		if q.hint != "" {
+			hint = "/*+ " + q.hint + " */ "
+		}
+		inner := "SELECT " + hint + "m.id, " + q.order.keyExpr + " AS ckey" + score + " " +
 			"FROM " + src.table + " m WHERE 1=1" + pageWhere +
 			" ORDER BY " + q.order.sql +
 			" LIMIT " + strconv.Itoa(q.limit) +
@@ -708,6 +777,9 @@ func (t *telegram) runMessageQuery(ctx context.Context, q *queryReq) (map[string
 		}
 		rows, err := execTool(ctx, t.db, stmt, all, queryFailed)
 		if err != nil {
+			return nil, err
+		}
+		if err := t.addCounts(ctx, src, rows, &q.row); err != nil {
 			return nil, err
 		}
 		var lastID int64
@@ -750,7 +822,11 @@ func (t *telegram) runMessageQuery(ctx context.Context, q *queryReq) (map[string
 		} else {
 			// No ORDER BY and no cursor: the total is of the whole
 			// match. A count that times out keeps the page.
-			csql := "SELECT /*+ MAX_EXECUTION_TIME(5000) */ " +
+			hint := ""
+			if q.hint != "" {
+				hint = " " + q.hint
+			}
+			csql := "SELECT /*+ MAX_EXECUTION_TIME(5000)" + hint + " */ " +
 				"COUNT(1) AS n FROM " + src.table + " m " +
 				"WHERE 1=1" + where
 			cr, err := execTool(ctx, t.db, csql, binds, "count failed")
@@ -789,6 +865,9 @@ func (t *telegram) decorateIDs(ctx context.Context, src *msgSource, ids []int64,
 		"WHERE m.id IN (" + placeholders(len(ids), ",") + ") ORDER BY m.date DESC"
 	rows, err := execTool(ctx, t.db, stmt, binds, queryFailed)
 	if err != nil {
+		return nil, err
+	}
+	if err := t.addCounts(ctx, src, rows, o); err != nil {
 		return nil, err
 	}
 	for _, r := range rows {

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- Drop an index that was a strict duplicate.
 --
 -- discord_telegram_sent_messages carried both

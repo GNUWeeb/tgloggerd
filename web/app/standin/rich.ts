@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // A rich message's page blocks in the stand-in (RichDetail): one of
 // every block type the web draws, an unknown one, formatting the text
 // entities renderer draws (subscript, superscript and marked among

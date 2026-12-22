@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- MCP bearer tokens for the /mcp tests, on top of "accounts" (load it
 -- first). Stored as /mcp stores them: the SHA-256 of the token only.
 --

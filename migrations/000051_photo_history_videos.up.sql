@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- The video of an animated profile or group photo (docs/todo/
 -- profile-photo-videos.md): Telegram profile photos can be short MPEG-4
 -- videos, and the history kept only their still. video_file_id is the

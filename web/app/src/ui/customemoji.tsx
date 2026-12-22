@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Custom emoji, and message effects, drawn at the size of the text
 // around them: a WebP sticker as an image, a WebM one as a muted
 // looping video, a TGS one with the chat's Lottie player. Without a

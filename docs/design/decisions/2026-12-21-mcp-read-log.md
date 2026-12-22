@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Decision log: 2026-12-21, a record of each MCP read
 
 For the mcp-read-log item. The project owner decided where the record

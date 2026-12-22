@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // A group's Telegram members: the member count in the chat's head and
 // on the group page, and the group page's Members tab.

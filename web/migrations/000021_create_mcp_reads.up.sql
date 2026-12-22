@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- A record of each MCP read (docs/todo/mcp-read-log.md,
 -- decisions/2026-12-21-mcp-read-log.md): one row per tools/call the
 -- /mcp endpoint ran, so whoever manages a token can see what the

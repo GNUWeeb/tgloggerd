@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Names for the API shapes the pages use, from the types generated from
 // webapi/openapi.yaml (src/api/generated/). Only FieldType and FieldDef,
 // which describe the list filters' UI, are the application's own.

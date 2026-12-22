@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The signed-in account and what it may see (the request scope of
 // docs/design/web-accounts.md section 8). In the real app the server
 // builds this and sends it as `viewer`; here a mockup-only switcher

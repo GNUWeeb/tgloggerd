@@ -423,7 +423,7 @@ func TestMCPSocketReader(t *testing.T) {
 		}
 	}
 	for _, tool := range []string{"telegram_get_user", "telegram_get_users", "telegram_get_user_history",
-		"telegram_get_message_history", "telegram_get_messages", "telegram_list_group_senders",
+		"telegram_get_message_history", "telegram_get_messages", "telegram_count_user_messages",
 		"telegram_get_group", "telegram_recent_messages"} {
 		_, rpcErr := sockCall(t, c, tool, map[string]any{"group_id": mcpG1, "user_id": 9300000001,
 			"message_id": 105 << 20})
@@ -431,7 +431,7 @@ func TestMCPSocketReader(t *testing.T) {
 			t.Errorf("%s: %v", tool, rpcErr)
 		}
 	}
-	// tools/list: the two tools.
+	// tools/list: the policy's tools.
 	st, _, b := sockDo(t, c, http.MethodPost, "/mcp", `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
 		map[string]string{"Authorization": "Bearer " + mcpLive, "Content-Type": "application/json"})
 	var tl struct {
@@ -449,7 +449,7 @@ func TestMCPSocketReader(t *testing.T) {
 		names = append(names, x.Name)
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, []string{"telegram_list_groups", "telegram_search_messages"}) {
+	if !slices.Equal(names, readerTools) {
 		t.Errorf("tools/list %v", names)
 	}
 }

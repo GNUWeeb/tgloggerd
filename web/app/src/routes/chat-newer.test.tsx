@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // A chat opened before its newest messages (the oldest, a message, a
 // date): scrolling down loads the messages after the window, page by

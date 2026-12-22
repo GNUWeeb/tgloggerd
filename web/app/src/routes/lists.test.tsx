@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // @vitest-environment happy-dom
 // The lists with the advanced search: its fields and operators, AND and
 // OR, refused and timed-out searches, estimates, page sizes, long texts,

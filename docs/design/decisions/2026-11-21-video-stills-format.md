@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Decision log: 2026-11-21, The format of generated video stills
 
 Decided by the project owner on 2026-11-21, for the video-thumbnails

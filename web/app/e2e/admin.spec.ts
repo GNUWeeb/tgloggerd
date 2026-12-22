@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Administration flows that need the real stand-in behind them.
 import { test, expect } from './fixtures.ts';
 import { featuredUser } from '../../mockup/src/data/users.js';
@@ -146,4 +147,43 @@ test('a join that waits for approval holds its filing until it is cancelled', as
 	page.once('dialog', (d) => void d.accept());
 	await page.getByRole('button', { name: 'Cancel filing Approval Club into GNU/Weeb network' }).click();
 	await expect(pending).toHaveCount(held);
+});
+
+// A form field stretches its text inputs over its width; the switches
+// in one keep their own size, and nothing runs out of the dialog.
+for (const width of [1280, 390]) {
+	test(`the policy dialog of an MCP token shows its switches whole at ${width} px`, async ({ page }) => {
+		await page.goto('/mcp-admin/tokens');
+		await page.locator('tr', { hasText: 'laptop' }).getByRole('button', { name: 'Policy' }).click();
+		await page.setViewportSize({ width, height: 800 });
+		const d = page.getByRole('dialog');
+		const switches = d.getByRole('checkbox');
+		await expect(switches).toHaveCount(20);
+		for (const s of await switches.all()) {
+			expect(await s.evaluate((el) => [(el as HTMLElement).offsetWidth, (el as HTMLElement).offsetHeight])).toEqual([34, 20]);
+		}
+		const wide = await d.evaluate((el) => [el, ...el.querySelectorAll('*')]
+			.filter((x) => !x.matches('.a-sr, code') && getComputedStyle(x).display !== 'inline' && x.scrollWidth > x.clientWidth + 1).map((x) => x.className || x.tagName));
+		expect(wide).toEqual([]);
+		const s = d.getByRole('checkbox', { name: 'telegram_search_messages' });
+		await d.getByText('telegram_search_messages', { exact: true }).click();
+		await expect(s).toBeChecked();
+	});
+}
+
+// On a phone a list page shows its rows as a list of links; a table
+// without such a list stays, and scrolls inside its card.
+test('every table is readable at phone width', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 800 });
+	for (const path of ['/mcp-admin/tokens', '/mcp-admin/groups', '/platform-fwd/bots', '/platform-fwd/telegram-discord',
+		'/platform-fwd/discord-telegram']) {
+		await page.goto(path);
+		await expect(page.locator('.a-table tbody tr').first(), path).toBeVisible();
+		expect(await page.evaluate(() => document.documentElement.scrollWidth), `${path} is wider than the screen`).toBeLessThanOrEqual(390);
+	}
+	for (const path of ['/users', '/groups', '/settings/accounts', '/groups/-1001669109501/admins', '/groups/-1001669109501/members']) {
+		await page.goto(path);
+		await expect(page.locator('.a-list li').first(), path).toBeVisible();
+		await expect(page.locator('.a-table'), path).toBeHidden();
+	}
 });

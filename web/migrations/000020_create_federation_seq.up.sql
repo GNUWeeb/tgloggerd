@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+--
 -- The next federation id, so a deleted federation's id is never given
 -- out again. The ids are not AUTO_INCREMENT (web migration 000006) and
 -- were MAX(id) + 1: once the newest federations were deleted, the next

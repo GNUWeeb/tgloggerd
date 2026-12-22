@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BACKOFF_MAX_MS, BACKOFF_MIN_MS, LiveManager, jittered, type Clock, type SourceLike } from './manager.ts';
 import { Refetcher, type Visibility } from './refetch.ts';

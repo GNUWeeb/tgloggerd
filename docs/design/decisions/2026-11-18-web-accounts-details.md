@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
 # Decision log: 2026-11-18, Web accounts details
 
 Settled while the redesign mockup was adjusted to

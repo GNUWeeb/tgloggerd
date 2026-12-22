@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Throttled refetches (web-live-client.md section 5). Each key runs at
 // most once per its interval: a request inside the interval schedules
 // one trailing run, never several. A burst of requests in the same tick
