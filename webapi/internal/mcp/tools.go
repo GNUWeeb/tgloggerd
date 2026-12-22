@@ -153,8 +153,8 @@ func addRowShapeProps(props map[string]any) {
 func addPagingProps(props map[string]any) {
 	props["order_by"] = map[string]any{
 		"type": "string",
-		"enum": strList("date", "edit_date", "deleted_at"),
-		"description": "Which timestamp to sort on. Default date (when sent). Use " +
+		"enum": strList("date", "edit_date", "deleted_at", "message_id"),
+		"description": "What to sort on. Default date (when sent). Use " +
 			"edit_date to list what changed, deleted_at to list what was " +
 			"removed -- both are index-backed. With a text match and no " +
 			"order_by, results come back by relevance instead, and you " +
@@ -162,7 +162,10 @@ func addPagingProps(props map[string]any) {
 			"match with an explicit order_by makes the database sort " +
 			"every hit and can exceed the time limit. deleted_at " +
 			"ordering considers only messages that were actually " +
-			"deleted.",
+			"deleted. message_id reads one chat in the order its messages " +
+			"arrived and needs group_id: use it to page through a chat's " +
+			"history, equally fast at any age. For a window of dates use " +
+			"date.",
 	}
 	props["order"] = map[string]any{
 		"type":        "string",
@@ -1380,13 +1383,19 @@ func (t *telegram) searchMessages(ctx context.Context, args map[string]any) (any
 	}
 	// message_id is per chat: without group_id the gate's groups times
 	// the ids make so many ranges that MySQL walks the whole date index
-	// instead, up to the statement timeout.
-	if _, named := intValue(args["group_id"]); c.fields["message_id"] && !named {
-		return nil, toolErr("message_id is per chat; pass group_id, or use telegram_get_messages")
+	// instead, up to the statement timeout. Ordering by it has no
+	// meaning across chats either.
+	const perChat = "message_id is per chat; pass group_id, or use telegram_get_messages"
+	_, named := intValue(args["group_id"])
+	if c.fields["message_id"] && !named {
+		return nil, toolErr(perChat)
 	}
 	q := &queryReq{whereExtra: c.sql, binds: c.binds, gate: g}
 	if q.order, err = parseOrder(args, c.ftExpr); err != nil {
 		return nil, err
+	}
+	if q.order.key == "message_id" && !named {
+		return nil, toolErr(perChat)
 	}
 	if q.order.key == "relevance" {
 		q.orderBind = c.ftValue
@@ -1470,7 +1479,10 @@ func (t *telegram) searchMessagesTool() Tool {
 			"SIZE AND PAGING. Use fields/truncate_text/include_media/" +
 			"compact to keep a wide scan small, cursor (not offset) to " +
 			"page a live archive, and limit: 0 with include_total when you " +
-			"only need to know how big the job is.",
+			"only need to know how big the job is. To read a chat back " +
+			"through its history, pass group_id with order_by: " +
+			"\"message_id\" and either the cursor or a message_id < " +
+			"condition; it is as fast years back as at the newest message.",
 		InputSchema: inputSchemaForMessages(true),
 		Handler:     t.searchMessages,
 	}

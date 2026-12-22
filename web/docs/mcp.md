@@ -356,7 +356,8 @@ an offset, e.g. `2026-01-31T23:59:59+07:00`.
 without one the call is refused. Across every readable group the ids would name one
 message in each, and the group list times the ids is enough ranges that MySQL gives up on
 them and walks the whole date index instead, up to the statement timeout. To fetch known
-messages, `telegram_get_messages` (a `group_id` and up to 100 ids) is the direct route.
+messages, `telegram_get_messages` (a `group_id` and up to 100 ids) is the direct route; to
+page by id, `order_by: "message_id"` ([below](#paging-a-live-archive)).
 
 **`match`** is MySQL boolean-mode full text: `+must -exclude "phrase"` all work. Words
 shorter than three characters are ignored by the index (`innodb_ft_min_token_size`).
@@ -576,9 +577,24 @@ stopped regardless of what was inserted meanwhile.
   not a position. Add an explicit `order_by` to page a text search.
 - A short page is the end, and carries no cursor.
 
-`order: "asc" | "desc"` (default `desc`) and `order_by: date | edit_date | deleted_at`
-control the sort. `limit: 0` with `include_total: true` returns just the count, so a job
-can be sized before it is paged.
+`order: "asc" | "desc"` (default `desc`) and
+`order_by: date | edit_date | deleted_at | message_id` control the sort. `limit: 0` with
+`include_total: true` returns just the count, so a job can be sized before it is paged.
+
+**`order_by: "message_id"`** is for paging through one chat, either way
+([decision](../../docs/design/decisions/2026-12-22-mcp-page-by-id.md)). Ids grow as
+messages arrive, so it is the order they came in, and it needs the call's `group_id` (a
+private chat of the token's scope works too): without one the call is refused with the
+words of a `message_id` condition without one. A page is read from its cursor, or from the
+`message_id <` (or `>`) condition, on, and reading stops when it is full, so it costs the
+same at any age. Under `order_by: "date"` a `message_id <` condition does not say where to
+start: every newer message is read and dropped first, and a page far back runs into the
+time limit.
+
+The other way round, a `date` condition does not bound what `order_by: "message_id"` reads:
+messages outside the dates are read and dropped until the page is full or the chat ends.
+For a window of dates use `order_by: "date"`; to page back to some date by `message_id`,
+leave the date out of the filter and stop at the first message older than it.
 
 ### Edits and deletions: the two-call pattern
 
@@ -786,13 +802,11 @@ same on both.
     "group_id": -1009999999999,
     "filter": {"and": [
       {"field": "deleted", "op": "=", "value": false},
-      {"field": "date", "op": ">=", "value": 1767225600},
-      {"field": "date", "op": "<", "value": 1767312000},
       {"field": "message_id", "op": "<", "value": 123456789012},
       {"field": "sender_user_id", "op": "=", "value": 1000000001},
       {"field": "text", "op": "match", "value": "\"exact phrase\""}
     ]},
-    "order_by": "date", "order": "desc", "limit": 50, "truncate_text": 2000,
+    "order_by": "message_id", "order": "desc", "limit": 50, "truncate_text": 2000,
     "fields": ["message_id", "date", "sender_user_id", "sender_name", "sender_username",
                "sender_is_bot", "text", "reply_to_message_id", "media"]
   }}}
@@ -808,8 +822,9 @@ same on both.
   `filter` out or keep only `deleted`):
   - `deleted = false`. Redundant under hide deleted, harmless, and correct for a token
     without it.
-  - `date` `>=` and `<`, unix seconds: a window of send time. (`YYYY-MM-DD` works too, as
-    a whole UTC day; see Filter grammar.)
+  - `date` `>=` and `<`, unix seconds: a window of send time, best read with
+    `order_by: "date"` (below). (`YYYY-MM-DD` works too, as a whole UTC day; see Filter
+    grammar.)
   - `message_id` `>` and `<`: the ids exactly as answers return them (the archive's
     stored id, not Telegram's short server id); never compute one.
   - `sender_user_id =`: one author's messages.
@@ -821,16 +836,28 @@ same on both.
     nothing. At most 10 terms (a quoted phrase counts once) and 2 wildcards (`word*`,
     3 or more characters before the `*`), and at most 4 `match` conditions per filter;
     more is an `isError` result (see `match` under Filter grammar).
-- `order_by: "date"`, `order: "desc"`: newest first. Give `order_by` explicitly: a
-  `match` without it orders by relevance, which has no cursor.
+- `order_by: "message_id"`, `order: "desc"`: newest first, and the way to page a chat: a
+  page starts at its `message_id` condition or cursor and stops when it is full, so one
+  from years back is as fast as the newest. Give `order_by` explicitly: a `match` without
+  it orders by relevance, which has no cursor.
+- `order_by: "date"` is newest first too, and the one for a **window of dates**: with
+  `date` conditions it reads that window and no more. Page it by `next_cursor`.
 - `limit`: up to 50 is what a reader asks for (the server takes 1-200, default 50).
 - `truncate_text`: bytes of text per message, cut on a UTF-8 boundary.
 - `include_media`: left out (on), so `media` is there.
 - `fields`: exactly these. `message_id` is always returned.
 
 To page back, ask again with `message_id <` the oldest id of the last page, or pass its
-`next_cursor` back as `cursor` (same `order_by`). To read what arrived since, use
-`message_id >` the newest id seen.
+`next_cursor` back as `cursor` (same `order_by`). To go back only to some date, leave
+`date` out and stop at the first message older than it. To read what arrived since, use
+`message_id >` the newest id seen, with `order: "asc"` to take it oldest first.
+
+`message_id` conditions with `order_by: "date"`, the earlier form of this contract, keep
+working, but such a call reads every message newer than the bound first: the further back,
+the slower, until it fails at the time limit. Combining the two the other way, `date`
+conditions with `order_by: "message_id"`, is right as well but reads on through the
+messages outside the dates, to the end of the chat when the window has too few left to
+fill the page.
 
 ### The answer
 
@@ -838,7 +865,7 @@ To page back, ask again with `message_id <` the oldest id of the last page, or p
 with `result.isError: false`:
 
 ```json
-{"count": 2, "limit": 50, "offset": 0, "order": "desc", "order_by": "date",
+{"count": 2, "limit": 50, "offset": 0, "order": "desc", "order_by": "message_id",
  "messages": [
   {"message_id": 123456700000, "date": 1767225900, "sender_user_id": 1000000002,
    "sender_name": "Some Bot", "sender_username": "some_bot", "sender_is_bot": true,
@@ -939,6 +966,14 @@ one function (`msgGate`), so "did we remember the gate?" is still a grep.
 range becomes one contiguous stretch of index walked in reverse, which supplies the
 `ORDER BY` for free. The two changes are a pair — reverting either one alone puts the
 query back over the timeout.
+
+**Paging a chat by id walks `uq_group_messages_chat_msg`.** `order_by: "message_id"` is a
+range of `(chat_id, message_id)` read from its end and stopped at the limit, with
+`message_id` conditions, `date` conditions and hide deleted alike. Measured on a synthetic
+table of 480,000 messages in four chats, 240,000 of them in the one read, a page of 50 below
+an id from the middle of the chat's history: 50 index entries. The same page ordered by
+`date` walked 240,101 entries of the date index first. A `date` range narrow enough that
+sorting it costs less than the walk is read from `(chat_id, date)` instead.
 
 **Listing a group's senders needs `(chat_id, sender_user_id)`.** Without it, "who has ever
 posted here?" reads every message in the group and de-duplicates — 2.3s over one group's

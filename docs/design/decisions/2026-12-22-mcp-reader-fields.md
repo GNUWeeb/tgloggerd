@@ -2,6 +2,10 @@
 
 # Decision log: 2026-12-22, fields for an MCP reader of a chat
 
+Amended on 2026-12-22 by
+[2026-12-22-mcp-page-by-id.md](2026-12-22-mcp-page-by-id.md): the
+reading contract pages by message id.
+
 For the mcp-reader-fields item: what a program reading one chat's
 history over MCP (a bot answering in a chat, with a token bounded as
 in [2026-12-21-mcp-token-policy.md](2026-12-21-mcp-token-policy.md))

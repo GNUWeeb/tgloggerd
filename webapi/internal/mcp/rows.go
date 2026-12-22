@@ -576,9 +576,10 @@ func (t *telegram) messageRow(ctx context.Context, r row, o *rowOpts) map[string
 	return j
 }
 
-// orderSpec is how a scan is ordered. Only date, edit_date and
-// deleted_at have a (chat_id, <column>) index; relevance, the default
-// with a text match, has no cursor, a score not being a position.
+// orderSpec is how a scan is ordered. Only date, edit_date,
+// deleted_at and message_id have a (chat_id, <column>) index;
+// relevance, the default with a text match, has no cursor, a score not
+// being a position.
 type orderSpec struct {
 	key, col, keyExpr, valExpr, sql, extraWhere string
 	// score is the relevance's MATCH, selected as score by the id
@@ -601,7 +602,7 @@ func parseOrder(args map[string]any, ftExpr string) (orderSpec, error) {
 	if v, ok := args["order_by"]; ok && v != nil {
 		s, ok := v.(string)
 		if !ok {
-			return o, toolErr(`"order_by" must be a string: date, edit_date or deleted_at`)
+			return o, toolErr(`"order_by" must be a string: date, edit_date, deleted_at or message_id`)
 		}
 		o.key, explicit = s, true
 	}
@@ -616,8 +617,14 @@ func parseOrder(args map[string]any, ftExpr string) (orderSpec, error) {
 		// bare. Rows never deleted have no position to resume from.
 		o.col, o.keyExpr, o.valExpr = "m.deleted_at", "UNIX_TIMESTAMP(m.deleted_at)", "FROM_UNIXTIME(?)"
 		o.extraWhere = " AND m.deleted_at IS NOT NULL"
+	case "message_id":
+		// Within one chat, which searchMessages asks for, this is a
+		// walk of uq_group_messages_chat_msg from the bound or the
+		// cursor on, stopped at the limit: as cheap far back as at
+		// the newest message.
+		o.col, o.keyExpr, o.valExpr = "m.message_id", "m.message_id", "?"
 	default:
-		return o, toolErr(`"order_by" must be one of: date, edit_date, deleted_at`)
+		return o, toolErr(`"order_by" must be one of: date, edit_date, deleted_at, message_id`)
 	}
 	dir := "DESC"
 	if o.asc {
