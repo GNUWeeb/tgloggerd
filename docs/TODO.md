@@ -127,7 +127,6 @@ Accounts, roles and federations:
 The MCP server for machine readers: [../web/docs/mcp.md](../web/docs/mcp.md).
 
 - [`mcp-search-paging`](todo/mcp-search-paging.md): Page MCP searches by message_id, and find short words and parts of words in text.
-- [`mcp-require-group`](todo/mcp-require-group.md): Refuse a group_id of the wrong type, and let a token's policy require one.
 - [`mcp-counting`](todo/mcp-counting.md): Count messages over time over MCP, and filter the message-count leaderboard.
 - [`mcp-reader-freshness`](todo/mcp-reader-freshness.md): Answer freshness with the messages, and add the counting tools to the MCP reading contract.
 

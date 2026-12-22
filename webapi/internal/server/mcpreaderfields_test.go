@@ -168,8 +168,9 @@ func TestMCPListGroupsLastMessageDate(t *testing.T) {
 // readerToken sets the live token up as section "Reading a chat's
 // history" of web/docs/mcp.md asks: owned by a member with only
 // mcp_tokens, scoped to one federation that holds G1, limited to the
-// search and the group list, with no file URLs and deleted messages
-// hidden; G1 is readable over MCP and not public on the web.
+// search and the group list, with no file URLs, deleted messages
+// hidden and a group_id required; G1 is readable over MCP and not
+// public on the web.
 func (e *mcpEnv) readerToken() {
 	e.t.Helper()
 	e.lgExec("UPDATE telegram_public_groups SET web_public = 0 WHERE group_id = ?", mcpG1)
@@ -181,6 +182,7 @@ func (e *mcpEnv) readerToken() {
 		"VALUES (50, 5, ?)", mcpG1)
 	e.setScope("federation", 50)
 	e.setPolicy([]string{"telegram_search_messages", "telegram_list_groups"}, true, true)
+	e.requireGroup(true)
 }
 
 // readerCall posts one tools/call as the reader sends it: the bearer
@@ -344,6 +346,18 @@ func TestMCPReaderContract(t *testing.T) {
 		res, rpcErr = e.readerCall("telegram_search_messages", readerPage(g))
 		if rpcErr != nil || res["isError"] != false || sc(res)["count"] != float64(0) {
 			t.Errorf("group %d: %v %v", g, rpcErr, res)
+		}
+	}
+
+	// A page that names no chat, or names it by a string, is refused,
+	// never every group's.
+	for want, v := range map[string]any{
+		mustNameChat: nil,
+		"group_id must be an integer, such as -1009999999999": fmt.Sprint(mcpG1),
+	} {
+		res, rpcErr = e.readerCall("telegram_search_messages", withArg(readerPage(mcpG1), "group_id", v))
+		if rpcErr != nil || errorText(res) != want {
+			t.Errorf("group_id %v: %v %v, want %q", v, rpcErr, res, want)
 		}
 	}
 

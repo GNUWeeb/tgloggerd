@@ -136,7 +136,7 @@ read them, only for a token that has any, so every other answer stays as it was.
 A token may also carry a **policy**
 ([decision](../../docs/design/decisions/2026-12-21-mcp-token-policy.md),
 web migration 000022), for a token given to a program that cannot be fully trusted,
-such as a bot that answers in a chat. Its three settings are independent:
+such as a bot that answers in a chat. Its settings are independent:
 
 - **Tools** (`allowed_tools`): the tools it may call; none for every tool. Any other
   tool does not exist for it: `tools/list` lists only the allowed ones, and a call of
@@ -163,12 +163,23 @@ such as a bot that answers in a chat. Its three settings are independent:
   `telegram_list_groups`' `last_message_date` are the live messages'. The stored counters
   (`message_count` of groups and users, `messages_total`, `distinct_senders`) still
   count them.
+- **Require a chat** (`require_group_id`, web migration 000023,
+  [decision](../../docs/design/decisions/2026-12-22-mcp-require-group.md)): each call
+  names the chat it reads. `telegram_search_messages` and
+  `telegram_list_recent_messages`, the message tools that otherwise read every group in
+  the scope when called without a `group_id`, answer an `isError` result instead: `this
+  token must name one chat: pass group_id`. `null` is no `group_id`, and a `group_id`
+  condition inside the filter does not count: it need not bound the filter. Other tools
+  answer as without the setting: `telegram_list_groups` still lists the groups there are
+  to name, and `telegram_get_group` still takes `group_ids`, which names each group and
+  returns no message. It is a guard against a program's mistake and not a narrower scope:
+  the token still reads any chat of its scope, one per call.
 
 The defaults are a token's behaviour before the policy, so a token without one answers
 byte for byte as before. The policy is read with the token on every request. Each part
 is enforced in one place: the allowlist in `Server` (`protocol.go`), the URLs in
-`telegram.fileURL` and the row emitter (`messageRow`), deleted messages in the gate
-(`liveCond`, `gate.go`).
+`telegram.fileURL` and the row emitter (`messageRow`), deleted messages (`liveCond`) and
+the required chat (`chatGate`) in the gate (`gate.go`).
 
 ## Authentication
 
@@ -437,6 +448,14 @@ channel post. `compact` drops it when `false`.
 | `telegram_popular_words` | A group's most-used words, noise filtered. Defaults to the last 30 days. |
 | `telegram_top_messages` | A group's most replied-to or most reacted messages. Optional date range. |
 | `telegram_reply_pairs` | Who replies to whom in a group, with counts. Optional date range. |
+
+**`group_id`** is a JSON integer on every tool that takes one. Any other value but `null`,
+which is no `group_id`, is an `isError` result
+([decision](../../docs/design/decisions/2026-12-22-mcp-require-group.md)): `group_id must
+be an integer, such as -1009999999999`, or `group_id is required and must be an integer`
+from a tool that cannot do without it. So a chat's id passed as a string never searches
+or lists every group the token reaches, as a call without one does unless the token's
+policy requires a chat.
 
 `last_message_date`, in `telegram_list_groups` when asked and always in
 `telegram_get_group`, is the unix `date` of the group's newest stored message (the one
@@ -843,12 +862,14 @@ hostile text may be compromised:
 - owned by a **member** account holding only `mcp_tokens`, granted the groups it reads;
 - **scoped** to one federation holding those groups (Token scopes);
 - with the **policy** (Token policy) `{"tools": ["telegram_search_messages",
-  "telegram_list_groups"], "no_file_urls": true, "hide_deleted": true}`;
+  "telegram_list_groups"], "no_file_urls": true, "hide_deleted": true,
+  "require_group_id": true}`;
 - the groups exposed **`mcp_readable`** only, not `web_public`, unless their chat is
   meant to be public on the web too (Exposure).
 
 With it the user tools (phone numbers), edit history, deleted messages and file URLs
-are out of reach, and the groups stay closed to signed-out visitors.
+are out of reach, a search that names no chat is refused, and the groups stay closed to
+signed-out visitors.
 
 ### The request
 
@@ -885,11 +906,12 @@ same on both.
 ```
 
 - `group_id`: the one supergroup's chat id, as a JSON **integer**. Always pass it: it is
-  what bounds the call to the chat, and `message_id` conditions need it. A call without
-  one, or with one that is not an integer (a string such as `"-100..."`), is not refused:
-  it searches every group the token reaches. tgloggerd bounds a token to its scope, not
-  to one chat; keeping each call to the chat being answered is the program's job, or
-  give each chat a token of its own scoped to that one group.
+  what bounds the call to the chat, and `message_id` conditions need it. One that is not
+  an integer (a string such as `"-100..."`) is an `isError` result for every token, and
+  so, under `require_group_id`, is a call without one, which otherwise searches every
+  group the token reaches. Neither check knows which chat is being answered: passing
+  that chat's id, and not another's, is the program's job, or give each chat a token of
+  its own scoped to that one group.
 - `filter`: an `and` of any of these conditions, each optional (with none, leave
   `filter` out or keep only `deleted`):
   - `deleted = false`. Redundant under hide deleted, harmless, and correct for a token
@@ -965,8 +987,9 @@ archive has caught up. Without the parameter the answer has no such key.
 - A group the token does not reach (not exposed, not readable over MCP, outside the
   scope or the owner's grants) answers **as an empty group**: `count: 0`, never an
   error that would confirm the group exists.
-- A filter to fix (a wrong operator, a `match` over its limits, a bad date): a result
-  with `isError: true` and a message saying what to change.
+- A filter to fix (a wrong operator, a `match` over its limits, a bad date), or a
+  `group_id` that is missing (under `require_group_id`) or not an integer: a result with
+  `isError: true` and a message saying what to change.
 - An unknown tool, a tool outside the policy, a missing `name` or `arguments` that are
   not an object: a JSON-RPC error, `-32602`.
 - A bad, revoked or refused token (its owner deactivated or no longer holding
@@ -1176,10 +1199,11 @@ The Go service serves the administration as JSON operations
   the groups readable over MCP the viewer sees, and `private`, true
   for a superadmin.
 - Policy ([Token policy](#token-policy-go-service)): `policy` is
-  `{"tools": [names], "no_file_urls": b, "hide_deleted": b}`, written
-  when minting or by PATCH, which replaces it as a whole; a field left
-  out is its default (no tools for every tool, false, false), so `{}`
-  is the default policy again. A tool `/mcp` does not have is 400
+  `{"tools": [names], "no_file_urls": b, "hide_deleted": b,
+  "require_group_id": b}`, written when minting or by PATCH, which
+  replaces it as a whole; a field left out is its default (no tools for
+  every tool, false for each switch), so `{}` is the default policy
+  again. A tool `/mcp` does not have is 400
   `bad_request` and nothing is written, the token's name and scope
   given with it included; each tool is kept once, in the order of
   `tools/list`. Whoever manages the token sets its policy; a PATCH with
@@ -1234,8 +1258,8 @@ The Go service serves the administration as JSON operations
   id>` when minted for another account), `mcp_token_rename`,
   `mcp_token_revoke`, `mcp_token_transfer` (`from <id> to <id>`, 0 for
   no owner record), `mcp_token_scope` (`token <id>: <entries>`, or
-  `all exposed groups`), `mcp_token_policy` (`token <id>: `, then `no file URLs; `
-  and `hide deleted; ` when set, then `tools <names>` or `every tool`,
+  `all exposed groups`), `mcp_token_policy` (`token <id>: `, then `no file URLs; `,
+  `hide deleted; ` and `require group_id; ` when set, then `tools <names>` or `every tool`,
   so a row cut to 255 characters loses tool names, never a switch; at
   minting only when it is not the default), beside the ownership rows `owner_set` and
   `owner_transfer` (with the group or the token's id and name, never

@@ -16,9 +16,10 @@ import (
 )
 
 // The policy of an MCP token through the token administration
-// (decisions/2026-12-21-mcp-token-policy.md), in adminEnv: set when
-// minting or by PATCH, checked before anything is written, shown in the
-// tokens list, audited when it changes, and what /mcp then enforces.
+// (decisions/2026-12-21-mcp-token-policy.md,
+// 2026-12-22-mcp-require-group.md), in adminEnv: set when minting or by
+// PATCH, checked before anything is written, shown in the tokens list,
+// audited when it changes, and what /mcp then enforces.
 func TestMcpTokenPolicyAPI(t *testing.T) {
 	t.Parallel()
 	e := newAdminEnv(t)
@@ -27,9 +28,10 @@ func TestMcpTokenPolicyAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	type policy struct {
-		Tools       []string `json:"tools"`
-		NoFileURLs  bool     `json:"no_file_urls"`
-		HideDeleted bool     `json:"hide_deleted"`
+		Tools          []string `json:"tools"`
+		NoFileURLs     bool     `json:"no_file_urls"`
+		HideDeleted    bool     `json:"hide_deleted"`
+		RequireGroupID bool     `json:"require_group_id"`
 	}
 	type props struct {
 		Tokens []struct {
@@ -64,8 +66,8 @@ func TestMcpTokenPolicyAPI(t *testing.T) {
 	}
 	stored := func(id uint64) string {
 		t.Helper()
-		return e.appOne("SELECT CONCAT_WS('|', COALESCE(allowed_tools, 'NULL'), no_file_urls, hide_deleted) "+
-			"FROM web_mcp_tokens WHERE id = ?", id)
+		return e.appOne("SELECT CONCAT_WS('|', COALESCE(allowed_tools, 'NULL'), no_file_urls, hide_deleted, "+
+			"require_group_id) FROM web_mcp_tokens WHERE id = ?", id)
 	}
 	patch := func(status int, role string, id uint64, body map[string]any) map[string]any {
 		t.Helper()
@@ -82,10 +84,11 @@ func TestMcpTokenPolicyAPI(t *testing.T) {
 	// row for it.
 	plain := uint64(e.want(201, "superadmin", "POST", "/api/mcp/tokens",
 		map[string]any{"name": "plain"})["id"].(float64))
-	if got := stored(plain); got != "NULL|0|0" {
+	if got := stored(plain); got != "NULL|0|0|0" {
 		t.Errorf("stored %q", got)
 	}
-	if got := listed("superadmin", plain); got != `{"tools":[],"no_file_urls":false,"hide_deleted":false}` {
+	if got := listed("superadmin", plain); got != `{"tools":[],"no_file_urls":false,"hide_deleted":false,`+
+		`"require_group_id":false}` {
 		t.Errorf("listed %s", got)
 	}
 
@@ -93,13 +96,14 @@ func TestMcpTokenPolicyAPI(t *testing.T) {
 	// order of tools/list.
 	b := e.want(201, "member", "POST", "/api/mcp/tokens", map[string]any{"name": "reader",
 		"policy": map[string]any{"tools": []any{search, groups, search}, "no_file_urls": true,
-			"hide_deleted": true}})
+			"hide_deleted": true, "require_group_id": true}})
 	id := uint64(b["id"].(float64))
 	tok := b["token"].(string)
-	if got := stored(id); got != `["telegram_list_groups", "telegram_search_messages"]|1|1` {
+	if got := stored(id); got != `["telegram_list_groups", "telegram_search_messages"]|1|1|1` {
 		t.Errorf("stored %q", got)
 	}
-	want := `{"tools":["telegram_list_groups","telegram_search_messages"],"no_file_urls":true,"hide_deleted":true}`
+	want := `{"tools":["telegram_list_groups","telegram_search_messages"],"no_file_urls":true,"hide_deleted":true,` +
+		`"require_group_id":true}`
 	if got := listed("member", id); got != want {
 		t.Errorf("listed %s", got)
 	}
@@ -108,7 +112,7 @@ func TestMcpTokenPolicyAPI(t *testing.T) {
 	}
 
 	// /mcp enforces it: tools/list has the two tools, another is an
-	// unknown one.
+	// unknown one, and a search has to name its chat.
 	mcpPost := func(body string) string {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
@@ -129,6 +133,11 @@ func TestMcpTokenPolicyAPI(t *testing.T) {
 		`telegram_get_user"},"id":2,"jsonrpc":"2.0"}` {
 		t.Errorf("get_user %s", a)
 	}
+	searchAll := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"telegram_search_messages"}}`
+	if a := mcpPost(searchAll); a != `{"id":3,"jsonrpc":"2.0","result":{"content":[{"text":`+
+		`"this token must name one chat: pass group_id","type":"text"}],"isError":true}}` {
+		t.Errorf("a search that names no chat %s", a)
+	}
 
 	// A tool /mcp does not have is refused, and nothing is written:
 	// not the token, not a name given with it.
@@ -145,7 +154,7 @@ func TestMcpTokenPolicyAPI(t *testing.T) {
 	if got := e.appOne("SELECT name FROM web_mcp_tokens WHERE id = ?", id); got != "reader" {
 		t.Errorf("renamed to %q by a refused PATCH", got)
 	}
-	if got := stored(id); got != `["telegram_list_groups", "telegram_search_messages"]|1|1` {
+	if got := stored(id); got != `["telegram_list_groups", "telegram_search_messages"]|1|1|1` {
 		t.Errorf("a refused PATCH stored %q", got)
 	}
 
@@ -153,18 +162,28 @@ func TestMcpTokenPolicyAPI(t *testing.T) {
 	// policy again changes nothing.
 	patch(204, "member", id, map[string]any{"policy": map[string]any{"tools": []any{search},
 		"hide_deleted": true}})
-	if got := stored(id); got != `["telegram_search_messages"]|0|1` {
+	if got := stored(id); got != `["telegram_search_messages"]|0|1|0` {
 		t.Errorf("patched %q", got)
 	}
 	patch(204, "member", id, map[string]any{"policy": map[string]any{"tools": []any{search},
 		"hide_deleted": true}})
+	if a := mcpPost(searchAll); !strings.Contains(a, `"isError":false`) {
+		t.Errorf("a search that names no chat, the setting dropped: %s", a)
+	}
 	// An admin may set the policy of a member's token it manages.
 	patch(204, "admin", id, map[string]any{"policy": map[string]any{}, "name": "reader2"})
-	if got := stored(id); got != "NULL|0|0" {
+	if got := stored(id); got != "NULL|0|0|0" {
 		t.Errorf("emptied %q", got)
 	}
 	if got := e.appOne("SELECT name FROM web_mcp_tokens WHERE id = ?", id); got != "reader2" {
 		t.Errorf("name %q", got)
+	}
+	// One switch alone is a change.
+	for range 2 {
+		patch(204, "admin", id, map[string]any{"policy": map[string]any{"require_group_id": true}})
+	}
+	if got := stored(id); got != "NULL|0|0|1" {
+		t.Errorf("require_group_id alone %q", got)
 	}
 	// Without name, scope or policy a name is still wanted.
 	patch(400, "member", id, map[string]any{})
@@ -175,7 +194,8 @@ func TestMcpTokenPolicyAPI(t *testing.T) {
 		all[i] = n
 	}
 	every := uint64(e.want(201, "superadmin", "POST", "/api/mcp/tokens", map[string]any{"name": "all",
-		"policy": map[string]any{"tools": all, "no_file_urls": true, "hide_deleted": true}})["id"].(float64))
+		"policy": map[string]any{"tools": all, "no_file_urls": true, "hide_deleted": true,
+			"require_group_id": true}})["id"].(float64))
 
 	var audits []string
 	for _, a := range e.audits() {
@@ -184,15 +204,16 @@ func TestMcpTokenPolicyAPI(t *testing.T) {
 		}
 	}
 	wantAudits := []string{
-		fmt.Sprintf("5 mcp_token_policy token %d: no file URLs; hide deleted; "+
+		fmt.Sprintf("5 mcp_token_policy token %d: no file URLs; hide deleted; require group_id; "+
 			"tools telegram_list_groups, telegram_search_messages", id),
 		fmt.Sprintf("5 mcp_token_policy token %d: hide deleted; tools telegram_search_messages", id),
 		fmt.Sprintf("3 mcp_token_policy token %d: every tool", id),
-		fmt.Sprintf("1 mcp_token_policy token %d: no file URLs; hide deleted; tools "+
+		fmt.Sprintf("3 mcp_token_policy token %d: require group_id; every tool", id),
+		fmt.Sprintf("1 mcp_token_policy token %d: no file URLs; hide deleted; require group_id; tools "+
 			"telegram_count_user_messages, telegram_get_group, ", every),
 	}
-	if len(audits) == len(wantAudits) && strings.HasPrefix(audits[3], wantAudits[3]) {
-		audits[3] = wantAudits[3]
+	if last := len(wantAudits) - 1; len(audits) == len(wantAudits) && strings.HasPrefix(audits[last], wantAudits[last]) {
+		audits[last] = wantAudits[last]
 	}
 	if strings.Join(audits, "\n") != strings.Join(wantAudits, "\n") {
 		t.Errorf("audit\n%s\nwant\n%s", strings.Join(audits, "\n"), strings.Join(wantAudits, "\n"))

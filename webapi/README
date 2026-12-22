@@ -1157,19 +1157,20 @@ telegram_reply_pairs (internal/mcp/replystats.go).
     why). A use stamps last_used_at. The route takes no session and no
     CSRF token. What a token reads is the exposure list narrowed by its
     scope and its owner's web view (internal/mcp/scope.go); what it may
-    do with it, its policy (web migration 000022: the tools it may call,
-    no file URLs, no deleted messages; internal/mcp/policy.go), is read
-    with the token on every request. A token without a policy answers
-    as in the Drogon web.
+    do with it, its policy (web migrations 000022 and 000023: the tools
+    it may call, no file URLs, no deleted messages, a chat named in each
+    call; internal/mcp/policy.go), is read with the token on every
+    request. A token without a policy answers as in the Drogon web.
   - Exposure: the tools read only the groups on the curated list
     telegram_public_groups that are readable over MCP (mcp_readable,
     migration 000055; whether a group is public on the web, web_public,
     is never read here), never one that merely has a public username.
     The message tools go through one gate, msgGate (internal/mcp/
-    gate.go), which binds the listed ids as constants; the group tools
-    carry the list as a condition of their statement; the user tools are
-    not limited to it, as in the Drogon web. Nothing in internal/mcp
-    names the private messages table (a test checks).
+    gate.go), which binds the listed ids as constants and refuses a
+    group_id that is not an integer rather than read every group; the
+    group tools carry the list as a condition of their statement; the
+    user tools are not limited to it, as in the Drogon web. Nothing in
+    internal/mcp names the private messages table (a test checks).
   - The two query-plan traps of web/docs/mcp.md are avoided the same
     way: message scans choose their ids from the message table alone and
     join the display columns onto at most limit rows (runMessageQuery),
@@ -1217,12 +1218,12 @@ telegram_reply_pairs (internal/mcp/replystats.go).
     list's rule); a chat the viewer may not see (Scope.SeesChat) is
     left out and counted, with what that call got (readJSON).
   - The policy: POST and PATCH /api/mcp/tokens[/{id}] take "policy"
-    (tools, no_file_urls, hide_deleted; tokenPolicy checks the tools
-    against mcp.Server.ToolNames), the tokens list shows it with
-    tool_options, and a change is audited as mcp_token_policy. /mcp
-    enforces it in internal/mcp: the allowlist in Server, the URLs in
-    telegram.fileURL and messageRow, deleted messages in the gate
-    (liveCond).
+    (tools, no_file_urls, hide_deleted, require_group_id; tokenPolicy
+    checks the tools against mcp.Server.ToolNames), the tokens list
+    shows it with tool_options, and a change is audited as
+    mcp_token_policy. /mcp enforces it in internal/mcp: the allowlist in
+    Server, the URLs in telegram.fileURL and messageRow, deleted
+    messages (liveCond) and the required chat (chatGate) in the gate.
 
 ## Routing /mcp through nginx
 

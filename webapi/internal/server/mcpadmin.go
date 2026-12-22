@@ -446,20 +446,22 @@ func (s *Server) createMcpToken(w http.ResponseWriter, r *http.Request) {
 }
 
 // mcpPolicyIn is a token's policy as a body gives it
-// (decisions/2026-12-21-mcp-token-policy.md); a field left out is its
-// default.
+// (decisions/2026-12-21-mcp-token-policy.md,
+// 2026-12-22-mcp-require-group.md); a field left out is its default.
 type mcpPolicyIn struct {
-	Tools       []string `json:"tools"`
-	NoFileURLs  bool     `json:"no_file_urls"`
-	HideDeleted bool     `json:"hide_deleted"`
+	Tools          []string `json:"tools"`
+	NoFileURLs     bool     `json:"no_file_urls"`
+	HideDeleted    bool     `json:"hide_deleted"`
+	RequireGroupID bool     `json:"require_group_id"`
 }
 
 // mcpPolicyJSON is a token's policy in the tokens list
 // (McpTokenPolicy); tools is empty for every tool.
 type mcpPolicyJSON struct {
-	Tools       []string `json:"tools"`
-	NoFileURLs  bool     `json:"no_file_urls"`
-	HideDeleted bool     `json:"hide_deleted"`
+	Tools          []string `json:"tools"`
+	NoFileURLs     bool     `json:"no_file_urls"`
+	HideDeleted    bool     `json:"hide_deleted"`
+	RequireGroupID bool     `json:"require_group_id"`
 }
 
 func policyJSON(p webdb.MCPTokenPolicy) mcpPolicyJSON {
@@ -467,7 +469,8 @@ func policyJSON(p webdb.MCPTokenPolicy) mcpPolicyJSON {
 	if tools == nil {
 		tools = []string{}
 	}
-	return mcpPolicyJSON{Tools: tools, NoFileURLs: p.NoFileURLs, HideDeleted: p.HideDeleted}
+	return mcpPolicyJSON{Tools: tools, NoFileURLs: p.NoFileURLs, HideDeleted: p.HideDeleted,
+		RequireGroupID: p.RequireGroupID}
 }
 
 // tokenPolicy checks a policy from a request body: every tool it names
@@ -493,7 +496,7 @@ func (s *Server) tokenPolicy(w http.ResponseWriter, r *http.Request, v scope.Vie
 			p.Tools = append(p.Tools, n)
 		}
 	}
-	p.NoFileURLs, p.HideDeleted = in.NoFileURLs, in.HideDeleted
+	p.NoFileURLs, p.HideDeleted, p.RequireGroupID = in.NoFileURLs, in.HideDeleted, in.RequireGroupID
 	return p, true
 }
 
