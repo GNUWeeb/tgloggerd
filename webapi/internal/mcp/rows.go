@@ -294,7 +294,8 @@ func parseRowOpts(args map[string]any) (rowOpts, error) {
 			if !ok {
 				return o, toolErr(`"fields" must contain strings`)
 			}
-			known := k == outgoingField || k == botField
+			known := k == outgoingField || k == botField ||
+				k == replyCountField || k == reactionCountField
 			for _, f := range rowFields {
 				if f == k {
 					known = true
@@ -499,6 +500,13 @@ func (t *telegram) messageRow(ctx context.Context, r row, o *rowOpts) map[string
 	if _, private := r["is_outgoing"]; private && o.wants(outgoingField) {
 		if out := r.i64("is_outgoing") != 0; !o.compact || out {
 			j[outgoingField] = out
+		}
+	}
+	// The counts addCounts looked up (replystats.go), 0 with compact
+	// too; no reaction_count where the archive never received any.
+	for _, k := range []string{replyCountField, reactionCountField} {
+		if o.names(k) && !r.null(k) {
+			j[k] = r.i64(k)
 		}
 	}
 	// A reply's message id is its chat's, which may be another one
@@ -710,6 +718,9 @@ func (t *telegram) runMessageQuery(ctx context.Context, q *queryReq) (map[string
 		if err != nil {
 			return nil, err
 		}
+		if err := t.addCounts(ctx, src, rows, &q.row); err != nil {
+			return nil, err
+		}
 		var lastID int64
 		var lastKey string
 		for _, r := range rows {
@@ -789,6 +800,9 @@ func (t *telegram) decorateIDs(ctx context.Context, src *msgSource, ids []int64,
 		"WHERE m.id IN (" + placeholders(len(ids), ",") + ") ORDER BY m.date DESC"
 	rows, err := execTool(ctx, t.db, stmt, binds, queryFailed)
 	if err != nil {
+		return nil, err
+	}
+	if err := t.addCounts(ctx, src, rows, o); err != nil {
 		return nil, err
 	}
 	for _, r := range rows {

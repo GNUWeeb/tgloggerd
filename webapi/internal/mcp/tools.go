@@ -121,9 +121,13 @@ func addRowShapeProps(props map[string]any) {
 			"text, is_forwarded, is_channel_post, reply_to_message_id, " +
 			"is_edited, is_deleted, edit_date, deleted_at, " +
 			"previous_version_count, history_available_via, media, " +
-			"link_preview, sender_is_bot. " +
+			"link_preview, sender_is_bot, reply_count, reaction_count. " +
 			"sender_is_bot (whether the sender is a bot account) is " +
 			"returned only when named here. " +
+			"So are reply_count (the archived replies to it from the " +
+			"same chat) and reaction_count (its reactions as last " +
+			"delivered to the archive, so often too low; absent when " +
+			"none were ever received). " +
 			"reply_to_message_id is a message of the same chat; a reply " +
 			"to another chat carries reply_is_cross_chat: true instead. " +
 			"message_id is always included -- it is the handle every " +
@@ -1570,6 +1574,9 @@ func (t *telegram) getMessages(ctx context.Context, args map[string]any) (any, e
 			g.sql + " ORDER BY m.message_id ASC"
 		rows, err := execTool(ctx, t.db, stmt, append(binds, g.binds...), queryFailed)
 		if err != nil {
+			return nil, err
+		}
+		if err := t.addCounts(ctx, g.src, rows, &o); err != nil {
 			return nil, err
 		}
 		for _, r := range rows {

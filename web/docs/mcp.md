@@ -157,7 +157,8 @@ such as a bot that answers in a chat. Its three settings are independent:
   preview and deletion details are not reachable, an id asked for by
   `telegram_get_messages` is in `missing_ids` and `telegram_get_message_history`
   answers as for an unknown id; popular words, the senders' leaderboard and
-  `telegram_count_user_messages` do not count them, and `telegram_get_group`'s first
+  `telegram_count_user_messages` do not count them; a row's `reply_count` leaves out
+  deleted replies; and `telegram_get_group`'s first
   and last message dates and `telegram_list_groups`' `last_message_date` are the live
   messages'. The stored counters
   (`message_count` of groups and users, `messages_total`, `distinct_senders`) still
@@ -412,6 +413,10 @@ row and every other projection leave it out, so their answers are as before): `t
 a bot's message, `false` for a person's and for a message without a sender, such as a
 channel post. `compact` drops it when `false`.
 
+`reply_count` and `reaction_count` are row keys of the same kind, returned only when
+`fields` names them, on every tool that returns message rows; see
+[Replies and reactions as statistics](#replies-and-reactions-as-statistics).
+
 ## Tools
 
 | Tool | Notes |
@@ -506,6 +511,32 @@ unrelated message of this one. Such a row carries `reply_is_cross_chat: true` in
 and neither the other chat nor its message id, matching the anonymous web view above,
 which shows no preview of a cross-chat reply. Both keys follow `reply_to_message_id` in
 `fields`.
+
+### Replies and reactions as statistics
+
+The archive stores each message's reply target and its reactions
+([decision](../../docs/design/decisions/2026-12-22-mcp-reply-stats.md)). A message row
+gives two counts of them when `fields` names them:
+
+- `reply_count`: how many archived messages of the **same chat** reply to it, `0`
+  included. It is counted from the replies themselves, not Telegram's own number, which
+  is missing on most messages.
+- `reaction_count`: the sum of its stored reactions' counts. The key is **absent** when
+  the archive never received reactions for the message, and `0` when it did and all were
+  withdrawn.
+
+Asking for either costs one more statement per page, over the page's rows alone.
+
+What the numbers mean:
+
+- **Reactions understate.** They are the totals as last delivered to the logging account,
+  which is not told of most later changes, so say that they may be low when quoting one.
+- A reply counts when both messages are archived. One in another chat never does.
+- In a forum group a message that only belongs to a topic is no reply to the topic's first
+  message. A comment on a channel post is a reply to the post's copy in the discussion
+  group, and counts.
+- Deleted replies count, as in the other counts, unless the token hides them
+  (`hide_deleted`).
 
 ### Link previews
 

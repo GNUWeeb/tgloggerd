@@ -726,6 +726,12 @@ message (comments of a channel post in its discussion group); direct
 and saved-messages topics keep TDLib's id. A copy of a message without
 a topic leaves a stored one in place.
 
+Telegram marks a message merely posted in a forum topic as a reply to
+the topic's first message. TDLib leaves `reply_to` out of such a
+message, so it is stored without a reply target: every stored reply in
+a forum is one somebody made. The comments of a channel post are real
+replies to the post's copy in the discussion group, and are stored so.
+
 The topics are in `telegram_forum_topics` (migration 000039), keyed by
 `(chat_id, topic_id)`: `name`, `is_name_implicit`, `icon_color`,
 `icon_custom_emoji_id`, `creation_date`, `creator_user_id` or
