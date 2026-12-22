@@ -80,6 +80,14 @@ func (s *msgSource) outgoingCol() string {
 	return ", " + s.outgoing + " AS is_outgoing "
 }
 
+// chatIndex is the name of one of the table's indexes that begin with
+// chat_id, for an optimizer hint: "chat_date" is (chat_id, date, sender)
+// and "chat_sender" (chat_id, sender). Both message tables have them,
+// named alike (migrations 000023 and 000024).
+func (s *msgSource) chatIndex(what string) string {
+	return "idx_" + strings.TrimPrefix(s.table, "telegram_") + "_" + what
+}
+
 // respell is a filter schema with the group table's column names
 // replaced by another table's.
 func respell(s schema, r *strings.Replacer) schema {

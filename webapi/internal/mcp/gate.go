@@ -32,8 +32,8 @@ import (
 //     readable groups as a condition in their own statement
 //     (readable.groupCond on the table's group column): list_groups,
 //     get_group, get_group_history, list_group_admins,
-//     list_group_senders, count_user_messages. The last two count a
-//     private chat in scope as well.
+//     list_group_senders, count_user_messages, message_activity. The
+//     last three count a private chat in scope as well.
 //   - The user tools (get_users, get_user, get_user_history) are not
 //     gated: they describe accounts, not conversations, as in the
 //     Drogon web. A token a member or an admin owns describes only the

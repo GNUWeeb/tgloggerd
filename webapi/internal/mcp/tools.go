@@ -78,6 +78,7 @@ func (t *telegram) tools() []Tool {
 		t.listRecentMessagesTool(),
 		t.listGroupSendersTool(),
 		t.countUserMessagesTool(),
+		t.messageActivityTool(),
 		t.popularWordsTool(),
 		t.topMessagesTool(),
 		t.replyPairsTool(),
@@ -939,9 +940,14 @@ func (t *telegram) listGroupSenders(ctx context.Context, args map[string]any) (a
 	if err != nil {
 		return nil, err
 	}
+	f, err := parseSenderFilter(ctx, args)
+	if err != nil {
+		return nil, err
+	}
 	// Aggregate first, decorate second: the inner statement is covered
 	// by (chat_id, sender_user_id), or (chat_id, date, sender_user_id)
-	// with a date range; the joins run over at most limit rows. A NULL
+	// with a date range; the joins run over at most limit rows. A filter
+	// (senderfilter.go) reads the messages' rows as well. A NULL
 	// sender is the chat itself (a channel post, an anonymous admin);
 	// in a private chat the logging account's messages count as its
 	// own once its id is known (private.go), before that as NULL. No
@@ -951,13 +957,14 @@ func (t *telegram) listGroupSenders(ctx context.Context, args map[string]any) (a
 		return nil, err
 	}
 	src := g.src
-	inner := "SELECT " + src.sender + " AS uid, COUNT(1) AS n " +
+	inner := "SELECT " + f.hint(g) + src.sender + " AS uid, COUNT(1) AS n " +
 		"FROM " + src.table + " m " +
 		"WHERE m.chat_id = ? " +
 		"  AND " + src.sender + " IS NOT NULL" +
 		g.sql +
 		dr.sql +
-		" GROUP BY " + src.sender + " " +
+		f.sql +
+		" GROUP BY " + src.sender + f.having + " " +
 		"ORDER BY n DESC LIMIT " + strconv.Itoa(limit) +
 		" OFFSET " + strconv.Itoa(offset)
 	stmt := "SELECT /*+ MAX_EXECUTION_TIME(5000) */ " +
@@ -970,6 +977,7 @@ func (t *telegram) listGroupSenders(ctx context.Context, args map[string]any) (a
 		"ORDER BY s.n DESC"
 	binds := append([]any{strconv.FormatInt(gid, 10)}, g.binds...)
 	binds = append(binds, dr.binds...)
+	binds = append(binds, f.binds...)
 	rows, err := execTool(ctx, t.db, stmt, binds, queryFailed)
 	if err != nil {
 		return nil, err
@@ -996,6 +1004,7 @@ func (t *telegram) listGroupSenders(ctx context.Context, args map[string]any) (a
 		"offset":   offset,
 	}
 	dr.stamp(out)
+	f.stamp(out)
 	if b, ok := boolArg(args, "include_total"); ok && b {
 		// Without a date range a group's senders are counted from
 		// (chat_id, sender_user_id), as the group's details count them.
@@ -1010,6 +1019,9 @@ func (t *telegram) listGroupSenders(ctx context.Context, args map[string]any) (a
 			"  AND " + src.sender + " IS NOT NULL" +
 			g.sql +
 			dr.sql
+		if f.set() {
+			csql = f.countStmt(g, &dr)
+		}
 		cr, err := execTool(ctx, t.db, csql, binds, "count failed")
 		if err != nil {
 			return nil, err
@@ -1041,11 +1053,17 @@ func (t *telegram) listGroupSendersTool() Tool {
 			"every user who has sent a message, ordered by message " +
 			"count descending, with the count for each.\n\n" +
 			"Pass start_date and/or end_date to count only part of " +
-			"the history; with neither, it counts all time.\n\n" +
+			"the history; with neither, it counts all time. " +
+			"after_message_id and before_message_id bound it by message " +
+			"instead, content_type counts one kind of message (\"who " +
+			"posts the most photos\"), match only messages about " +
+			"something (\"who talks the most about X\"). Whatever is " +
+			"set applies together, to total_senders too.\n\n" +
 			"This is participation, not membership: it can only " +
 			"see people who have posted, so lurkers and members who " +
 			"joined without speaking do not appear. Counts include " +
-			"messages later deleted, since the archive keeps them.\n\n" +
+			"messages later deleted, since the archive keeps them, " +
+			"unless include_deleted is false.\n\n" +
 			"Channel posts and messages from anonymous admins are " +
 			"excluded, as those are sent by the channel rather than " +
 			"by a user.\n\n" +
@@ -1057,6 +1075,37 @@ func (t *telegram) listGroupSendersTool() Tool {
 			"offset":     map[string]any{"type": "integer"},
 			"start_date": map[string]any{"description": dateBoundProps["start_date"]},
 			"end_date":   map[string]any{"description": dateBoundProps["end_date"]},
+			"after_message_id": map[string]any{
+				"type": "integer",
+				"description": "Only count messages after this one: a " +
+					"message_id greater than it.",
+			},
+			"before_message_id": map[string]any{
+				"type": "integer",
+				"description": "Only count messages before this one: a " +
+					"message_id less than it.",
+			},
+			"content_type": map[string]any{
+				"type":        "string",
+				"enum":        strList(contentKinds...),
+				"description": "Only count messages of this kind.",
+			},
+			"match": map[string]any{
+				"type": "string",
+				"description": "Only count messages whose text matches: one " +
+					"full-text value, with the syntax and limits of op " +
+					"match in telegram_search_messages (words, +must, " +
+					"-not, \"a phrase\", word*).",
+			},
+			"exclude_bots": map[string]any{
+				"type":        "boolean",
+				"description": "Default false. Set true to leave bots out.",
+			},
+			"include_deleted": map[string]any{
+				"type": "boolean",
+				"description": "Default true. Set false to leave out messages " +
+					"that were deleted later.",
+			},
 			"include_total": map[string]any{
 				"type": "boolean",
 				"description": "Also return how many distinct users " +
