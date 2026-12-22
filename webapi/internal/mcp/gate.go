@@ -25,9 +25,9 @@ import (
 //
 //   - Every tool that returns MESSAGES goes through msgGate: search,
 //     recent, get_messages, message history, popular words, top
-//     messages. It also picks the table: a private chat in the token's
-//     scope, named by its id, is read from the private messages
-//     (private.go).
+//     messages, and reply pairs, which count them. It also picks the
+//     table: a private chat in the token's scope, named by its id, is
+//     read from the private messages (private.go).
 //   - The tools that return a GROUP or a per-group aggregate carry the
 //     readable groups as a condition in their own statement
 //     (readable.groupCond on the table's group column): list_groups,

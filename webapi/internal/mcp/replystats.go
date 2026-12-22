@@ -12,9 +12,9 @@ import (
 )
 
 // REPLIES AND REACTIONS AS STATISTICS
-// (decisions/2026-12-22-mcp-reply-stats.md): telegram_top_messages, and
-// the reply_count and reaction_count a message row carries when
-// "fields" names them.
+// (decisions/2026-12-22-mcp-reply-stats.md): telegram_top_messages,
+// telegram_reply_pairs, and the reply_count and reaction_count a
+// message row carries when "fields" names them.
 //
 // Replies are counted from the archive: the stored messages of the
 // same chat whose reply_to_id is the message's row, never the stored
@@ -27,9 +27,10 @@ import (
 // delivered them to the logging account (docs/design/message-types.md
 // section 4.7). They understate, and the tools say so.
 //
-// Both go through the gate, and a reply counted for a message is held
-// to its chat and, for a token that hides deleted messages, to be live
-// (respelled for its alias by onAlias).
+// Both go through the gate, and a second message joined to the gated
+// one (the reply, or the message replied to) is held to the same chat
+// and, for a token that hides deleted messages, to be live (respelled
+// for its alias by onAlias).
 
 // The row keys, emitted only when "fields" names them, as botField.
 const (
@@ -217,5 +218,142 @@ func (t *telegram) topMessagesTool() Tool {
 			"any other yields an empty list.",
 		InputSchema: objectSchema(props, "group_id", "by"),
 		Handler:     t.topMessages,
+	}
+}
+
+// ---- telegram_reply_pairs ----
+
+func (t *telegram) replyPairs(ctx context.Context, args map[string]any) (any, error) {
+	gid, err := requireInt(args, "group_id")
+	if err != nil {
+		return nil, err
+	}
+	var uid int64
+	oneUser := false
+	if v, ok := args["user_id"]; ok && v != nil {
+		if uid, oneUser = intValue(v); !oneUser {
+			return nil, toolErr("user_id must be an integer")
+		}
+	}
+	self := false
+	if v, ok := args["include_self"]; ok && v != nil {
+		if self, ok = v.(bool); !ok {
+			return nil, toolErr("include_self must be a boolean")
+		}
+	}
+	limit := clampLimit(args)
+	dr, err := parseDateRange(args, 0)
+	if err != nil {
+		return nil, err
+	}
+	g, err := t.msgGate(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{"group_id": gid, "limit": limit}
+	dr.stamp(out)
+	pairs := []any{}
+	if !g.nothing {
+		// m is the reply, which the gate and the range are about, t the
+		// message replied to. Paired first, named second: the joins run
+		// over at most limit pairs.
+		from, to := g.src.sender, onAlias(g.src.sender, "t")
+		where := g.sql + dr.sql +
+			" AND t.chat_id = ?" + onAlias(g.live, "t") +
+			" AND " + from + " IS NOT NULL AND " + to + " IS NOT NULL"
+		binds := append([]any{}, g.binds...)
+		binds = append(binds, dr.binds...)
+		binds = append(binds, g.binds[0])
+		if !self {
+			where += " AND " + from + " <> " + to
+		}
+		if oneUser {
+			where += " AND (" + from + " = ? OR " + to + " = ?)"
+			binds = append(binds, uid, uid)
+		}
+		inner := "SELECT " + from + " AS from_id, " + to + " AS to_id, COUNT(1) AS n " +
+			"FROM " + g.src.table + " m " +
+			"JOIN " + g.src.table + " t ON t.id = m.reply_to_id " +
+			"WHERE 1=1" + where +
+			" GROUP BY from_id, to_id " +
+			"ORDER BY n DESC, from_id, to_id LIMIT " + strconv.Itoa(limit)
+		stmt := "SELECT /*+ MAX_EXECUTION_TIME(5000) */ p.n, " +
+			pairUserCols("from", "p.from_id", "fu") + ", " + pairUserCols("to", "p.to_id", "tu") + " " +
+			"FROM (" + inner + ") p " +
+			"LEFT JOIN telegram_users fu ON fu.id = p.from_id " +
+			"LEFT JOIN telegram_users tu ON tu.id = p.to_id " +
+			"ORDER BY p.n DESC, p.from_id, p.to_id"
+		rows, err := execTool(ctx, t.db, stmt, binds, queryFailed)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			pairs = append(pairs, map[string]any{
+				"from":    pairUser(r, "from"),
+				"to":      pairUser(r, "to"),
+				"replies": r.i64("n"),
+			})
+		}
+	}
+	out["pairs"] = pairs
+	out["count"] = len(pairs)
+	return out, nil
+}
+
+// pairUserCols are the columns of one side of a pair, named with the
+// side's prefix: the user id in idCol and the users row joined as
+// alias, with the name as ownName gives it.
+func pairUserCols(side, idCol, alias string) string {
+	return idCol + " AS " + side + "_user_id, " +
+		ownName(alias, "first_name") + " AS " + side + "_first_name, " +
+		ownName(alias, "last_name") + " AS " + side + "_last_name, " +
+		alias + ".type AS " + side + "_type, " +
+		usernameSubq(idCol) + " AS " + side + "_username"
+}
+
+func pairUser(r row, side string) map[string]any {
+	return map[string]any{
+		"user_id":    r.i64(side + "_user_id"),
+		"first_name": r.str(side + "_first_name"),
+		"last_name":  r.str(side + "_last_name"),
+		"username":   r.str(side + "_username"),
+		"is_bot":     r.str(side+"_type") == "bot",
+	}
+}
+
+func (t *telegram) replyPairsTool() Tool {
+	return Tool{
+		Name:  "telegram_reply_pairs",
+		Title: "Who replies to whom in a group",
+		Description: "Who replies to whom in one readable group: pairs of users " +
+			"with how many of `from`'s messages reply to a message of `to`, " +
+			"most first. Use this for \"who talks to whom\" or, with user_id, " +
+			"\"who does this person answer, and who answers them\". A and B " +
+			"answering each other are two pairs, one per direction.\n\n" +
+			"start_date and end_date are about when the REPLY was sent; with " +
+			"neither, it counts all time.\n\n" +
+			"Only replies made with Telegram's reply function count, within " +
+			"the group. Replies by or to a channel post or an anonymous admin " +
+			"are left out, as no user sent it.\n\n" +
+			"Only groups returned by telegram_list_groups can be queried; " +
+			"any other yields an empty list.",
+		InputSchema: objectSchema(map[string]any{
+			"group_id": propGroupID(),
+			"start_date": map[string]any{"description": "Only replies sent on or after this " +
+				"date. YYYY-MM-DD or a unix timestamp. Omit for all time."},
+			"end_date": map[string]any{"description": "Only replies sent on or before this " +
+				"date; a plain YYYY-MM-DD includes that whole day (UTC). Omit for all time."},
+			"user_id": map[string]any{
+				"type": "integer",
+				"description": "Only pairs this user is in, on either side. Resolve a " +
+					"username with telegram_get_users first.",
+			},
+			"include_self": map[string]any{
+				"type":        "boolean",
+				"description": "Default false. Set true to include replies to one's own messages.",
+			},
+			"limit": propLimit("How many pairs. 1-200, default 50."),
+		}, "group_id"),
+		Handler: t.replyPairs,
 	}
 }

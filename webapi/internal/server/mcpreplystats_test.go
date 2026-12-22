@@ -13,8 +13,8 @@ import (
 
 // Replies and reactions as statistics
 // (decisions/2026-12-22-mcp-reply-stats.md): the reply_count and
-// reaction_count of a message row when fields names them, and
-// telegram_top_messages.
+// reaction_count of a message row when fields names them,
+// telegram_top_messages and telegram_reply_pairs.
 
 // replyStats gives the "mcp" fixture replies and reactions. Of G1's
 // messages, by server id: 102, 104, 105 (deleted) and 106 answer 101,
@@ -57,6 +57,21 @@ func counts(rows any, key string) string {
 			v = fmt.Sprint(n)
 		}
 		out = append(out, fmt.Sprintf("%d:%s", int64(j["message_id"].(float64))>>20, v))
+	}
+	return strings.Join(out, " ")
+}
+
+// pairs is a reply_pairs answer as "from>to:replies" in its order, the
+// users by the last digits of their ids.
+func pairs(r map[string]any) string {
+	var out []string
+	list, _ := sc(r)["pairs"].([]any)
+	for _, p := range list {
+		j := p.(map[string]any)
+		id := func(side string) int64 {
+			return int64(j[side].(map[string]any)["user_id"].(float64)) - 9300000000
+		}
+		out = append(out, fmt.Sprintf("%d>%d:%v", id("from"), id("to"), j["replies"]))
 	}
 	return strings.Join(out, " ")
 }
@@ -250,11 +265,77 @@ func TestMCPTopMessages(t *testing.T) {
 	}
 }
 
-// Wrong or missing arguments are errors that say what to pass.
+// telegram_reply_pairs counts who answers whom, one pair per
+// direction, by when the reply was sent.
+func TestMCPReplyPairs(t *testing.T) {
+	t.Parallel()
+	e, rl := readsEnv(t)
+	e.replyStats()
+	const tool = "telegram_reply_pairs"
+	g1 := map[string]any{"group_id": mcpG1}
+	for _, c := range []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"all", g1, "2>1:3 1>2:2 3>1:1"},
+		{"self", with(g1, "include_self", true), "2>1:3 1>2:2 1>1:1 3>1:1"},
+		{"not self", with(g1, "include_self", false, "user_id", nil), "2>1:3 1>2:2 3>1:1"},
+		{"a user on both sides", with(g1, "user_id", 9300000002), "2>1:3 1>2:2"},
+		{"a bot", with(g1, "user_id", 9300000003), "3>1:1"},
+		{"a user and self", with(g1, "user_id", 9300000001, "include_self", true), "2>1:3 1>2:2 1>1:1 3>1:1"},
+		{"a user without pairs", with(g1, "user_id", 9300000005), ""},
+		{"limit", with(g1, "limit", 1), "2>1:3"},
+		{"start_date", with(g1, "start_date", 1794700500), "1>2:2 2>1:2"},
+		{"end_date", with(g1, "end_date", 1794700500), "2>1:2 3>1:1"},
+		{"both", with(g1, "start_date", 1794700300, "end_date", 1794701000), "2>1:2 3>1:1"},
+		{"a whole end day", with(g1, "end_date", "2026-11-14"), "2>1:2 3>1:1"},
+		{"another group", map[string]any{"group_id": mcpG2, "include_self": true}, ""},
+	} {
+		r := e.call(tool, c.args)
+		if got := pairs(r); got != c.want {
+			t.Errorf("%s: %s, want %s\n%v", c.name, got, c.want, r)
+		}
+		if fmt.Sprint(sc(r)["count"]) != fmt.Sprint(len(strings.Fields(c.want))) {
+			t.Errorf("%s: count %v", c.name, sc(r)["count"])
+		}
+	}
+
+	r := sc(e.call(tool, g1))
+	if r["group_id"] != float64(mcpG1) || r["range"] != "all time" || r["limit"] != float64(50) {
+		t.Errorf("envelope %v", r)
+	}
+	if got := fmt.Sprint(r["pairs"].([]any)[2]); got != "map[from:map[first_name:CI Bot is_bot:true "+
+		"last_name: user_id:9.300000003e+09 username:gw_ci_bot] replies:1 "+
+		"to:map[first_name:Rina is_bot:false last_name:Hartono user_id:9.300000001e+09 username:rina_h]]" {
+		t.Errorf("a pair %s", got)
+	}
+	r = sc(e.call(tool, with(g1, "start_date", "2026-11-14", "end_date", 1794700500, "limit", 999)))
+	if r["range"] != nil || r["start_date"] != float64(1794614400) || r["end_date"] != float64(1794700500) ||
+		r["limit"] != float64(200) {
+		t.Errorf("envelope with a range %v", r)
+	}
+	// A name that may be an address-book label is left out, as in the
+	// leaderboard.
+	e.lgExec("UPDATE telegram_users SET own_name_known = 0 WHERE id = 9300000001")
+	r = sc(e.call(tool, g1))
+	if to := r["pairs"].([]any)[2].(map[string]any)["to"].(map[string]any); to["first_name"] != "" ||
+		to["last_name"] != "" || to["username"] != "rina_h" {
+		t.Errorf("a label as the name: %v", to)
+	}
+
+	recs := readRows(t, e, rl)
+	if !strings.HasSuffix(recs[0], "|"+tool+"|[-1002000000001]|3|ok") {
+		t.Errorf("record %q", recs[0])
+	}
+}
+
+// Wrong or missing arguments of the two tools are errors that say what
+// to pass.
 func TestMCPReplyStatsRefusals(t *testing.T) {
 	t.Parallel()
 	e := newMCPEnv(t, MCPConfig{})
-	const top = "telegram_top_messages"
+	const top, prs = "telegram_top_messages", "telegram_reply_pairs"
 	ok := map[string]any{"group_id": mcpG1, "by": "replies"}
 	noGroup := "group_id is required and must be an integer"
 	noBy := `by is required and must be "replies" or "reactions"`
@@ -270,12 +351,17 @@ func TestMCPReplyStatsRefusals(t *testing.T) {
 		{top, with(ok, "by", 1), noBy},
 		{top, with(ok, "start_date", 1794700300, "end_date", 1794700200), "start_date is after end_date"},
 		{top, with(ok, "fields", "text"), `"fields" must be an array of strings`},
+		{prs, map[string]any{}, noGroup},
+		{prs, with(ok, "group_id", -1.5), noGroup},
+		{prs, with(ok, "user_id", "tono"), "user_id must be an integer"},
+		{prs, with(ok, "include_self", "yes"), "include_self must be a boolean"},
+		{prs, with(ok, "start_date", 1794700300, "end_date", 1794700200), "start_date is after end_date"},
 	} {
 		if got := errorText(e.call(c.tool, c.args)); got != c.want {
 			t.Errorf("%s %v: %q, want %q", c.tool, c.args, got, c.want)
 		}
 	}
-	for _, tool := range []string{top} {
+	for _, tool := range []string{top, prs} {
 		if got := errorText(e.call(tool, with(ok, "end_date", "banana"))); !strings.Contains(got, "banana") {
 			t.Errorf("%s: a bad date: %q", tool, got)
 		}
@@ -283,7 +369,7 @@ func TestMCPReplyStatsRefusals(t *testing.T) {
 }
 
 // A token that hides deleted messages: neither a deleted message nor a
-// deleted reply is ranked or counted.
+// deleted reply is ranked, counted or paired.
 func TestMCPReplyStatsHideDeleted(t *testing.T) {
 	t.Parallel()
 	e := newMCPEnv(t, MCPConfig{})
@@ -300,6 +386,9 @@ func TestMCPReplyStatsHideDeleted(t *testing.T) {
 	}
 	if got := counts(r["messages"], "reply_count"); got != "103:2 110:0 101:3" {
 		t.Errorf("reply_count by reactions: %s", got)
+	}
+	if got := pairs(e.call("telegram_reply_pairs", with(g1, "include_self", true))); got != "2>1:2 1>1:1 1>2:1 3>1:1" {
+		t.Errorf("pairs: %s", got)
 	}
 }
 
@@ -328,6 +417,7 @@ func TestMCPReplyStatsUnreadable(t *testing.T) {
 		}{
 			{"telegram_top_messages", map[string]any{"by": "replies"}},
 			{"telegram_top_messages", map[string]any{"by": "reactions", "compact": true}},
+			{"telegram_reply_pairs", map[string]any{"include_self": true, "start_date": 0}},
 		} {
 			got, want := answer(c.tool, g, c.args), answer(c.tool, empty, c.args)
 			if got != want || !strings.Contains(got, `"count":0`) || !strings.Contains(got, `"isError":false`) {
@@ -341,18 +431,23 @@ func TestMCPReplyStatsUnreadable(t *testing.T) {
 	check("outside the scope", mcpG1)
 }
 
-// A private chat in the token's scope, named by its id, is ranked as a
-// group is; one outside the scope answers as empty.
+// A private chat in the token's scope, named by its id, is ranked and
+// paired as a group is, the logging account's messages under its own
+// id; one outside the scope answers as empty.
 func TestMCPReplyStatsPrivate(t *testing.T) {
 	t.Parallel()
-	e := newMCPEnvSelf(t, mcpSelf)
-	e.privateChat()
-	e.lgExec("UPDATE telegram_private_messages SET reply_to_chat_id = chat_id, " +
-		"reply_to_msg_id = 1 << 20, reply_to_id = 9001 WHERE id = 9002")
-	e.lgExec(`UPDATE telegram_private_messages SET reactions = '[{"emoji": "a", "count": 1}]' ` +
-		"WHERE id = 9002")
+	setup := func(self int64) *mcpEnv {
+		e := newMCPEnvSelf(t, self)
+		e.privateChat()
+		e.lgExec("UPDATE telegram_private_messages SET reply_to_chat_id = chat_id, " +
+			"reply_to_msg_id = 1 << 20, reply_to_id = 9001 WHERE id = 9002")
+		e.lgExec(`UPDATE telegram_private_messages SET reactions = '[{"emoji": "a", "count": 1}]' ` +
+			"WHERE id = 9002")
+		return e
+	}
+	e := setup(mcpSelf)
 	chat := map[string]any{"group_id": mcpTono}
-	probe := func(when, replies, reactions string) {
+	probe := func(e *mcpEnv, when, replies, reactions, prs string) {
 		t.Helper()
 		r := sc(e.call("telegram_top_messages", with(chat, "by", "replies")))
 		if got := counts(r["messages"], "reply_count"); got != replies {
@@ -362,38 +457,48 @@ func TestMCPReplyStatsPrivate(t *testing.T) {
 		if got := counts(r["messages"], "reaction_count"); got != reactions {
 			t.Errorf("%s: by reactions %q, want %q", when, got, reactions)
 		}
+		if got := pairs(e.call("telegram_reply_pairs", chat)); got != prs {
+			t.Errorf("%s: pairs %q, want %q", when, got, prs)
+		}
 	}
-	probe("in scope", "1:1", "2:1")
+	probe(e, "in scope", "1:1", "2:1", "1>2:1")
 	r := sc(e.call("telegram_search_messages", with(chat, "fields", []any{"reply_count", "reaction_count"})))
 	if got := counts(r["messages"], "reply_count") + " " + counts(r["messages"], "reaction_count"); got != "2:0 1:1 2:1 1:-" {
 		t.Errorf("row fields: %s", got)
 	}
+	if got := pairs(e.call("telegram_reply_pairs", with(chat, "user_id", mcpSelf))); got != "1>2:1" {
+		t.Errorf("the logging account's pairs: %s", got)
+	}
 	e.lgExec("UPDATE telegram_private_messages SET deleted_at = '2026-11-15 12:00:00' WHERE id = 9002")
 	e.setPolicy(nil, false, true)
-	probe("hide deleted", "", "")
+	probe(e, "hide deleted", "", "", "")
 	e.setPolicy(nil, false, false)
 	e.setScope("group", mcpG1)
-	probe("outside the scope", "", "")
+	probe(e, "outside the scope", "", "", "")
+
+	// Before the daemon has said which account it is, its messages have
+	// no sender, so no pair.
+	probe(setup(0), "account unknown", "1:1", "2:1", "")
 }
 
-// A token with an allowlist sees and calls the tool only when it names
-// it.
+// A token with an allowlist sees and calls the two tools only when it
+// names them.
 func TestMCPReplyStatsPolicy(t *testing.T) {
 	t.Parallel()
 	e := newMCPEnv(t, MCPConfig{})
-	call := func(tool string) string {
-		return e.rpc(1, "tools/call", map[string]any{"name": tool, "arguments": map[string]any{
-			"group_id": mcpG1, "by": "replies"}})
-	}
 	e.setPolicy([]string{"telegram_top_messages"}, false, false)
 	if got := fmt.Sprint(e.listedTools()); got != "[telegram_top_messages]" {
 		t.Errorf("tools/list %s", got)
 	}
-	if got := call("telegram_top_messages"); !strings.Contains(got, `"isError":false`) {
-		t.Errorf("allowed: %s", got)
+	if n := e.count("telegram_top_messages", map[string]any{"group_id": mcpG1, "by": "replies"}); n != float64(0) {
+		t.Errorf("the allowed one: %v", n)
 	}
-	e.setPolicy([]string{"telegram_list_groups"}, false, false)
-	if got := call("telegram_top_messages"); !strings.Contains(got, "Unknown tool: telegram_top_messages") {
-		t.Errorf("not allowed: %s", got)
+	call := func(tool string) string {
+		return e.rpc(1, "tools/call", map[string]any{"name": tool, "arguments": map[string]any{"group_id": mcpG1}})
+	}
+	if got, want := call("telegram_reply_pairs"),
+		strings.Replace(call("telegram_no_such_tool"), "telegram_no_such_tool", "telegram_reply_pairs", 1); got != want ||
+		!strings.Contains(got, "Unknown tool: telegram_reply_pairs") {
+		t.Errorf("the other: %s, want %s", got, want)
 	}
 }

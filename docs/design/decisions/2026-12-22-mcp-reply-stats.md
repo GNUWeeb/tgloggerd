@@ -3,7 +3,7 @@
 # Decision log: 2026-12-22, Replies and reactions as statistics over MCP
 
 For the mcp-reply-stats item: the messages with the most replies or
-reactions, and both counts on a message row
+reactions, who replies to whom, and both counts on a message row
 (`webapi/internal/mcp/replystats.go`; web/docs/mcp.md, "Replies and
 reactions as statistics").
 
@@ -27,9 +27,9 @@ reactions as statistics").
   out; `[]`, all withdrawn, is 0. The totals are as last delivered and
   understate (message-types.md section 4.7), which the tools'
   descriptions say, since a model quotes the number.
-- `hide_deleted`: a deleted message is not ranked and a deleted reply not
-  counted. For any other token deleted messages count, as in the other
-  counts. Reaction totals do not depend on it.
+- `hide_deleted`: a deleted message is not ranked or paired and a
+  deleted reply not counted. For any other token deleted messages
+  count, as in the other counts. Reaction totals do not depend on it.
 
 ## On a message row
 
@@ -54,6 +54,21 @@ reactions as statistics").
   so the order is total.
 - 50 messages at most: a ranking is read from the top, and each is a
   full row.
+
+## `telegram_reply_pairs`
+
+- A pair has a direction, and the range is about when the reply was
+  sent.
+- Replies to oneself are left out unless asked for: in a chat they are
+  mostly a message continued, and would head the list.
+- A reply by or to a message without a user sender has no user to name
+  and is left out. In a private chat the logging account's messages are
+  its own, once its id is known, as in the leaderboard.
+- Names are the leaderboard's (`ownName`), so an address-book label is
+  never given as one.
+
+## Both tools
+
 - A group the token cannot read answers as one without messages: an
   empty list, no error, nothing that says whether it exists.
 - `group_id` is required, so no call ranks across groups.
@@ -68,6 +83,7 @@ percent replies and 8 percent with reactions:
 |---|---|---|
 | by replies | 1.8 s | 0.02 s |
 | by reactions | 1.3 s | 0.01 s |
+| pairs | 1.8 s | 0.01 s |
 
 (`EXPLAIN ANALYZE`, on a busy host.) All time reads each of the group's
 rows once, through `(chat_id, message_id)`, and looks up the target of

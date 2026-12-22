@@ -80,6 +80,7 @@ func (t *telegram) tools() []Tool {
 		t.countUserMessagesTool(),
 		t.popularWordsTool(),
 		t.topMessagesTool(),
+		t.replyPairsTool(),
 		t.searchMessagesTool(),
 		t.getMessagesTool(),
 		t.getMessageHistoryTool(),

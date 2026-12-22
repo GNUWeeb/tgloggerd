@@ -1147,8 +1147,8 @@ fourteen telegram_* tools, the filter tree, the word lists) and
 internal/server/mcp.go the transport. No third-party module: JSON-RPC
 over HTTP is a few lines of the standard library.
 
-A tool the Drogon web did not have: telegram_top_messages
-(internal/mcp/replystats.go).
+Tools the Drogon web did not have: telegram_top_messages and
+telegram_reply_pairs (internal/mcp/replystats.go).
 
   - Tokens: "Authorization: Bearer tgmcp_<64 hex>", else ?key=, looked
     up in web_mcp_tokens by SHA-256 (web migration 000003). Missing,
