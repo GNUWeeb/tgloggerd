@@ -50,6 +50,7 @@ func newPrivateSource(self int64) *msgSource {
 		// sees users in full: the stored name.
 		senderName: "TRIM(CONCAT(COALESCE(su.first_name,''), ' ', COALESCE(su.last_name,'')))",
 		outgoing:   "m.is_outgoing",
+		rangeHint:  "INDEX(m idx_private_messages_chat_date, ftx_private_messages_text)",
 		schema: respell(msgSchema, strings.NewReplacer(
 			"m.sender_user_id", sender,
 			"m.is_channel_post", "0")),

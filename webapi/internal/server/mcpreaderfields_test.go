@@ -208,20 +208,30 @@ func (e *mcpEnv) readerCall(tool string, args map[string]any) (map[string]any, m
 }
 
 // readerPage is the page of history the contract describes, for group
-// g, with the given further conditions.
+// g, with the given further conditions: by message id.
 func readerPage(g int64, extra ...any) map[string]any {
 	conds := append([]any{
 		map[string]any{"field": "deleted", "op": "=", "value": false},
-		map[string]any{"field": "date", "op": ">=", "value": 1794700000},
-		map[string]any{"field": "date", "op": "<", "value": 1794701250},
 	}, extra...)
 	return map[string]any{
 		"group_id": g,
 		"filter":   map[string]any{"and": conds},
-		"order_by": "date", "order": "desc", "limit": 50, "truncate_text": 2000,
+		"order_by": "message_id", "order": "desc", "limit": 50, "truncate_text": 2000,
 		"fields": []any{"message_id", "date", "sender_user_id", "sender_name", "sender_username",
 			"sender_is_bot", "text", "reply_to_message_id", "media"},
 	}
+}
+
+// readerWindow is the contract's page of a window of dates, by date;
+// with a message_id bound it is also how the contract paged before it
+// ordered by message id, which keeps working.
+func readerWindow(g int64, extra ...any) map[string]any {
+	a := readerPage(g, append([]any{
+		map[string]any{"field": "date", "op": ">=", "value": 1794700000},
+		map[string]any{"field": "date", "op": "<", "value": 1794701250},
+	}, extra...)...)
+	a["order_by"] = "date"
+	return a
 }
 
 // The contract of "Reading a chat's history", with the token it
@@ -251,14 +261,152 @@ func TestMCPReaderContract(t *testing.T) {
 		t.Errorf("URLs %v", k)
 	}
 
-	// One page: messages below 112, newest first, of the window.
-	res, rpcErr = e.readerCall("telegram_search_messages",
-		readerPage(mcpG1, map[string]any{"field": "message_id", "op": "<", "value": 112 << 20}))
+	// One page: messages below 112, newest first, by message id, and
+	// the same by date in a window, the contract's earlier form.
+	below := map[string]any{"field": "message_id", "op": "<", "value": 112 << 20}
+	e.readerPageRows(readerPage(mcpG1, below), "message_id")
+	e.readerPageRows(readerWindow(mcpG1, below), "date")
+
+	// Back through the chat, by the oldest id seen, by the cursor, and
+	// by the cursor of a window.
+	for name, args := range map[string]map[string]any{"id": readerPage(mcpG1),
+		"cursor": readerPage(mcpG1), "window": readerWindow(mcpG1)} {
+		args["limit"] = 5
+		var got []string
+		for len(got) < 9 {
+			res, rpcErr = e.readerCall("telegram_search_messages", args)
+			if rpcErr != nil || res["isError"] != false {
+				t.Fatal(name, rpcErr, res)
+			}
+			got = append(got, messageNos(t, res))
+			ms := sc(res)["messages"].([]any)
+			if len(ms) < 5 {
+				break
+			}
+			if name == "id" {
+				args = readerPage(mcpG1, map[string]any{"field": "message_id", "op": "<",
+					"value": ms[4].(map[string]any)["message_id"]})
+				args["limit"] = 5
+			} else {
+				args["cursor"] = sc(res)["next_cursor"]
+			}
+		}
+		want := "[[113 112 111 110 109] [108 107 106 104 103] [102 101]]"
+		if name == "window" {
+			want = "[[112 111 110 109 108] [107 106 104 103 102] [101]]"
+		}
+		if fmt.Sprint(got) != want {
+			t.Errorf("paging by %s: %v, want %s", name, got, want)
+		}
+	}
+
+	// One sender's messages with a literal phrase, quoted for match.
+	for _, args := range []map[string]any{
+		readerPage(mcpG1,
+			map[string]any{"field": "sender_user_id", "op": "=", "value": 9300000001},
+			map[string]any{"field": "text", "op": "match", "value": `"kernel panic"`}),
+		readerWindow(mcpG1,
+			map[string]any{"field": "sender_user_id", "op": "=", "value": 9300000001},
+			map[string]any{"field": "text", "op": "match", "value": `"kernel panic"`}),
+	} {
+		res, _ = e.readerCall("telegram_search_messages", args)
+		if got := messageNos(t, res); got != "[103 101]" || sc(res)["order_by"] != args["order_by"] {
+			t.Errorf("phrase: %s %v", got, res)
+		}
+	}
+
+	// A piece of the text, in a window.
+	res, _ = e.readerCall("telegram_search_messages", readerWindow(mcpG1,
+		map[string]any{"field": "text", "op": "contains", "value": "l pan"}))
+	if got := messageNos(t, res); got != "[103 102 101]" {
+		t.Errorf("text contains: %s", got)
+	}
+
+	// What arrived since the newest seen, oldest first, and by date.
+	since := readerPage(mcpG1, map[string]any{"field": "message_id", "op": ">", "value": 111 << 20})
+	since["order"] = "asc"
+	res, _ = e.readerCall("telegram_search_messages", since)
+	if got := messageNos(t, res); got != "[112 113]" {
+		t.Errorf("message_id >, oldest first: %s", got)
+	}
+	res, _ = e.readerCall("telegram_search_messages", map[string]any{"group_id": mcpG1,
+		"filter": map[string]any{"and": []any{
+			map[string]any{"field": "deleted", "op": "=", "value": false},
+			map[string]any{"field": "message_id", "op": ">", "value": 111 << 20}}},
+		"order_by": "date", "order": "desc", "limit": 50, "fields": []any{"message_id"}})
+	if sc(res)["count"] != float64(2) {
+		t.Errorf("message_id >: %v", res)
+	}
+
+	// A group out of reach answers as an empty one: not exposed, or
+	// exposed and outside the scope.
+	for _, g := range []int64{mcpG3, mcpG2} {
+		for _, args := range []map[string]any{readerPage(g), readerWindow(g)} {
+			res, rpcErr = e.readerCall("telegram_search_messages", args)
+			if rpcErr != nil || res["isError"] != false || sc(res)["count"] != float64(0) {
+				t.Errorf("group %d: %v %v", g, rpcErr, res)
+			}
+		}
+	}
+
+	// A page that names no chat, or names it by a string, is refused,
+	// never every group's.
+	for want, v := range map[string]any{
+		mustNameChat: nil,
+		"group_id must be an integer, such as -1009999999999": fmt.Sprint(mcpG1),
+	} {
+		res, rpcErr = e.readerCall("telegram_search_messages", withArg(readerPage(mcpG1), "group_id", v))
+		if rpcErr != nil || errorText(res) != want {
+			t.Errorf("group_id %v: %v %v, want %q", v, rpcErr, res, want)
+		}
+	}
+
+	// Errors: a filter to fix is an isError result; a tool outside
+	// the policy and malformed arguments are JSON-RPC errors.
+	bad := readerPage(mcpG1, map[string]any{"field": "text", "op": "not_contains", "value": "kernel"})
+	if res, _ = e.readerCall("telegram_search_messages", bad); res["isError"] != true {
+		t.Errorf("text not_contains: %v", res)
+	}
+	bad = readerPage(mcpG1, map[string]any{"field": "text", "op": "contains", "value": "kernel"})
+	if res, _ = e.readerCall("telegram_search_messages", bad); res["isError"] != true {
+		t.Errorf("text contains without dates: %v", res)
+	}
+	for _, tool := range []string{"telegram_get_messages", "telegram_get_user"} {
+		if _, rpcErr = e.readerCall(tool, map[string]any{}); rpcErr == nil ||
+			rpcErr["code"] != float64(-32602) || rpcErr["message"] != "Unknown tool: "+tool {
+			t.Errorf("%s: %v", tool, rpcErr)
+		}
+	}
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":` +
+		`{"name":"telegram_search_messages","arguments":[]}}`
+	rec := e.do(mcpCase{Method: http.MethodPost, Body: body, Headers: map[string]string{
+		"Authorization": "Bearer " + mcpLive, "Content-Type": "application/json"}})
+	if !strings.Contains(rec.Body.String(), `"code":-32602`) {
+		t.Errorf("malformed arguments: %s", rec.Body)
+	}
+	// A bad token is a 401.
+	rec = e.do(mcpCase{Method: http.MethodPost, Body: body, Headers: map[string]string{
+		"Authorization": "Bearer " + mcpRevoked, "Content-Type": "application/json"}})
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("revoked token: %d", rec.Code)
+	}
+	// And the group stays closed to a signed-out visitor.
+	if st := signedOut(t, e.h, fmt.Sprintf("/api/page/groups/%d/chat", mcpG1)); st != http.StatusUnauthorized {
+		t.Errorf("signed out: %d", st)
+	}
+}
+
+// readerPageRows sends args, a page of G1 below message 112, and checks
+// the envelope, ordered by orderBy, and every row.
+func (e *mcpEnv) readerPageRows(args map[string]any, orderBy string) {
+	t := e.t
+	t.Helper()
+	res, rpcErr := e.readerCall("telegram_search_messages", args)
 	if rpcErr != nil || res["isError"] != false {
 		t.Fatal(rpcErr, res)
 	}
 	page := sc(res)
-	if page["count"] != float64(10) || page["order_by"] != "date" || page["order"] != "desc" ||
+	if page["count"] != float64(10) || page["order_by"] != orderBy || page["order"] != "desc" ||
 		page["limit"] != float64(50) || page["next_cursor"] != nil {
 		t.Errorf("envelope %v", page)
 	}
@@ -316,78 +464,5 @@ func TestMCPReaderContract(t *testing.T) {
 	}
 	if b, _ := json.Marshal(res); strings.Contains(string(b), "oops wrong group") {
 		t.Error("the deleted message is in the page")
-	}
-
-	// One sender's messages with a literal phrase, quoted for match.
-	res, _ = e.readerCall("telegram_search_messages", readerPage(mcpG1,
-		map[string]any{"field": "sender_user_id", "op": "=", "value": 9300000001},
-		map[string]any{"field": "text", "op": "match", "value": `"kernel panic"`}))
-	ids = nil
-	for _, m := range sc(res)["messages"].([]any) {
-		ids = append(ids, int64(m.(map[string]any)["message_id"].(float64))>>20)
-	}
-	if fmt.Sprint(ids) != "[103 101]" || sc(res)["order_by"] != "date" {
-		t.Errorf("phrase: %v %v", ids, res)
-	}
-
-	// The next page from message_id > of the last seen: a later window.
-	res, _ = e.readerCall("telegram_search_messages", map[string]any{"group_id": mcpG1,
-		"filter": map[string]any{"and": []any{
-			map[string]any{"field": "deleted", "op": "=", "value": false},
-			map[string]any{"field": "message_id", "op": ">", "value": 111 << 20}}},
-		"order_by": "date", "order": "desc", "limit": 50, "fields": []any{"message_id"}})
-	if sc(res)["count"] != float64(2) {
-		t.Errorf("message_id >: %v", res)
-	}
-
-	// A group out of reach answers as an empty one: not exposed, or
-	// exposed and outside the scope.
-	for _, g := range []int64{mcpG3, mcpG2} {
-		res, rpcErr = e.readerCall("telegram_search_messages", readerPage(g))
-		if rpcErr != nil || res["isError"] != false || sc(res)["count"] != float64(0) {
-			t.Errorf("group %d: %v %v", g, rpcErr, res)
-		}
-	}
-
-	// A page that names no chat, or names it by a string, is refused,
-	// never every group's.
-	for want, v := range map[string]any{
-		mustNameChat: nil,
-		"group_id must be an integer, such as -1009999999999": fmt.Sprint(mcpG1),
-	} {
-		res, rpcErr = e.readerCall("telegram_search_messages", withArg(readerPage(mcpG1), "group_id", v))
-		if rpcErr != nil || errorText(res) != want {
-			t.Errorf("group_id %v: %v %v, want %q", v, rpcErr, res, want)
-		}
-	}
-
-	// Errors: a filter to fix is an isError result; a tool outside
-	// the policy and malformed arguments are JSON-RPC errors.
-	bad := readerPage(mcpG1, map[string]any{"field": "text", "op": "contains", "value": "kernel"})
-	if res, _ = e.readerCall("telegram_search_messages", bad); res["isError"] != true {
-		t.Errorf("text contains: %v", res)
-	}
-	for _, tool := range []string{"telegram_get_messages", "telegram_get_user"} {
-		if _, rpcErr = e.readerCall(tool, map[string]any{}); rpcErr == nil ||
-			rpcErr["code"] != float64(-32602) || rpcErr["message"] != "Unknown tool: "+tool {
-			t.Errorf("%s: %v", tool, rpcErr)
-		}
-	}
-	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":` +
-		`{"name":"telegram_search_messages","arguments":[]}}`
-	rec := e.do(mcpCase{Method: http.MethodPost, Body: body, Headers: map[string]string{
-		"Authorization": "Bearer " + mcpLive, "Content-Type": "application/json"}})
-	if !strings.Contains(rec.Body.String(), `"code":-32602`) {
-		t.Errorf("malformed arguments: %s", rec.Body)
-	}
-	// A bad token is a 401.
-	rec = e.do(mcpCase{Method: http.MethodPost, Body: body, Headers: map[string]string{
-		"Authorization": "Bearer " + mcpRevoked, "Content-Type": "application/json"}})
-	if rec.Code != http.StatusUnauthorized {
-		t.Errorf("revoked token: %d", rec.Code)
-	}
-	// And the group stays closed to a signed-out visitor.
-	if st := signedOut(t, e.h, fmt.Sprintf("/api/page/groups/%d/chat", mcpG1)); st != http.StatusUnauthorized {
-		t.Errorf("signed out: %d", st)
 	}
 }

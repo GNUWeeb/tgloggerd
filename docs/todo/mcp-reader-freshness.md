@@ -28,7 +28,7 @@ too.
 
 ## Depends on
 
-- mcp-search-paging
+Nothing.
 
 ## Done when
 

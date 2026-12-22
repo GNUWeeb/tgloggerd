@@ -190,10 +190,14 @@ func parseDateRange(args map[string]any, defaultStart int64) (dateRange, error) 
 // when the deletion was observed.
 var msgSchema = schema{
 	{"text", "m.text", fFullText, "",
-		"message body; word-based, so words shorter than 3 characters are " +
-			"ignored by the index. A value takes at most 10 terms and 2 " +
-			"wildcards (word*, 3 or more characters before the *); a filter " +
-			"at most 4 match conditions", ""},
+		"message body. match is word-based, so words shorter than 3 " +
+			"characters are ignored by the index. A value takes at most 10 " +
+			"terms and 2 wildcards (word*, 3 or more characters before the " +
+			"*); a filter at most 4 match conditions. contains finds a " +
+			"literal piece of the text, case and accents ignored: use it for " +
+			"short words, parts of words, and text without spaces such as " +
+			"Japanese or Chinese. It needs group_id and a date range of at " +
+			"most 92 days in the outermost \"and\"; at most 4 per filter", ""},
 	{"group_id", "m.chat_id", fInt, "", "the group's id (negative)", ""},
 	{"sender_user_id", "m.sender_user_id", fInt, "", "author's Telegram user id", ""},
 	{"message_id", "m.message_id", fInt, "", "per-group message id; needs group_id " +
@@ -629,9 +633,10 @@ func (t *telegram) messageRow(ctx context.Context, r row, o *rowOpts) map[string
 	return j
 }
 
-// orderSpec is how a scan is ordered. Only date, edit_date and
-// deleted_at have a (chat_id, <column>) index; relevance, the default
-// with a text match, has no cursor, a score not being a position.
+// orderSpec is how a scan is ordered. Only date, edit_date,
+// deleted_at and message_id have a (chat_id, <column>) index;
+// relevance, the default with a text match, has no cursor, a score not
+// being a position.
 type orderSpec struct {
 	key, col, keyExpr, valExpr, sql, extraWhere string
 	// score is the relevance's MATCH, selected as score by the id
@@ -654,7 +659,7 @@ func parseOrder(args map[string]any, ftExpr string) (orderSpec, error) {
 	if v, ok := args["order_by"]; ok && v != nil {
 		s, ok := v.(string)
 		if !ok {
-			return o, toolErr(`"order_by" must be a string: date, edit_date or deleted_at`)
+			return o, toolErr(`"order_by" must be a string: date, edit_date, deleted_at or message_id`)
 		}
 		o.key, explicit = s, true
 	}
@@ -669,8 +674,14 @@ func parseOrder(args map[string]any, ftExpr string) (orderSpec, error) {
 		// bare. Rows never deleted have no position to resume from.
 		o.col, o.keyExpr, o.valExpr = "m.deleted_at", "UNIX_TIMESTAMP(m.deleted_at)", "FROM_UNIXTIME(?)"
 		o.extraWhere = " AND m.deleted_at IS NOT NULL"
+	case "message_id":
+		// Within one chat, which searchMessages asks for, this is a
+		// walk of uq_group_messages_chat_msg from the bound or the
+		// cursor on, stopped at the limit: as cheap far back as at
+		// the newest message.
+		o.col, o.keyExpr, o.valExpr = "m.message_id", "m.message_id", "?"
 	default:
-		return o, toolErr(`"order_by" must be one of: date, edit_date, deleted_at`)
+		return o, toolErr(`"order_by" must be one of: date, edit_date, deleted_at, message_id`)
 	}
 	dir := "DESC"
 	if o.asc {
@@ -699,6 +710,7 @@ type queryReq struct {
 	binds        []any // whereExtra's
 	order        orderSpec
 	orderBind    string // the relevance term: the score's, and the order's
+	hint         string // an optimizer hint for the id selection and the count
 	cursor       cursor
 	limit        int
 	offset       int
@@ -740,7 +752,11 @@ func (t *telegram) runMessageQuery(ctx context.Context, q *queryReq) (map[string
 		if q.order.score != "" {
 			score = ", " + q.order.score + " AS score"
 		}
-		inner := "SELECT m.id, " + q.order.keyExpr + " AS ckey" + score + " " +
+		hint := ""
+		if q.hint != "" {
+			hint = "/*+ " + q.hint + " */ "
+		}
+		inner := "SELECT " + hint + "m.id, " + q.order.keyExpr + " AS ckey" + score + " " +
 			"FROM " + src.table + " m WHERE 1=1" + pageWhere +
 			" ORDER BY " + q.order.sql +
 			" LIMIT " + strconv.Itoa(q.limit) +
@@ -806,7 +822,11 @@ func (t *telegram) runMessageQuery(ctx context.Context, q *queryReq) (map[string
 		} else {
 			// No ORDER BY and no cursor: the total is of the whole
 			// match. A count that times out keeps the page.
-			csql := "SELECT /*+ MAX_EXECUTION_TIME(5000) */ " +
+			hint := ""
+			if q.hint != "" {
+				hint = " " + q.hint
+			}
+			csql := "SELECT /*+ MAX_EXECUTION_TIME(5000)" + hint + " */ " +
 				"COUNT(1) AS n FROM " + src.table + " m " +
 				"WHERE 1=1" + where
 			cr, err := execTool(ctx, t.db, csql, binds, "count failed")

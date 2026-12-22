@@ -28,7 +28,12 @@ type msgSource struct {
 	// table without one (the groups'): only a private chat's rows
 	// carry is_outgoing, so the group answers keep their shape.
 	outgoing string
-	schema   schema // the fields a filter may name
+	// rangeHint has a statement read a chat's range of dates and
+	// nothing else (searchMessages, for "contains"). It names the
+	// full-text index too: MySQL refuses a MATCH whose index a hint
+	// leaves out, and without one that index serves nothing.
+	rangeHint string
+	schema    schema // the fields a filter may name
 	// selectCols decorates an already-chosen set of messages. The
 	// statement timeout is here, on the outermost SELECT: MySQL
 	// ignores the hint inside a derived table, so it has to be on the
@@ -115,7 +120,8 @@ var groupSource = newSource(msgSource{
 	chatTitle: "g.title",
 	senderName: "TRIM(CONCAT(" + ownName("su", "first_name") + ", ' ', " +
 		ownName("su", "last_name") + "))",
-	schema: msgSchema,
+	rangeHint: "INDEX(m idx_group_messages_chat_date, ftx_group_messages_text)",
+	schema:    msgSchema,
 })
 
 // ownName is the column col (first_name or last_name) of the
