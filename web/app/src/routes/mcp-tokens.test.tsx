@@ -677,8 +677,38 @@ describe('mcp token policy', () => {
 		expect(within(r).getByText('No file links')).toBeTruthy();
 		expect(within(r).getByText('No deleted messages')).toBeTruthy();
 		expect(within(r).getByText('One chat per call')).toBeTruthy();
-		expect(within(r).getByText('Links to unstored files')).toBeTruthy();
 		expect(within(r).getByText('No phone numbers')).toBeTruthy();
+		// It also has link_unstored_files, which has no effect under
+		// no_file_urls (decisions/2026-12-23-mcp-unstored-links.md).
+		expect(tokenOf('research-agent').policy).toMatchObject({ no_file_urls: true, link_unstored_files: true });
+		expect(within(r).queryByText('Links to unstored files')).toBeNull();
+	});
+
+	it('shows links to unstored files in the list when file links are allowed', () => {
+		const props = fixture<McpTokensProps>('/mcp-admin/tokens').props;
+		const tokens = props.tokens.map((t) => t.name === 'laptop' ? { ...t, policy: { ...t.policy, link_unstored_files: true } } : t);
+		renderPage('/mcp-admin/tokens', 'superadmin', { props: { ...props, tokens } });
+		expect(within(rowOf('laptop')).getByText('Links to unstored files')).toBeTruthy();
+	});
+
+	it('disables links to unstored files while no file links is on, keeping its value', async () => {
+		const calls = openPolicy('research-agent', { 'PATCH /api/mcp/tokens/:id': () => undefined });
+		const unstored = () => within(policyGroup()).getByLabelText(/Link files that are not stored/) as HTMLInputElement;
+		const why = /No effect while No file links is on/;
+		expect(unstored().disabled).toBe(true);
+		expect(unstored().checked).toBe(true);
+		expect(within(policyGroup()).getByText(why)).toBeTruthy();
+		// Turning no file links off brings the earlier choice back.
+		toggle(/No file links/);
+		expect(unstored().disabled).toBe(false);
+		expect(unstored().checked).toBe(true);
+		expect(within(policyGroup()).queryByText(why)).toBeNull();
+		toggle(/No file links/);
+		expect(unstored().disabled).toBe(true);
+		// Nothing changed, so nothing is sent.
+		save();
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(callsTo(calls, 'PATCH', `/api/mcp/tokens/${tokenOf('research-agent').id}`)).toHaveLength(0);
 	});
 
 	it('mints a token limited to the tools ticked, in the order of tools/list', async () => {
@@ -689,10 +719,11 @@ describe('mcp token policy', () => {
 		expect(within(policyGroup()).getByText('None ticked: every tool.')).toBeTruthy();
 		toggle('telegram_search_messages');
 		toggle('telegram_list_groups');
+		// Before no file links, which disables it.
+		toggle(/Link files that are not stored/);
 		toggle(/No file links/);
 		toggle(/Hide deleted messages/);
 		toggle(/One chat per call/);
-		toggle(/Link files that are not stored/);
 		toggle(/Hide phone numbers/);
 		fireEvent.click(within(dialog()).getByRole('button', { name: 'Mint' }));
 		await waitFor(() => expect(callsTo(calls, 'POST', '/api/mcp/tokens')).toHaveLength(1));
