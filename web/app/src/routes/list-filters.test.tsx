@@ -3,7 +3,7 @@
 // The lists' kind filters: "Media" as the media kinds, one of a list
 // (the `in` operator), service rows in private chats, the service and
 // TDLib types as lists, and every file type on /files.
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { callsTo, fakeApi, fixture, renderPage, setup } from '../test/page.tsx';
 import { MEDIA, type MessagesProps } from './messages.tsx';
@@ -101,10 +101,15 @@ describe('the service and TDLib type filters', () => {
 
 	it('pick several values for one of, once the search offers in', async () => {
 		const calls = fakeApi('superadmin');
-		const p = fixture<MessagesProps>(inChat).props;
-		const fields = p.fields!.map((f) => (f.key === 'service_type' ? { ...f, operators: [...f.operators, 'in'] } : f)) as typeof p.fields;
-		renderPage(inChat, 'superadmin', { props: { ...p, fields } });
+		// React warns of a repeated key, as when an operator is offered twice.
+		const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+		onTestFinished(() => err.mockRestore());
+		// The search offers in for an enum field, as Go does, once.
+		const ops = fixture<MessagesProps>(inChat).props.fields!.find((f) => f.key === 'service_type')!.operators;
+		expect(ops.filter((o) => o === 'in')).toEqual(['in']);
+		renderPage(inChat);
 		pick('service_type');
+		expect(err.mock.calls.filter((c) => String(c[0]).includes('same key'))).toEqual([]);
 		fireEvent.change(screen.getByRole('combobox', { name: 'Condition' }), { target: { value: 'in' } });
 		const list = screen.getByRole('listbox') as HTMLSelectElement;
 		for (const o of list.options) o.selected = o.value === 'chat_add_members' || o.value === 'pin_message';
