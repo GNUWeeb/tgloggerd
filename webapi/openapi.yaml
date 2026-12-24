@@ -1122,6 +1122,20 @@ paths:
           schema:
             type: integer
             format: int64
+        - name: only
+          in: query
+          required: false
+          description: >-
+            media: only the chat's photos and videos (content_type photo
+            or video), the messages a photo viewer steps through; the
+            cursors and has_older and has_newer then count among them,
+            and the message of around need not be one. An album comes
+            as one message, as in any window, so the photos after an
+            album are those after its last item's message_id. Such a
+            window asks for no recheck. Anything else is a 400.
+          schema:
+            type: string
+            enum: [media]
         - name: limit
           in: query
           required: false

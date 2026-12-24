@@ -145,10 +145,12 @@ func TestWindowKey(t *testing.T) {
 	a, _ := url.ParseQuery("limit=5&before=9&x=1")
 	b, _ := url.ParseQuery("before=9&limit=5")
 	c, _ := url.ParseQuery("before=9&limit=6")
+	d, _ := url.ParseQuery("before=9&limit=5&only=media")
 	if windowKey("group", "-1", a) != windowKey("group", "-1", b) {
 		t.Error("the order or an ignored parameter changes the key")
 	}
 	if windowKey("group", "-1", b) == windowKey("group", "-1", c) ||
+		windowKey("group", "-1", b) == windowKey("group", "-1", d) ||
 		windowKey("group", "-1", b) == windowKey("private", "-1", b) ||
 		windowKey("group", "-1", b) == windowKey("group", "-2", b) {
 		t.Error("different windows share a key")

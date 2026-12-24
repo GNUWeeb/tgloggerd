@@ -5202,6 +5202,8 @@ export interface operations {
                 after_ts?: number;
                 /** @description Only the messages of this forum topic (ChatTopic.id) of a group; the cursors and has_older and has_newer then count within the topic. A private chat takes no topic (400). */
                 topic?: number;
+                /** @description media: only the chat's photos and videos (content_type photo or video), the messages a photo viewer steps through; the cursors and has_older and has_newer then count among them, and the message of around need not be one. An album comes as one message, as in any window, so the photos after an album are those after its last item's message_id. Such a window asks for no recheck. Anything else is a 400. */
+                only?: "media";
                 limit?: number;
             };
             header?: never;

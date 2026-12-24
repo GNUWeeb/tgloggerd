@@ -240,6 +240,18 @@ func TestRecheckOnServe(t *testing.T) {
 		t.Errorf("asked again: %v", got)
 	}
 
+	// Photos and videos alone name no stretch.
+	for _, q := range []string{"", fmt.Sprintf("&before=%d", labMsg(110))} {
+		if code, _, body := e.get(fmt.Sprintf("/api/chats/group/%d/messages?only=media%s",
+			pagingLab, q), admin); code != 200 {
+			t.Errorf("only=media%s: %d %s", q, code, body)
+		}
+	}
+	rc.wait()
+	if got := f.taken(); len(got) != 0 {
+		t.Errorf("only=media asked %v", got)
+	}
+
 	// What the viewer may not see asks nothing: a signed-out visitor
 	// of a group that is not exposed, a member's hidden private chat.
 	e.get(fmt.Sprintf("/api/chats/group/%d/messages?before=%d", pagingLab, labMsg(7)), "")

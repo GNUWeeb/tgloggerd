@@ -436,6 +436,20 @@ the ChatTopic `topic_id` names (name, icon colour and custom emoji,
 closed, hidden), read by its primary key, or null when `topic_id` is
 null or the topic was never seen.
 
+## Photos and videos alone
+
+`GET /api/chats/{scope}/{id}/messages?only=media` keeps a chat window to
+the photos and videos, for a viewer that steps from one to the next
+past what the chat has loaded: `around` a message to open there, then
+`before` the oldest and `after` the newest item it holds, while
+`has_older` and `has_newer` say more follow. The messages are the
+chat's own, with the same visibility, and an album is one message whose
+items (`media` and `album`) each name their `message_id`, `kind` and
+deletion. To go on after an album, use its last item's `message_id`;
+after the album's own id it comes again whole. GIFs, video notes and
+documents that are pictures are left out, as in Telegram's own viewer.
+`topic` and `limit` work as in any window.
+
 ## Custom emoji
 
 Telegram names a custom emoji by its id only, and a message effect

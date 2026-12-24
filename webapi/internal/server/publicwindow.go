@@ -30,7 +30,7 @@ const windowCacheMax = 4096
 
 // windowParams are the query parameters a chat window depends on; the
 // others are ignored by it, and so by the key.
-var windowParams = []string{"before", "after", "around", "after_ts", "limit", "topic"}
+var windowParams = []string{"before", "after", "around", "after_ts", "limit", "topic", "only"}
 
 // windowAnswer is an answer recorded once and written to many.
 type windowAnswer struct {

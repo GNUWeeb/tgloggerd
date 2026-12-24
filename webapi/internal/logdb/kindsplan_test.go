@@ -96,17 +96,30 @@ func TestKindFilterPlans(t *testing.T) {
 
 	// A forum topic's window and its edges.
 	c := Chat{Group: true, ID: -1001000000040, Topic: 5}
-	tc, targs := c.topicCond("m.")
+	tc, targs := c.windowCond("m.")
 	q := tablesOf(true).messageSelect() + "WHERE m.chat_id = ? " + tc + "ORDER BY m.message_id DESC LIMIT 60"
 	plan := planOf(t, db, q, append([]any{c.ID}, targs...)...)
 	t.Logf("topic window: %v", plan)
 	if k, _ := keyOf(plan, "m"); !chatKey(k) {
 		t.Errorf("topic window reads m by %q: %v", k, plan)
 	}
-	tc, targs = c.topicCond("")
+	tc, targs = c.windowCond("")
 	plan = planOf(t, db, "SELECT 1 FROM telegram_group_messages WHERE chat_id = ? "+tc+
 		"AND message_id < ? LIMIT 1", append(append([]any{c.ID}, targs...), 700003)...)
 	if k, _ := keyOf(plan, "telegram_group_messages"); !chatKey(k) {
 		t.Errorf("topic edge reads by %q: %v", k, plan)
+	}
+
+	// The photos and videos of a chat are read in message order too,
+	// not by content type across every chat.
+	for _, c := range []Chat{{Group: true, ID: -1001000000040, MediaOnly: true},
+		{Group: true, ID: -1001000000040, Topic: 5, MediaOnly: true}} {
+		tc, targs := c.windowCond("m.")
+		q := tablesOf(true).messageSelect() + "WHERE m.chat_id = ? " + tc +
+			"AND m.message_id < ? ORDER BY m.message_id DESC LIMIT 60"
+		plan := planOf(t, db, q, append(append([]any{c.ID}, targs...), 700003)...)
+		if k, _ := keyOf(plan, "m"); !chatKey(k) {
+			t.Errorf("media window (topic %d) reads m by %q: %v", c.Topic, k, plan)
+		}
 	}
 }
