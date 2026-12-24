@@ -519,7 +519,10 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
 		// A forum topic: groups only, as in Go.
 		const topic = num('topic');
 		if (topic !== undefined && cm[1] === 'private') { send(res, 400, { error: 'bad_request', message: 'A private chat has no topics.', field: 'topic' }); return; }
-		const w = fx.chatWindow(chat, { before: num('before'), after: num('after'), at: num('around'), after_ts: num('after_ts'), topic }, Math.min(100, Math.max(1, num('limit') || 60)), fx.viewOf(who, cm[1] === 'group' ? chat.id : undefined));
+		// The photos and videos alone: the only value Go takes.
+		const only = url.searchParams.get('only');
+		if (only !== null && only !== 'media') { send(res, 400, { error: 'bad_request', message: 'only is not media' }); return; }
+		const w = fx.chatWindow(chat, { before: num('before'), after: num('after'), at: num('around'), after_ts: num('after_ts'), topic, media: only === 'media' }, Math.min(100, Math.max(1, num('limit') || 60)), fx.viewOf(who, cm[1] === 'group' ? chat.id : undefined));
 		res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
 		res.end(JSON.stringify(w));
 		return;
