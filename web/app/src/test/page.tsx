@@ -64,9 +64,27 @@ export function renderPage(url: string, persona: Persona = 'superadmin', data?: 
 	return { page, ...render(<App page={page} />) };
 }
 
+// The ends of the lists that load their next page by themselves as the
+// end nears the window's bottom: the files grid's and a backwards-paged
+// list's (LoadMore).
+const LIST_ENDS = ['a-filegrid-foot', 'a-loadmore'];
+// The DOM's own getBoundingClientRect, taken before any spy: setup()
+// runs before every test, and a spy left from the last one must not be
+// taken for it.
+const realRect = typeof Element === 'undefined' ? null : Element.prototype.getBoundingClientRect;
+
 export function setup() {
 	// No live stream in page tests: pages fall back as without it.
 	vi.stubGlobal('EventSource', undefined);
+	// happy-dom lays nothing out: every box is at 0, so a list's end
+	// always looks near the window's bottom and its next page would load
+	// by itself after each render, past what the test fakes. Place those
+	// ends far below, as a first page that fills the window does; a test
+	// of loading on scroll mocks the position itself.
+	if (!realRect) return;
+	vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+		return LIST_ENDS.some((c) => this.classList.contains(c)) ? new DOMRect(0, 10000, 100, 40) : realRect.call(this);
+	});
 }
 
 // Unstubbing puts back the refusing fetch of no-network.ts, so a request
