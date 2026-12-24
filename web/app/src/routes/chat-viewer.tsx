@@ -4,8 +4,10 @@
 // arrows (buttons and keys), a swipe and the strip of thumbnails below
 // step through the chat's photos and videos, older to the left, newer
 // to the right; albums are flattened, each item keyed by its message id.
-// It opens at once from the chat's own messages. Esc, the close button,
-// a click beside the media and Back close it.
+// It opens at once from the chat's own messages, then loads the chat's
+// photos and videos around the item (only=media) and, ahead of either
+// end, those before and after, in the chat's topic when it shows one.
+// Esc, the close button, a click beside the media and Back close it.
 //
 // It fetches from Telegram only what the chat itself would: the photo
 // shown, also an unstored small one, as the chat draws it, once it has
@@ -26,6 +28,7 @@ import { Link } from '../nav.tsx';
 import { bytes, dateTime } from '../format.ts';
 import { duration } from '../ui/media.tsx';
 import { NOT_AVAILABLE, usePhotoState } from '../ui/PhotoImg.tsx';
+import { fetchChatWindow } from '../api/chat.ts';
 import { plainClick, stillOf, viewerItems, type Media, type ViewerItem } from './chat-media.tsx';
 import type { Viewer } from '../page.ts';
 import type { ChatMessage } from '../types.ts';
@@ -38,20 +41,33 @@ export const ChatMediaOpen = createContext<((msg: ChatMessage, key: number) => v
 const SWIPE = 50;
 // Stored photos in the strip load near the current item only.
 const NEAR = 6;
+// Messages a window asks for, and how near an end the next window is
+// asked for.
+export const MEDIA_WINDOW = 30;
+export const AHEAD = 5;
 
 // The items of these messages in chat order: by message, then by the
 // position in its album (an item's own id need not follow its album's).
 // Deleted ones only when the chat shows them, and always the one kept.
+// An item comes once: an album whose first items are not photos starts
+// at another id in a window of photos than in the chat's.
 export function flatten(msgs: readonly ChatMessage[], showDeleted: boolean, keep: number): ViewerItem[] {
-	return msgs.flatMap(viewerItems).filter((x) => showDeleted || !x.deleted || x.key === keep);
+	const seen = new Set<number>();
+	return msgs.flatMap(viewerItems).filter((x) => !seen.has(x.key) && !!seen.add(x.key) && (showDeleted || !x.deleted || x.key === keep));
 }
 
-// The media messages of a chat window, oldest first, one per id.
-export function mediaMessages(msgs: readonly ChatMessage[]): ChatMessage[] {
+// The photo and video messages of chat windows, oldest first, one per
+// id; a later window's copy replaces an earlier one's. Those with
+// nothing to show stay, as the ends the next windows go on from.
+export function mediaMessages(...wins: (readonly ChatMessage[])[]): ChatMessage[] {
 	const by = new Map<number, ChatMessage>();
-	for (const m of msgs) if (viewerItems(m).length) by.set(m.message_id, m);
+	for (const w of wins) for (const m of w) if (m.content_type === 'photo' || m.content_type === 'video' || viewerItems(m).length) by.set(m.message_id, m);
 	return [...by.values()].sort((a, b) => a.message_id - b.message_id);
 }
+
+// The cursor after a message: an album's last item's id, as after the
+// album's own id the album comes again.
+const lastId = (m: ChatMessage) => m.album.at(-1)?.message_id ?? m.message_id;
 
 // Who sent it, as the chat's bubble names them: the chat it posted as,
 // a sender (linked unless hidden), or the logging account.
@@ -152,6 +168,9 @@ function Thumb({ item, near, clickMode }: { item: ViewerItem; near: boolean; cli
 }
 
 export type ViewerProps = {
+	scope: 'group' | 'private';
+	chatId: number;
+	topic: number | null;
 	// The chat's messages when it opened, and the item clicked.
 	seed: readonly ChatMessage[];
 	start: number;
@@ -163,11 +182,39 @@ export type ViewerProps = {
 	onShowInChat: (messageId: number) => void;
 };
 
-export function ChatMediaViewer({ seed, start, v, chat, hrefAt, onClose, onShowInChat }: ViewerProps) {
+export function ChatMediaViewer({ scope, chatId, topic, seed, start, v, chat, hrefAt, onClose, onShowInChat }: ViewerProps) {
 	const showDeleted = v.chat?.show_deleted !== false;
 	const clickMode = v.chat?.media === 'click';
-	const [msgs] = useState(() => mediaMessages(seed));
+	const [msgs, setMsgs] = useState(() => mediaMessages(seed));
 	const items = useMemo(() => flatten(msgs, showDeleted, start), [msgs, showDeleted, start]);
+	// Whether more may come before or after what is held; until the
+	// window around the item answers, its one request stands for both.
+	const [ends, setEnds] = useState({ ready: false, older: true, newer: true });
+	const [poke, setPoke] = useState(0);
+	const busy = useRef({ older: false, newer: false });
+	const msgsRef = useRef(msgs);
+	msgsRef.current = msgs;
+	const life = useRef<AbortSignal | null>(null);
+	useEffect(() => {
+		const ac = new AbortController();
+		life.current = ac.signal;
+		const held = msgsRef.current;
+		const clicked = held.find((m) => viewerItems(m).some((x) => x.key === start));
+		fetchChatWindow(scope, chatId, { around: clicked?.message_id ?? start }, MEDIA_WINDOW, ac.signal, topic, 'media').then((w) => {
+			if (ac.signal.aborted) return;
+			const first = w.messages[0], last = w.messages.at(-1);
+			const lo = held[0], hi = held.at(-1);
+			setMsgs((cur) => mediaMessages(cur, w.messages));
+			// A side the chat's own messages reach past the window is not
+			// known to end there.
+			setEnds({
+				ready: true,
+				older: !first ? w.has_older : !lo || first.message_id <= lo.message_id ? w.has_older : true,
+				newer: !last ? w.has_newer : !hi || last.message_id >= hi.message_id ? w.has_newer : true,
+			});
+		}, () => { if (!ac.signal.aborted) setEnds((e) => ({ ...e, ready: true })); });
+		return () => ac.abort();
+	}, []);
 	const [at, setAt] = useState(start);
 	// Stepped away once: the video opened at no longer plays by itself.
 	const [moved, setMoved] = useState(false);
@@ -176,7 +223,40 @@ export function ChatMediaViewer({ seed, start, v, chat, hrefAt, onClose, onShowI
 	const [allowed, setAllowed] = useState<ReadonlySet<number>>(() => new Set([start]));
 	const i = Math.max(0, items.findIndex((x) => x.key === at));
 	const cur = items[i];
+
+	// The next window before or after, once the item is this near its
+	// end: one request at a time each way. A window with nothing left
+	// to show (all deleted, while the chat hides them) brings the end
+	// nearer no more, so the next one follows until the chat ends there;
+	// an empty one ends it. A failed one is asked again at the next step.
+	useEffect(() => {
+		const sig = life.current;
+		if (!ends.ready || !sig) return;
+		const load = (side: 'older' | 'newer') => {
+			const held = msgsRef.current;
+			const edge = side === 'older' ? held[0] : held.at(-1);
+			if (!edge || busy.current[side]) return;
+			busy.current[side] = true;
+			const anchor = side === 'older' ? { before: edge.message_id } : { after: lastId(edge) };
+			fetchChatWindow(scope, chatId, anchor, MEDIA_WINDOW, sig, topic, 'media').then((w) => {
+				if (sig.aborted) return;
+				busy.current[side] = false;
+				const next = mediaMessages(msgsRef.current, w.messages);
+				const moved = side === 'older' ? next[0]!.message_id !== edge.message_id : lastId(next.at(-1)!) !== lastId(edge);
+				if (w.messages.length) setMsgs((c) => mediaMessages(c, w.messages));
+				// A window that takes the end no further ends it there too:
+				// the same cursor would only ask again.
+				const more = side === 'older' ? w.has_older : w.has_newer;
+				setEnds((e) => ({ ...e, [side]: more && moved }));
+			}, () => { busy.current[side] = false; });
+		};
+		if (ends.older && i < AHEAD) load('older');
+		if (ends.newer && items.length - 1 - i < AHEAD) load('newer');
+	}, [ends, i, items.length, msgs, poke]);
 	const go = (j: number) => {
+		// A step past the end held asks again for what lies beyond, when
+		// the chat may go on there (an earlier window failed).
+		if (j < 0 || j > items.length - 1) setPoke((n) => n + 1);
 		const to = items[Math.min(items.length - 1, Math.max(0, j))];
 		if (!to || to.key === at) return;
 		setAt(to.key);
@@ -254,8 +334,8 @@ export function ChatMediaViewer({ seed, start, v, chat, hrefAt, onClose, onShowI
 			</div>
 			<div className="a-carousel-stage" onPointerDown={onDown} onPointerUp={onUp} onMouseDown={beside}>
 				{cur ? <Stage key={cur.key} item={cur} opened={cur.key === start && !moved} allowed={allowed.has(cur.key)} allow={() => setAllowed((s) => new Set(s).add(cur.key))} clickMode={clickMode} /> : <div className="a-carousel-note">No photo or video.</div>}
-				{items.length > 1 && <button type="button" className="a-carousel-nav prev" onClick={() => go(i - 1)} disabled={i === 0} aria-label="Older"><ChevronLeft size={26} /></button>}
-				{items.length > 1 && <button type="button" className="a-carousel-nav next" onClick={() => go(i + 1)} disabled={i === items.length - 1} aria-label="Newer"><ChevronRight size={26} /></button>}
+				{(items.length > 1 || ends.older || ends.newer) && <button type="button" className="a-carousel-nav prev" onClick={() => go(i - 1)} disabled={i === 0 && !ends.older} aria-label="Older"><ChevronLeft size={26} /></button>}
+				{(items.length > 1 || ends.older || ends.newer) && <button type="button" className="a-carousel-nav next" onClick={() => go(i + 1)} disabled={i === items.length - 1 && !ends.newer} aria-label="Newer"><ChevronRight size={26} /></button>}
 			</div>
 			{cur && msg && (
 				<div className="c-mv-info" aria-live="polite">

@@ -57,7 +57,7 @@ const key = (k: string) => fireEvent.keyDown(window, { key: k });
 const srcs = (el: Element) => [...el.querySelectorAll('img')].map((i) => i.getAttribute('src'));
 
 describe('the chat\'s photo viewer', () => {
-	it('opens at once at the clicked photo, albums flattened, and steps older to the left and newer to the right', () => {
+	it('opens at once at the clicked photo, albums flattened, and steps older to the left and newer to the right', async () => {
 		const s = sample();
 		const album = s.photo(20, { text: 'Our trip', album: [s.pic(21, { message_id: 21, kind: 'photo' }), s.vid(22, { message_id: 22, kind: 'video' })] }, { message_id: 20, kind: 'photo' });
 		show([s.photo(10), s.msg(15, { content_type: 'text', text: 'between', media: null }), album, s.photo(30)]);
@@ -74,10 +74,11 @@ describe('the chat\'s photo viewer', () => {
 		fireEvent.click(within(viewer()!).getByRole('button', { name: 'Older' }));
 		expect(stage().querySelector('img')!.getAttribute('src')).toBe('/files/p10');
 		expect(within(viewer()!).queryByText('Our trip')).toBeNull();
-		expect((within(viewer()!).getByRole('button', { name: 'Older' }) as HTMLButtonElement).disabled).toBe(true);
+		// The oldest, once the chat's photos around are known to start there.
+		await waitFor(() => expect((within(viewer()!).getByRole('button', { name: 'Older' }) as HTMLButtonElement).disabled).toBe(true));
 		fireEvent.click(thumbs()[4]!);
 		expect(stage().querySelector('img')!.getAttribute('src')).toBe('/files/p30');
-		expect((within(viewer()!).getByRole('button', { name: 'Newer' }) as HTMLButtonElement).disabled).toBe(true);
+		await waitFor(() => expect((within(viewer()!).getByRole('button', { name: 'Newer' }) as HTMLButtonElement).disabled).toBe(true));
 		key('ArrowLeft');
 		// The album's video, by its blurred preview and a play button.
 		expect(within(stage()).getByRole('button', { name: 'Play the video' })).toBeTruthy();

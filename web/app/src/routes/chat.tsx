@@ -671,7 +671,7 @@ function Chat({ page }: { page: PageData<ChatProps> }) {
 			</div>
 			{(!atBottom || newer) && <button type="button" className="c-tobottom" aria-label={unseen ? `Jump to latest, ${unseen} new` : 'Jump to latest'} onClick={toLatest}><ChevronDown size={22} />{unseen > 0 && <span className="c-unseen">{unseen > 99 ? '99+' : unseen}</span>}</button>}
 			{viewing && (
-				<ChatMediaViewer seed={viewing.seed} start={viewing.start} v={v} chat={richChat} hrefAt={atHref}
+				<ChatMediaViewer scope={scope} chatId={chatId} topic={topic} seed={viewing.seed} start={viewing.start} v={v} chat={richChat} hrefAt={atHref}
 					onClose={() => viewing.layer.close()} onShowInChat={(id) => viewing.layer.close(() => onReply(id))} />
 			)}
 			<footer className="c-readonly">
