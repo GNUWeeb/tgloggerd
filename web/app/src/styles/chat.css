@@ -435,3 +435,32 @@
 .app .c-editmore:hover { text-decoration: underline; }
 /* A community named on a service line: its small photo, then its name. */
 .app .c-svccommunity { display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; font-weight: 600; }
+/* The chat's photo and video viewer (chat-viewer.tsx), over the
+   carousel's look (app.css .a-carousel): the stage, the message's
+   sender, date and caption, and the strip. */
+.app .c-mv { grid-template-rows: auto minmax(0, 1fr) auto auto; }
+.app .c-mv .a-carousel-img { max-height: calc(100vh - 260px); }
+.app .c-mv-missing, .app .c-mv-still { width: min(80vw, 520px); aspect-ratio: 4 / 3; max-height: calc(100vh - 260px); border-radius: 6px; background: rgb(255 255 255 / .08) center / cover no-repeat; color: #fff; }
+.app .c-mv-missing { opacity: 1; align-content: center; padding: 16px; text-align: center; }
+.app .c-mv-missing.c-blurred, .app .c-mv-still.c-blurred { box-shadow: inset 0 0 0 999px rgb(0 0 0 / .38); text-shadow: 0 1px 2px rgb(0 0 0 / .5); }
+.app .c-mv-still { position: relative; border: 0; padding: 0; cursor: pointer; }
+.app .c-mv-still .c-playbig { width: 60px; height: 60px; }
+.app .c-mv-load { color: inherit; }
+.app .c-mv-info { width: 100%; max-width: 760px; margin: 0 auto; padding: 8px 14px 2px; font-size: 13.5px; line-height: 1.4; }
+.app .c-mv-who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.app .c-mv-who a { color: #fff; }
+.app .c-mv-date { opacity: .7; }
+.app .c-mv-del { display: inline-flex; align-items: center; gap: 3px; color: #ff9b9b; }
+.app .c-mv-link { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; opacity: .85; text-decoration: none; }
+.app .c-mv-link:hover { opacity: 1; text-decoration: underline; }
+.app .c-mv-caption { margin-top: 4px; max-height: 6.5em; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; opacity: .92; }
+.app .c-mv-caption a { color: #9fd0ff; }
+/* Many items: the strip scrolls, from its first one. */
+.app .c-mv-strip { justify-content: safe center; scrollbar-width: thin; }
+.app .c-mv-strip button { position: relative; }
+/* Loaded, not shown: a neighbour's picture, ready when stepped to. */
+.app .c-mv-preload { position: absolute; width: 0; height: 0; overflow: hidden; }
+@media (max-width: 640px) { .app .c-mv .a-carousel-img, .app .c-mv-missing, .app .c-mv-still { max-height: calc(100vh - 300px); } .app .c-mv-missing, .app .c-mv-still { width: 92vw; } }
+/* A photo loading on the stage: its blurred preview, a spinner over it. */
+.app .c-mv-wait { position: relative; display: grid; place-items: center; }
+.app .c-mv-spin { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; }

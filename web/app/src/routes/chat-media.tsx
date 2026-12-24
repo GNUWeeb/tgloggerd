@@ -102,8 +102,9 @@ function DeletedMark({ m }: { m: Media }) {
 	return m.deleted_at ? <span className="c-itemdel" title={deletedTitle(m, m.deleted_at)}><Trash2 size={11} /><span>{deletedTag(m)}</span></span> : null;
 }
 
-// A photo: the picture at its real shape; a click opens the viewer.
-export function Picture({ m, single, onClick = false }: { m: Media; single?: boolean; onClick?: boolean }) {
+// A photo: the picture at its real shape; a click opens the viewer:
+// onOpen's (the chat's photo viewer) when given, else the lightbox.
+export function Picture({ m, single, onClick = false, onOpen }: { m: Media; single?: boolean; onClick?: boolean; onOpen?: () => void }) {
 	const [asked, setShown] = useState(!onClick);
 	const { fresh } = useContext(FetchSlot);
 	const shown = asked || fresh;
@@ -120,7 +121,7 @@ export function Picture({ m, single, onClick = false }: { m: Media; single?: boo
 	return (
 		<>
 			<a className={cls} style={natural ? undefined : { aspectRatio: ratio }} href={m.url} target="_blank" rel="noopener" aria-label="Photo"
-				onClick={(e) => { if (plainClick(e)) { e.preventDefault(); setOpen(true); } }}>
+				onClick={(e) => { if (plainClick(e)) { e.preventDefault(); if (onOpen) onOpen(); else setOpen(true); } }}>
 				<img src={m.thumb ?? m.url} alt="" loading="lazy" decoding="async" />
 				<DeletedMark m={m} />
 			</a>
@@ -138,8 +139,12 @@ const Mini = ({ src }: { src?: string }) => (src ? <img className="c-mini" src={
 // viewer. It shows the video's poster; without one, a stored video shows
 // its first frame unless media load on click. Loading on click fetches
 // no poster either: only the inline blurred preview shows.
-export function VideoBox({ m, single, animation = false, onClick = false }: { m: Media; single?: boolean; animation?: boolean; onClick?: boolean }) {
-	const [open, setOpen] = useState(false);
+export function VideoBox({ m, single, animation = false, onClick = false, onOpen }: { m: Media; single?: boolean; animation?: boolean; onClick?: boolean; onOpen?: () => void }) {
+	const [open, setShown] = useState(false);
+	// The chat's photo viewer, when given, plays it instead of the lightbox.
+	const opening = useRef(onOpen);
+	opening.current = onOpen;
+	const setOpen = (x: boolean) => { if (x && opening.current) opening.current(); else setShown(x); };
 	// Fetched by a click just now: it plays (a partial file streams as
 	// it arrives).
 	const { fresh } = useContext(FetchSlot);
@@ -305,11 +310,11 @@ export function DocFile({ m, audio = false, preview }: { m: Media; audio?: boole
 // One media object as its kind, with "Fetch from Telegram" where it
 // has a fetch path but no url. doc: a document drawn as a picture or a
 // video, which keeps its download beside it.
-export function MediaOf({ m: given, kind, single, onClick, doc = false }: { m: Media; kind: MediaKind; single?: boolean; onClick: boolean; doc?: boolean }) {
+export function MediaOf({ m: given, kind, single, onClick, doc = false, onOpen }: { m: Media; kind: MediaKind; single?: boolean; onClick: boolean; doc?: boolean; onOpen?: () => void }) {
 	const m = useFetched(given);
 	const [fresh, setFresh] = useState(false);
 	const button = needsFetch(m) ? <FetchButton path={m.fetch!} small onDone={() => setFresh(true)} /> : null;
-	const drawn = <MediaAs m={m} kind={kind} single={single} onClick={onClick} />;
+	const drawn = <MediaAs m={m} kind={kind} single={single} onClick={onClick} onOpen={onOpen} />;
 	return (
 		<FetchSlot.Provider value={{ button, fresh }}>
 			{doc && m.url && tile(kind) ? <div className="c-docprev">{drawn}<div className="c-docacts"><DownloadLink url={m.url} name={m.name} /></div></div> : drawn}
@@ -317,10 +322,10 @@ export function MediaOf({ m: given, kind, single, onClick, doc = false }: { m: M
 	);
 }
 
-function MediaAs({ m, kind, single, onClick }: { m: Media; kind: MediaKind; single?: boolean; onClick: boolean }) {
+function MediaAs({ m, kind, single, onClick, onOpen }: { m: Media; kind: MediaKind; single?: boolean; onClick: boolean; onOpen?: () => void }) {
 	switch (kind) {
-		case 'photo': return <Picture m={m} single={single} onClick={onClick} />;
-		case 'video': return <VideoBox m={m} single={single} onClick={onClick} />;
+		case 'photo': return <Picture m={m} single={single} onClick={onClick} onOpen={onOpen} />;
+		case 'video': return <VideoBox m={m} single={single} onClick={onClick} onOpen={onOpen} />;
 		case 'animation': return single ? <Animation m={m} onClick={onClick} /> : <VideoBox m={m} animation onClick={onClick} />;
 		case 'sticker': return <StickerAs m={m} />;
 		case 'voice': return <Voice m={m} />;
@@ -354,29 +359,61 @@ export function kindOf(ct: string, m: Media): MediaKind | null {
 	}
 }
 
+// One of the photos and videos the chat's viewer steps through: an
+// item of a message, keyed by its own message id.
+export type ViewerItem = { key: number; msg: ChatMessage; m: Media; kind: 'photo' | 'video'; deleted: string | null };
+
+// A message's own photos and videos, as the chat's only=media window
+// holds them: the items whose own content type is a photo or a video
+// and that draw as one (not a GIF, a video note, or a document that is
+// a picture). An album's items each say their message id and deletion;
+// a lone item is its message.
+export function viewerItems(msg: ChatMessage): ViewerItem[] {
+	if (!msg.media) return [];
+	const album = msg.album.length > 0;
+	const out: ViewerItem[] = [];
+	[msg.media, ...msg.album].forEach((m, i) => {
+		const own = m.kind ?? msg.content_type;
+		const key = i === 0 ? m.message_id ?? msg.message_id : m.message_id;
+		if ((own !== 'photo' && own !== 'video') || kindOf(own, m) !== own || key === undefined) return;
+		// An album is deleted only when all its items are; each item says
+		// its own.
+		const deleted = album ? m.deleted_at ?? (i === 0 ? msg.deleted_at : null) : msg.deleted_at;
+		out.push({ key, msg, m, kind: own, deleted });
+	});
+	return out;
+}
+
 // A message's media and album: one item as itself; an album of photos
 // and videos as a grid, any other items (documents, audio) one below
 // the other. Each item has its own kind and deletion. It needs only the
 // content type, media and album, so the message page uses it too.
-export function MessageMedia({ msg, onClick }: { msg: Pick<ChatMessage, 'content_type' | 'media' | 'album'>; onClick: boolean }) {
+// open: the chat's photo viewer, at an item's key, for the photos and
+// videos it steps through (viewerItems); other items, and every item
+// without it, open the lightbox.
+export function MessageMedia({ msg, onClick, open }: { msg: Pick<ChatMessage, 'content_type' | 'media' | 'album'>; onClick: boolean; open?: { msg: ChatMessage; at: (key: number) => void } }) {
 	const ct = msg.content_type;
 	// A video note is round, whether or not its media says so.
 	const media = msg.media && ct === 'video_note' && !msg.media.round ? { ...msg.media, round: true } : msg.media;
 	const base = media ? kindOf(ct, media) : null;
 	if (!media || !base) return null;
-	const items = [media, ...msg.album].map((m) => ({ m, kind: (m.kind ? kindOf(m.kind, m) : null) ?? base }));
+	const viewed = new Map(open ? viewerItems(open.msg).map((x) => [x.m, x.key]) : []);
+	const items = [msg.media!, ...msg.album].map((m, i) => {
+		const key = viewed.get(m);
+		return { m: i === 0 ? media : m, kind: (m.kind ? kindOf(m.kind, m) : null) ?? base, onOpen: key === undefined ? undefined : () => open!.at(key) };
+	});
 	// A lone document drawn as a picture or a video keeps its download.
-	if (items.length === 1) return <MediaOf m={media} kind={base} single onClick={onClick} doc={ct === 'document'} />;
+	if (items.length === 1) return <MediaOf m={media} kind={base} single onClick={onClick} doc={ct === 'document'} onOpen={items[0]!.onOpen} />;
 	const grid = items.filter((x) => tile(x.kind));
 	const rest = items.filter((x) => !tile(x.kind));
 	return (
 		<div className="c-albumwrap" aria-label={`album . ${items.length} items`}>
 			{grid.length > 0 && (
 				<div className={`c-album n${Math.min(4, grid.length)}`}>
-					{grid.map((x, i) => <MediaOf key={i} m={x.m} kind={x.kind} onClick={onClick} />)}
+					{grid.map((x, i) => <MediaOf key={i} m={x.m} kind={x.kind} onClick={onClick} onOpen={x.onOpen} />)}
 				</div>
 			)}
-			{rest.map((x, i) => <MediaOf key={i} m={x.m} kind={x.kind} onClick={onClick} />)}
+			{rest.map((x, i) => <MediaOf key={i} m={x.m} kind={x.kind} onClick={onClick} onOpen={x.onOpen} />)}
 		</div>
 	);
 }

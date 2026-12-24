@@ -247,9 +247,10 @@ const typeOf = (m) => (m.content_type === 'video' && m.media && m.media.fileId %
 // An album item's own message id: in Telegram the next ids after the
 // album's first, but the sample messages leave no room there, so the
 // stand-in gives them a range of their own.
+const albumItemId = (a) => 10_000_000 + a.fileId;
 function albumItem(a, fetch) {
 	const kind = a.fileId % 5 === 0 ? 'video' : 'photo';
-	const extra = { kind, message_id: 10_000_000 + a.fileId, ...(a.fileId % 7 === 0 ? { deleted_at: iso('2026-11-16 10:00:00'), ...(a.fileId % 2 === 0 ? { deleted_on_recheck: true } : {}) } : {}) };
+	const extra = { kind, message_id: albumItemId(a), ...(a.fileId % 7 === 0 ? { deleted_at: iso('2026-11-16 10:00:00'), ...(a.fileId % 2 === 0 ? { deleted_on_recheck: true } : {}) } : {}) };
 	return chatMedia({ ...a, w: 4, h: 3, stored: a.fileId % 6 !== 0, ...(kind === 'video' ? { duration: 12 + (a.fileId % 50) } : {}) }, kind, fetch, extra);
 }
 
@@ -432,7 +433,8 @@ export function chatMessage(m, view: boolean | View = false) {
 	};
 }
 
-type Anchor = { at?: number; date?: string; before?: number; after?: number; after_ts?: number; topic?: number };
+// media: the photos and videos alone (?only=media).
+type Anchor = { at?: number; date?: string; before?: number; after?: number; after_ts?: number; topic?: number; media?: boolean };
 
 // A message's position in the sample stream for an anchor, -1 if none.
 // The stand-in reads ?date= as UTC; Go reads it in the viewer's zone.
@@ -466,8 +468,37 @@ function windowOf(chat, anchor: Anchor, limit: number, fetch: boolean | View) {
 	return { w: { messages: all.slice(from, to).map((m) => chatMessage(m, fetch)), has_older: from > 0, has_newer: to < all.length }, found };
 }
 
+// A window of a chat's photos and videos alone (?only=media), as Go
+// reads it: the messages whose content type, as sent, is a photo or a
+// video, with before, after and around counted among them; around need
+// not name one of them. An album is one message of the sample stream,
+// its items' ids a range of their own (albumItem), so after an item's
+// id is after its album, and before or around it is at its album. As in
+// Go, which completes an album a window's edge cuts, after the album's
+// own id (its first item's) the album comes again whole.
+function mediaWindow(chat, anchor: Anchor, limit: number, fetch: boolean | View) {
+	const media = (m) => { const ct = sampleOf(m)?.content_type ?? typeOf(m); return ct === 'photo' || ct === 'video'; };
+	const all = chatStream(chat).filter((m) => media(m) && (anchor.topic === undefined || topicOf(m) === anchor.topic));
+	const at = (id: number) => all.find((m) => m.album?.some((a) => albumItemId(a) === id))?.message_id ?? id;
+	// How many of them come before or at a message id.
+	const upTo = (id: number) => all.filter((m) => m.message_id <= id).length;
+	let from = Math.max(0, all.length - limit), to = all.length;
+	const isItem = (id: number) => at(id) !== id;
+	const isAlbum = (id: number) => all.some((m) => m.message_id === id && m.album?.length);
+	if (anchor.before !== undefined) { to = isItem(anchor.before) ? upTo(at(anchor.before)) : upTo(anchor.before - 1); from = Math.max(0, to - limit); }
+	else if (anchor.after !== undefined) { from = upTo(at(anchor.after)) - (isAlbum(anchor.after) ? 1 : 0); to = Math.min(all.length, from + limit); }
+	else if (anchor.at !== undefined) {
+		// The message itself and the older half, then the newer ones to
+		// fill the window.
+		const k = upTo(at(anchor.at));
+		from = k - Math.min(k, limit - Math.floor(limit / 2));
+		to = Math.min(all.length, from + limit);
+	}
+	return { messages: all.slice(from, to).map((m) => chatMessage(m, fetch)), has_older: from > 0, has_newer: to < all.length };
+}
+
 export function chatWindow(chat, anchor: Anchor, limit = 60, fetch: boolean | View = false) {
-	return windowOf(chat, anchor, limit, fetch).w;
+	return anchor.media ? mediaWindow(chat, anchor, limit, fetch) : windowOf(chat, anchor, limit, fetch).w;
 }
 
 // The chat page's first window, by the first anchor of its query that
