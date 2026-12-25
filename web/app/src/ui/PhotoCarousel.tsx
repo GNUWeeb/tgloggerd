@@ -5,12 +5,15 @@
 // for or else the current one. The arrow keys,
 // Home and End, the buttons and a swipe move through them; Esc, the close
 // button or a click beside the photo closes it. An animated photo plays
-// its video, muted and looped, over its still.
+// its video, muted and looped, over its still. A still photo shown zooms
+// and pans (zoom.ts): while zoomed a drag pans instead of swiping, and a
+// step starts the next one fitted.
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react';
 import { track } from './busy.ts';
 import { useScrollLock } from './scrollLock.ts';
+import { swipeOf, useBesideClick, usePageZoomGuard, useZoom, type Zoom } from './zoom.ts';
 import { createPortal } from 'react-dom';
-import { ChevronLeft, ChevronRight, CloudOff, ExternalLink, ImageOff, LoaderCircle, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CloudOff, ExternalLink, ImageOff, LoaderCircle, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { api, ApiError, ok } from '../api/client.ts';
 import { dateTime } from '../format.ts';
 import type { Viewer } from '../page.ts';
@@ -22,13 +25,21 @@ type Photos = S['UserPhotos'];
 const SWIPE = 50;
 
 // The photo on the stage: a spinner while it loads (the picture, hidden,
-// still takes no room), and a note if it cannot be loaded.
-function StageImg({ src, alt }: { src: string; alt: string }) {
+// still takes no room), and a note if it cannot be loaded. With zoom it
+// zooms once shown: its img goes to onImg then, and null otherwise.
+function StageImg({ src, alt, zoom }: { src: string; alt: string; zoom?: { style: Zoom['style']; onImg: (img: HTMLImageElement | null) => void } }) {
 	const { state, ref, onLoad, onError } = usePhotoState(src);
+	const report = useRef(zoom?.onImg);
+	report.current = zoom?.onImg;
+	useEffect(() => {
+		if (state !== 'shown') return;
+		report.current?.(ref.current);
+		return () => report.current?.(null);
+	}, [state]);
 	if (state === 'failed') return <div className="a-carousel-note" title={NOT_AVAILABLE}><ImageOff size={28} aria-hidden="true" /><span>{NOT_AVAILABLE}</span></div>;
 	return (
 		<>
-			<img ref={ref} className={`a-carousel-img${state === 'loading' ? ' loading' : ''}`} src={src} alt={alt} draggable={false} onLoad={onLoad} onError={onError} />
+			<img ref={ref} className={`a-carousel-img${state === 'loading' ? ' loading' : ''}`} src={src} alt={alt} draggable={false} onLoad={onLoad} onError={onError} style={zoom?.style} />
 			{state === 'loading' && <div className="a-carousel-note a-carousel-wait" role="status" aria-label="Loading the photo"><LoaderCircle size={22} className="a-spin" /></div>}
 		</>
 	);
@@ -64,7 +75,7 @@ export function PhotoCarousel({ kind, id, start, title, viewer, onClose }: { kin
 	const [err, setErr] = useState('');
 	const [at, setAt] = useState(0);
 	const close = useRef<HTMLButtonElement>(null);
-	const down = useRef<number | null>(null);
+	const root = useRef<HTMLDivElement>(null);
 	useEffect(() => {
 		let live = true;
 		const call = kind === 'users'
@@ -83,12 +94,25 @@ export function PhotoCarousel({ kind, id, start, title, viewer, onClose }: { kin
 	}, [kind, id, start]);
 	const n = photos?.items.length ?? 0;
 	const go = useCallback((i: number) => setAt((cur) => (n ? Math.min(n - 1, Math.max(0, i)) : cur)), [n]);
+	const p = photos?.items[at];
+	const [stage, setStage] = useState<HTMLDivElement | null>(null);
+	// The still photo on the stage, while shown: it zooms; a step starts
+	// fitted. An animated one (StageVideo) does not zoom.
+	const [img, setImg] = useState<HTMLImageElement | null>(null);
+	const zoom = useZoom({ stage, img, resetKey: p?.id });
+	const zoomKey = useRef(zoom.onKey);
+	zoomKey.current = zoom.onKey;
+	const besideStage = useBesideClick(onClose);
+	const besideRoot = useBesideClick(onClose);
 	useScrollLock();
+	usePageZoomGuard(root);
 	const closing = useRef(onClose);
 	closing.current = onClose;
 	useEffect(() => {
 		const on = (e: KeyboardEvent) => {
 			if (e.key === 'Escape') closing.current();
+			// + = - 0, and Shift+arrows while zoomed.
+			else if (zoomKey.current(e)) { /* taken */ }
 			// Newest first: left is newer, right is older, as a timeline reads.
 			else if (e.key === 'ArrowLeft') setAt((i) => Math.max(0, i - 1));
 			else if (e.key === 'ArrowRight') setAt((i) => Math.min(n - 1, i + 1));
@@ -101,28 +125,30 @@ export function PhotoCarousel({ kind, id, start, title, viewer, onClose }: { kin
 		close.current?.focus();
 		return () => removeEventListener('keydown', on);
 	}, [n]);
-	const onDown = (e: PointerEvent) => { down.current = e.clientX; };
+	// A swipe steps only when fitted: rightwards to the newer photo. A
+	// click beside the photo closes, never the end of a drag or a pinch.
 	const onUp = (e: PointerEvent) => {
-		if (down.current === null) return;
-		const dx = e.clientX - down.current;
-		down.current = null;
-		if (dx > SWIPE) go(at - 1);
-		else if (dx < -SWIPE) go(at + 1);
+		const d = swipeOf(zoom.onPointerUp(e), SWIPE);
+		besideStage.onPointerUp(e);
+		if (d > 0) go(at - 1);
+		else if (d < 0) go(at + 1);
 	};
-	const p = photos?.items[at];
 	const box = (
-		<div className="a-carousel" role="dialog" aria-modal="true" aria-label={`Photos of ${title}`} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+		<div ref={root} className="a-carousel" role="dialog" aria-modal="true" aria-label={`Photos of ${title}`} {...besideRoot}>
 			<div className="a-carousel-bar">
 				<span className="a-grow a-ellipsis"><b>{title}</b>{n > 0 && <span className="a-carousel-count"> . {at + 1} of {n}</span>}</span>
+				<button type="button" className="a-carousel-btn" onClick={zoom.zoomOut} disabled={!zoom.canZoomOut} aria-label="Zoom out"><ZoomOut size={18} /></button>
+				<button type="button" className="a-carousel-btn" onClick={zoom.zoomIn} disabled={!zoom.canZoomIn} aria-label="Zoom in"><ZoomIn size={18} /></button>
 				{p?.url && <a className="a-carousel-btn" href={p.url} target="_blank" rel="noopener" aria-label="Open the file"><ExternalLink size={18} /></a>}
 				<button ref={close} type="button" className="a-carousel-btn" onClick={onClose} aria-label="Close"><X size={20} /></button>
 			</div>
-			<div className="a-carousel-stage" onPointerDown={onDown} onPointerUp={onUp} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+			<div ref={setStage} className={`a-carousel-stage${zoom.fitted ? '' : ' zoomed'}`} onPointerDown={(e) => { zoom.onPointerDown(e); besideStage.onPointerDown(e); }} onPointerMove={zoom.onPointerMove} onPointerUp={onUp}
+				onPointerCancel={(e) => { zoom.onPointerCancel(e); besideStage.onPointerCancel(e); }} onClick={besideStage.onClick}>
 				{err ? <div className="a-carousel-note" role="alert">{err}</div>
 					: !photos ? <div className="a-carousel-note"><LoaderCircle size={22} className="a-spin" /></div>
 						: !p ? <div className="a-carousel-note">No photo is recorded.</div>
 							: p.video_url ? <StageVideo key={p.id} src={p.video_url} poster={p.url} alt={`Photo of ${title}, set ${dateTime(p.at, viewer)}`} />
-								: p.url ? <StageImg key={p.id} src={p.url} alt={`Photo of ${title}, set ${dateTime(p.at, viewer)}`} />
+								: p.url ? <StageImg key={p.id} src={p.url} alt={`Photo of ${title}, set ${dateTime(p.at, viewer)}`} zoom={{ style: zoom.style, onImg: setImg }} />
 									: <div className="a-carousel-note"><CloudOff size={28} /><span>This photo's file is not stored.</span></div>}
 				{n > 1 && <button type="button" className="a-carousel-nav prev" onClick={() => go(at - 1)} disabled={at === 0} aria-label="Newer photo"><ChevronLeft size={26} /></button>}
 				{n > 1 && <button type="button" className="a-carousel-nav next" onClick={() => go(at + 1)} disabled={at === n - 1} aria-label="Older photo"><ChevronRight size={26} /></button>}
