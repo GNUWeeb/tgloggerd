@@ -292,6 +292,22 @@ describe('photo carousel with a video', () => {
 		expect(play).not.toHaveBeenCalled();
 	});
 
+	it('leaves a focused video its own keys, and still closes on Esc', async () => {
+		reduced(true);
+		const stage = await open();
+		const v = stage.querySelector('video')!;
+		v.focus();
+		// Its controls seek and change the volume by these.
+		for (const key of ['ArrowRight', 'ArrowLeft', 'End', 'Home']) {
+			const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+			act(() => { v.dispatchEvent(e); });
+			expect(e.defaultPrevented).toBe(false);
+			expect(count()).toContain('1 of 3');
+		}
+		fireEvent.keyDown(v, { key: 'Escape' });
+		expect(screen.queryByRole('dialog', { name: /^Photos of / })).toBeNull();
+	});
+
 	it('falls back to the still when the video cannot play', async () => {
 		reduced(false);
 		const stage = await open();

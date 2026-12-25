@@ -111,6 +111,8 @@ export function PhotoCarousel({ kind, id, start, title, viewer, onClose }: { kin
 	useEffect(() => {
 		const on = (e: KeyboardEvent) => {
 			if (e.key === 'Escape') closing.current();
+			// A focused video's controls keep their keys (seek, volume).
+			else if (e.target instanceof HTMLVideoElement) return;
 			// + = - 0, and Shift+arrows while zoomed.
 			else if (zoomKey.current(e)) { /* taken */ }
 			// Newest first: left is newer, right is older, as a timeline reads.
