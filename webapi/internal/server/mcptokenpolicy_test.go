@@ -28,10 +28,12 @@ func TestMcpTokenPolicyAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	type policy struct {
-		Tools          []string `json:"tools"`
-		NoFileURLs     bool     `json:"no_file_urls"`
-		HideDeleted    bool     `json:"hide_deleted"`
-		RequireGroupID bool     `json:"require_group_id"`
+		Tools             []string `json:"tools"`
+		NoFileURLs        bool     `json:"no_file_urls"`
+		HideDeleted       bool     `json:"hide_deleted"`
+		RequireGroupID    bool     `json:"require_group_id"`
+		LinkUnstoredFiles bool     `json:"link_unstored_files"`
+		HidePhoneNumbers  bool     `json:"hide_phone_numbers"`
 	}
 	type props struct {
 		Tokens []struct {
@@ -67,7 +69,7 @@ func TestMcpTokenPolicyAPI(t *testing.T) {
 	stored := func(id uint64) string {
 		t.Helper()
 		return e.appOne("SELECT CONCAT_WS('|', COALESCE(allowed_tools, 'NULL'), no_file_urls, hide_deleted, "+
-			"require_group_id) FROM web_mcp_tokens WHERE id = ?", id)
+			"require_group_id, link_unstored_files, hide_phone_numbers) FROM web_mcp_tokens WHERE id = ?", id)
 	}
 	patch := func(status int, role string, id uint64, body map[string]any) map[string]any {
 		t.Helper()
@@ -84,11 +86,11 @@ func TestMcpTokenPolicyAPI(t *testing.T) {
 	// row for it.
 	plain := uint64(e.want(201, "superadmin", "POST", "/api/mcp/tokens",
 		map[string]any{"name": "plain"})["id"].(float64))
-	if got := stored(plain); got != "NULL|0|0|0" {
+	if got := stored(plain); got != "NULL|0|0|0|0|0" {
 		t.Errorf("stored %q", got)
 	}
 	if got := listed("superadmin", plain); got != `{"tools":[],"no_file_urls":false,"hide_deleted":false,`+
-		`"require_group_id":false}` {
+		`"require_group_id":false,"link_unstored_files":false,"hide_phone_numbers":false}` {
 		t.Errorf("listed %s", got)
 	}
 
@@ -96,14 +98,14 @@ func TestMcpTokenPolicyAPI(t *testing.T) {
 	// order of tools/list.
 	b := e.want(201, "member", "POST", "/api/mcp/tokens", map[string]any{"name": "reader",
 		"policy": map[string]any{"tools": []any{search, groups, search}, "no_file_urls": true,
-			"hide_deleted": true, "require_group_id": true}})
+			"hide_deleted": true, "require_group_id": true, "link_unstored_files": true, "hide_phone_numbers": true}})
 	id := uint64(b["id"].(float64))
 	tok := b["token"].(string)
-	if got := stored(id); got != `["telegram_list_groups", "telegram_search_messages"]|1|1|1` {
+	if got := stored(id); got != `["telegram_list_groups", "telegram_search_messages"]|1|1|1|1|1` {
 		t.Errorf("stored %q", got)
 	}
 	want := `{"tools":["telegram_list_groups","telegram_search_messages"],"no_file_urls":true,"hide_deleted":true,` +
-		`"require_group_id":true}`
+		`"require_group_id":true,"link_unstored_files":true,"hide_phone_numbers":true}`
 	if got := listed("member", id); got != want {
 		t.Errorf("listed %s", got)
 	}
@@ -154,7 +156,7 @@ func TestMcpTokenPolicyAPI(t *testing.T) {
 	if got := e.appOne("SELECT name FROM web_mcp_tokens WHERE id = ?", id); got != "reader" {
 		t.Errorf("renamed to %q by a refused PATCH", got)
 	}
-	if got := stored(id); got != `["telegram_list_groups", "telegram_search_messages"]|1|1|1` {
+	if got := stored(id); got != `["telegram_list_groups", "telegram_search_messages"]|1|1|1|1|1` {
 		t.Errorf("a refused PATCH stored %q", got)
 	}
 
@@ -162,7 +164,7 @@ func TestMcpTokenPolicyAPI(t *testing.T) {
 	// policy again changes nothing.
 	patch(204, "member", id, map[string]any{"policy": map[string]any{"tools": []any{search},
 		"hide_deleted": true}})
-	if got := stored(id); got != `["telegram_search_messages"]|0|1|0` {
+	if got := stored(id); got != `["telegram_search_messages"]|0|1|0|0|0` {
 		t.Errorf("patched %q", got)
 	}
 	patch(204, "member", id, map[string]any{"policy": map[string]any{"tools": []any{search},
@@ -172,7 +174,7 @@ func TestMcpTokenPolicyAPI(t *testing.T) {
 	}
 	// An admin may set the policy of a member's token it manages.
 	patch(204, "admin", id, map[string]any{"policy": map[string]any{}, "name": "reader2"})
-	if got := stored(id); got != "NULL|0|0|0" {
+	if got := stored(id); got != "NULL|0|0|0|0|0" {
 		t.Errorf("emptied %q", got)
 	}
 	if got := e.appOne("SELECT name FROM web_mcp_tokens WHERE id = ?", id); got != "reader2" {
@@ -182,7 +184,7 @@ func TestMcpTokenPolicyAPI(t *testing.T) {
 	for range 2 {
 		patch(204, "admin", id, map[string]any{"policy": map[string]any{"require_group_id": true}})
 	}
-	if got := stored(id); got != "NULL|0|0|1" {
+	if got := stored(id); got != "NULL|0|0|1|0|0" {
 		t.Errorf("require_group_id alone %q", got)
 	}
 	// Without name, scope or policy a name is still wanted.
@@ -195,7 +197,7 @@ func TestMcpTokenPolicyAPI(t *testing.T) {
 	}
 	every := uint64(e.want(201, "superadmin", "POST", "/api/mcp/tokens", map[string]any{"name": "all",
 		"policy": map[string]any{"tools": all, "no_file_urls": true, "hide_deleted": true,
-			"require_group_id": true}})["id"].(float64))
+			"require_group_id": true, "link_unstored_files": true, "hide_phone_numbers": true}})["id"].(float64))
 
 	var audits []string
 	for _, a := range e.audits() {
@@ -204,12 +206,12 @@ func TestMcpTokenPolicyAPI(t *testing.T) {
 		}
 	}
 	wantAudits := []string{
-		fmt.Sprintf("5 mcp_token_policy token %d: no file URLs; hide deleted; require group_id; "+
+		fmt.Sprintf("5 mcp_token_policy token %d: no file URLs; hide deleted; require group_id; link unstored files; hide phone numbers; "+
 			"tools telegram_list_groups, telegram_search_messages", id),
 		fmt.Sprintf("5 mcp_token_policy token %d: hide deleted; tools telegram_search_messages", id),
 		fmt.Sprintf("3 mcp_token_policy token %d: every tool", id),
 		fmt.Sprintf("3 mcp_token_policy token %d: require group_id; every tool", id),
-		fmt.Sprintf("1 mcp_token_policy token %d: no file URLs; hide deleted; require group_id; tools "+
+		fmt.Sprintf("1 mcp_token_policy token %d: no file URLs; hide deleted; require group_id; link unstored files; hide phone numbers; tools "+
 			"telegram_count_user_messages, telegram_get_group, ", every),
 	}
 	if last := len(wantAudits) - 1; len(audits) == len(wantAudits) && strings.HasPrefix(audits[last], wantAudits[last]) {

@@ -142,6 +142,22 @@ or fetchable and small (null otherwise; see "Fetch from Telegram"
 below for big files), `fetch` when it is fetchable, and `thumb` with
 the same URL for pictures.
 
+The React chat opens a message's own photo or video in a viewer that
+steps through the chat's photos and videos, loading them past the
+chat's window with `only=media` (message-kinds.md, "Photos and videos
+alone"). It keeps the same rule. The photo shown loads as in the
+chat, also an unstored small one, but only once it has been shown
+about 400 ms, over its `minithumb`, so stepping past photos fetches
+nothing; one opened at or shown before loads at once. A big one waits
+for "Fetch from Telegram". A video stepped to shows its `minithumb`
+until played, since its `poster` may be a cover that is only
+fetchable; only the video opened at plays by itself. It preloads a
+neighbour's picture only when stored, and its strip shows a stored
+photo, else the `minithumb`. With media loaded on click an unstored
+photo stepped to waits for "Load from Telegram", the strip shows only
+`minithumb`s and nothing is preloaded. Link previews, rich blocks,
+paid media and the message page keep the single-file viewer.
+
 ## Fetch from Telegram (Go service)
 
 Fetching costs Telegram traffic and disk, so on the Go service a page

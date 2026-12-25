@@ -20,7 +20,21 @@ interface Nav {
 	// keeps its props and takes the new url, so the next setQuery, a
 	// refresh and a reload all see it. No history entry.
 	replaceUrl: (to: string) => void;
+	// Open a layer over the page (a viewer) that Back closes, as a
+	// phone's Back closes it: a history entry of the same URL is pushed
+	// for it, and Back then calls onBack instead of loading a page. A
+	// navigation from inside it closes it too, its entry taken over.
+	openLayer: (onBack: () => void) => Layer;
 }
+
+// An open layer. close() takes its history entry away again
+// (history.back()), so one Back after it leaves the page as before;
+// onBack runs once the entry is gone, then `then`.
+export interface Layer { close: (then?: () => void) => void }
+
+type OpenLayer = { id: number; onBack: () => void; closing: boolean; then?: () => void };
+// A layer's history entry: its state names it.
+const layerEntry = () => (history.state as { tgdLayer?: number } | null)?.tgdLayer !== undefined;
 
 const Ctx = createContext<Nav | null>(null);
 
@@ -33,6 +47,10 @@ export function NavProvider({ initial, children }: { initial: PageData; children
 	const abort = useRef<AbortController | null>(null);
 	const quiet = useRef<AbortController | null>(null);
 	const current = useRef(initial.url);
+	const layer = useRef<OpenLayer | null>(null);
+	const layers = useRef(0);
+	// Whether the entry shown is a layer's, also one whose layer is gone.
+	const onLayer = useRef(false);
 
 	const load = useCallback(async (url: string, push: 'push' | 'replace' | 'none', scroll: boolean) => {
 		abort.current?.abort();
@@ -51,6 +69,7 @@ export function NavProvider({ initial, children }: { initial: PageData; children
 			const shown = noHash(r.page.url) || url;
 			if (push === 'push') history.pushState(null, '', shown);
 			else if (push === 'replace' || shown !== url) history.replaceState(null, '', shown);
+			if (push !== 'none') onLayer.current = false;
 			current.current = r.page.url;
 			setPage(r.page);
 			if (scroll) scrollTo(0, 0);
@@ -71,14 +90,67 @@ export function NavProvider({ initial, children }: { initial: PageData; children
 	}, []);
 
 	useEffect(() => {
-		const onPop = () => void load(location.pathname + location.search, 'none', false);
+		const onPop = () => {
+			const was = onLayer.current;
+			onLayer.current = layerEntry();
+			// Back from a layer, or its own close(): only the layer goes.
+			const l = layer.current;
+			if (l) {
+				layer.current = null;
+				l.onBack();
+				l.then?.();
+				return;
+			}
+			// Onto or off a layer's entry left behind (Forward to it, or
+			// Back from it): the page is the same one.
+			const url = location.pathname + location.search;
+			if ((was || onLayer.current) && url === noHash(current.current)) return;
+			void load(url, 'none', false);
+		};
 		addEventListener('popstate', onPop);
 		return () => removeEventListener('popstate', onPop);
 	}, [load]);
 
 	const navigate = useCallback((to: string, opts: { replace?: boolean; scroll?: boolean } = {}) => {
-		void load(to, opts.replace ? 'replace' : 'push', opts.scroll ?? !opts.replace);
+		const scroll = opts.scroll ?? !opts.replace;
+		const l = layer.current;
+		if (l && !l.closing) {
+			// From inside a layer: a new page takes the layer's entry, as
+			// the push it would have been; a page in place of this one
+			// waits until the entry is gone.
+			if (opts.replace) {
+				l.closing = true;
+				l.then = () => void load(to, 'replace', scroll);
+				history.back();
+				return;
+			}
+			layer.current = null;
+			l.onBack();
+			void load(to, 'replace', scroll);
+			return;
+		}
+		void load(to, opts.replace ? 'replace' : 'push', scroll);
 	}, [load]);
+
+	const openLayer = useCallback((onBack: () => void): Layer => {
+		const id = ++layers.current;
+		// One at a time: a layer still open is closed in place.
+		const old = layer.current;
+		if (old && !old.closing) old.onBack();
+		if (!old) history.pushState({ tgdLayer: id }, '', location.href);
+		else history.replaceState({ tgdLayer: id }, '', location.href);
+		onLayer.current = true;
+		const l: OpenLayer = { id, onBack, closing: false };
+		layer.current = l;
+		return {
+			close: (then) => {
+				if (layer.current !== l || l.closing) return;
+				l.closing = true;
+				l.then = then;
+				history.back();
+			},
+		};
+	}, []);
 
 	const refresh = useCallback(async () => {
 		const url = current.current;
@@ -105,7 +177,7 @@ export function NavProvider({ initial, children }: { initial: PageData; children
 		return () => onGate(null);
 	}, [refresh]);
 
-	return <Ctx.Provider value={{ page, viewer: page.viewer, loading, navigate, refresh, replaceUrl }}>{children}</Ctx.Provider>;
+	return <Ctx.Provider value={{ page, viewer: page.viewer, loading, navigate, refresh, replaceUrl, openLayer }}>{children}</Ctx.Provider>;
 }
 
 export function useNav(): Nav {

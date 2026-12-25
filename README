@@ -112,6 +112,15 @@ everything in one `.env` splits it once with `scripts/split-env.py`.
 Changes a running deployment needs to know about when it upgrades,
 newest first.
 
+- Web migration 000025 adds a setting to the policy of an MCP token
+  (web_mcp_tokens: hide_phone_numbers), off for every token: turned on,
+  no user tool returns a phone number or finds a user by one. The
+  webapi service applies it when it starts; there is no step by hand.
+- Web migration 000024 adds a setting to the policy of an MCP token
+  (web_mcp_tokens: link_unstored_files), off for every token: turned
+  on, a message's file that is not stored has a link too, and opening
+  it fetches the file from Telegram into the store. The webapi service
+  applies it when it starts; there is no step by hand.
 - An MCP call whose group_id is not an integer, such as a chat id sent
   as a string, is now an error on every tool. The search and the recent
   messages took it as no group_id and answered from every group the

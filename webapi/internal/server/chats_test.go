@@ -322,6 +322,63 @@ func TestChatPaging(t *testing.T) {
 	}
 }
 
+// TestChatMediaOnly reads the photos and videos alone, both ways.
+func TestChatMediaOnly(t *testing.T) {
+	t.Parallel()
+	e := newChatEnv(t, false)
+	c := e.as("admin")
+	rows := func(w tWindow) string {
+		s := ""
+		for _, m := range w.Messages {
+			s += fmt.Sprintf(" %d+%d", m.ID, len(m.Album))
+		}
+		return s
+	}
+	for _, x := range []struct {
+		query        string
+		want         string
+		older, newer bool
+	}{
+		// Two albums of three, a photo and a video that are not stored.
+		{"?only=media", " 1040+2 1070+2 1120+0 1121+0", false, false},
+		// Around an album's first item, and around a text message.
+		{fmt.Sprintf("?only=media&limit=2&around=%d", labMsg(70)), " 1070+2", true, true},
+		{fmt.Sprintf("?only=media&limit=2&around=%d", labMsg(100)), " 1070+2 1120+0", true, true},
+		// A cut album is completed, as in any window.
+		{fmt.Sprintf("?only=media&limit=1&before=%d", labMsg(70)), " 1040+2", false, true},
+		{fmt.Sprintf("?only=media&limit=1&before=%d", labMsg(120)), " 1070+2", true, true},
+		// After an album's last item come the next ones alone.
+		{fmt.Sprintf("?only=media&limit=1&after=%d", labMsg(72)), " 1120+0", true, true},
+		{fmt.Sprintf("?only=media&after=%d", labMsg(120)), " 1121+0", true, false},
+		// Past the ends the text messages there do not count.
+		{fmt.Sprintf("?only=media&after=%d", labMsg(121)), "", true, false},
+		{fmt.Sprintf("?only=media&before=%d", labMsg(40)), "", false, true},
+	} {
+		w := e.window(c, "group", pagingLab, x.query)
+		if got := rows(w); got != x.want || w.HasOlder != x.older || w.HasNewer != x.newer {
+			t.Errorf("%s:%s older %v newer %v, want%s %v %v", x.query, got, w.HasOlder, w.HasNewer,
+				x.want, x.older, x.newer)
+		}
+	}
+	if w := e.window(c, "private", 9299000020, "?only=media"); rows(w) != " 1005+1" {
+		t.Errorf("private chat:%s", rows(w))
+	}
+
+	// A signed-out visitor: the public chat, whose windows are cached,
+	// with and without it; no other chat.
+	if w := e.window("", "group", -1001000000021, "?limit=9"); len(w.Messages) != 4 {
+		t.Errorf("open chat: %d messages, want 4", len(w.Messages))
+	}
+	if w := e.window("", "group", -1001000000021, "?limit=9&only=media"); len(w.Messages) != 0 ||
+		w.HasOlder || w.HasNewer {
+		t.Errorf("open chat, media only: %+v", w)
+	}
+	e.decode(fmt.Sprintf("/api/chats/group/%d/messages?only=media", pagingLab), "",
+		http.StatusUnauthorized, nil)
+	e.decode(fmt.Sprintf("/api/chats/group/%d/messages?only=photo", pagingLab), c,
+		http.StatusBadRequest, nil)
+}
+
 func TestChatAroundAndLimit(t *testing.T) {
 	t.Parallel()
 	e := newChatEnv(t, false)

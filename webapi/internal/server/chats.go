@@ -730,6 +730,19 @@ func chatTopic(v string, c logdb.Chat) (int64, error) {
 	return n, nil
 }
 
+// chatOnly reads ?only=, which limits a window to some of the messages:
+// "media" is the photos and videos. It reports whether they alone are
+// asked for.
+func chatOnly(v string) (bool, error) {
+	switch v {
+	case "":
+		return false, nil
+	case "media":
+		return true, nil
+	}
+	return false, errors.New("only is not media")
+}
+
 // errServer wraps a database error of chatTimeAnchor.
 var errServer = errors.New("server error")
 
@@ -833,6 +846,9 @@ func (s *Server) chatMessages(w http.ResponseWriter, r *http.Request, sess *auth
 		c.Topic, err = chatTopic(q.Get("topic"), c)
 	}
 	if err == nil {
+		c.MediaOnly, err = chatOnly(q.Get("only"))
+	}
+	if err == nil {
 		err = s.chatTimeAnchor(r, c, q.Get("after_ts"), &a)
 	}
 	if err != nil {
@@ -853,7 +869,12 @@ func (s *Server) chatMessages(w http.ResponseWriter, r *http.Request, sess *auth
 		s.internalError(w, "chat window kinds", err)
 		return
 	}
-	s.rechecks.window(c.ID, a, win, sess != nil)
+	// A window of media alone may span years of the chat, so it names no
+	// stretch to recheck; the chat page it is opened from asked for its
+	// own.
+	if !c.MediaOnly {
+		s.rechecks.window(c.ID, a, win, sess != nil)
+	}
 	writeJSON(w, http.StatusOK, s.viewFor(sc, sess != nil).window(c, win, k))
 }
 

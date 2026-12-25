@@ -436,7 +436,7 @@ func TestNoPrivateMessages(t *testing.T) {
 
 // Every file link goes through telegram.fileURL, which applies the
 // token's policy (policy.go): nothing else calls the link maker, and
-// the policy's URL check is made in fileURL and messageRow only.
+// the policy's URL check is made in fileURL only.
 func TestFileLinksThroughPolicy(t *testing.T) {
 	t.Parallel()
 	files, _ := filepath.Glob("*.go")

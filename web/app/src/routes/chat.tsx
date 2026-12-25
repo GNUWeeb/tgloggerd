@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The Telegram-like chat view (group or private chat), inside the shell,
 // or on its own as the public page of a group public on the web.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { track } from '../ui/busy.ts';
 import { ArrowLeft, CalendarDays, ChevronDown, ChevronsUp, CloudOff, Download, Forward, Globe, Info, Pencil, Play, Radio, Search, Trash2, X } from 'lucide-react';
 import Shell from '../ui/Shell.tsx';
 import { PublicFrame } from '../ui/PublicFrame.tsx';
-import { Link, setQuery, useNav } from '../nav.tsx';
+import { Link, setQuery, useNav, type Layer } from '../nav.tsx';
 import { Avatar } from '../ui/primitives.tsx';
 import { MessageMedia } from './chat-media.tsx';
+import { ChatMediaOpen, ChatMediaViewer } from './chat-viewer.tsx';
 import { FetchButton, needsFetch, useFetched } from '../ui/fetchfile.tsx';
 import { LinkPreview } from './chat-preview.tsx';
 import { Counts, EffectMark, KindDetail, KindFallback, Reactions, TopicStrip, TopicTag, richPage, textInside } from './chat-kinds.tsx';
@@ -116,6 +117,8 @@ function Bubble({ m, v, isGroup, first, last, flash, onReply, tag, chat }: { m: 
 	const senderTo = asChat ? `/groups/${asChat.id}` : s && s.id !== 0 ? `/users/${s.id}` : '';
 	const r = m.reply_to;
 	const replyTo = r?.chat_id !== undefined ? chatPath(r.chat_id, r.message_id) : r ? `?at=${r.message_id}` : '';
+	// The message's own photos and videos open the chat's viewer.
+	const viewer = useContext(ChatMediaOpen);
 	return (
 		<div id={`m${m.message_id}`} className={`c-row ${out ? 'out' : 'in'} ${last ? 'last' : ''} ${flash ? 'flash' : ''}`}>
 			{isGroup && !out && <div className="c-avslot">{last && s && (senderTo
@@ -137,7 +140,7 @@ function Bubble({ m, v, isGroup, first, last, flash, onReply, tag, chat }: { m: 
 						<b>{r.resolved === false ? `message #${r.message_id}` : r.sender_name}</b>
 						{r.resolved === false ? <span className="c-sub">not in the archive</span> : <span className={r.deleted ? 'c-replydel' : ''}>{r.snippet}{r.deleted ? ' (deleted)' : ''}</span>}
 					</a>)}
-				<MessageMedia msg={m} onClick={pref.mediaOnClick} />
+				<MessageMedia msg={m} onClick={pref.mediaOnClick} open={viewer ? { msg: m, at: (key) => viewer(m, key) } : undefined} />
 				{m.detail ? <KindDetail d={m.detail} text={m.text} entities={m.entities} chat={chat} v={v} tdlib={m.tdlib_type} page={`/messages/${m.scope}/${m.id}`} /> : <KindFallback ct={m.content_type} tdlib={m.tdlib_type} />}
 				{m.text && !textInside(m.detail) && <div className="c-text"><RichText text={m.text} entities={m.entities} chat={chat} /></div>}
 				{m.link_preview && <LinkPreview lp={m.link_preview} v={v} onClick={pref.mediaOnClick} />}
@@ -261,6 +264,21 @@ function Chat({ page }: { page: PageData<ChatProps> }) {
 	const gaps = useRef(new Set<number>());
 	const msgsRef = useRef(msgs);
 	msgsRef.current = msgs;
+	// The photo viewer, open at an item, over the window it opened from;
+	// Back closes it (its history layer).
+	const { openLayer } = useNav();
+	const [viewing, setViewing] = useState<{ seed: ChatMessage[]; start: number; layer: Layer } | null>(null);
+	const viewingRef = useRef(viewing);
+	viewingRef.current = viewing;
+	const openMedia = useCallback((_m: ChatMessage, key: number) => {
+		// One open at a time: a video the chat fetched meanwhile, which
+		// asks to play, does not take the open viewer elsewhere.
+		if (viewingRef.current) return;
+		const layer = openLayer(() => setViewing(null));
+		const v = { seed: msgsRef.current, start: key, layer };
+		viewingRef.current = v;
+		setViewing(v);
+	}, [openLayer]);
 	// A scroll to make once the next messages are rendered: keep the view
 	// where it was after older ones went in above it, or follow new ones
 	// at the bottom, or keep the message the reader looks at in place
@@ -579,6 +597,7 @@ function Chat({ page }: { page: PageData<ChatProps> }) {
 		if (t) { t.scrollIntoView({ block: 'center', behavior: 'smooth' }); setFlash(null); requestAnimationFrame(() => setFlash(id)); }
 		else navigate(setQuery(page.url, { at: id, date: undefined, after: undefined, after_ts: undefined }), { replace: true, scroll: false });
 	};
+	const atHref = (id: number) => setQuery(page.url, { at: id, date: undefined, after: undefined, after_ts: undefined });
 	const toLatest = () => {
 		if (newer) navigate(setQuery(page.url, { at: undefined, date: undefined, after: undefined, after_ts: undefined }), { replace: true, scroll: false });
 		else scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' });
@@ -644,11 +663,17 @@ function Chat({ page }: { page: PageData<ChatProps> }) {
 			<div className="c-scroll" ref={scroller}>
 				<div className="c-feed">
 					{older ? (prefs(v).autoLoad ? <div className="c-loading">Loading older messages...</div> : <div className="c-loading"><button type="button" className="a-link" onClick={() => void loadOlder()}>Load older messages</button></div>) : <div className="c-start">Beginning of the archived history</div>}
-					<Feed msgs={msgs} v={v} isGroup={isGroup} flash={flash} onReply={onReply} tag={tagOf} chat={richChat} topicHref={topicHref} />
+					<ChatMediaOpen.Provider value={openMedia}>
+						<Feed msgs={msgs} v={v} isGroup={isGroup} flash={flash} onReply={onReply} tag={tagOf} chat={richChat} topicHref={topicHref} />
+					</ChatMediaOpen.Provider>
 					{newer && (prefs(v).autoLoad ? <div className="c-loading">Loading newer messages...</div> : <div className="c-loading"><button type="button" className="a-link" onClick={() => void loadNewer()}>Load newer messages</button></div>)}
 				</div>
 			</div>
 			{(!atBottom || newer) && <button type="button" className="c-tobottom" aria-label={unseen ? `Jump to latest, ${unseen} new` : 'Jump to latest'} onClick={toLatest}><ChevronDown size={22} />{unseen > 0 && <span className="c-unseen">{unseen > 99 ? '99+' : unseen}</span>}</button>}
+			{viewing && (
+				<ChatMediaViewer scope={scope} chatId={chatId} topic={topic} seed={viewing.seed} start={viewing.start} v={v} chat={richChat} hrefAt={atHref}
+					onClose={() => viewing.layer.close()} onShowInChat={(id) => viewing.layer.close(() => onReply(id))} />
+			)}
 			<footer className="c-readonly">
 				{publicView ? <><Globe size={14} />Public archive of {title}. Read only.{publicDown ? ' Live updates unavailable; checking for new messages every 30 seconds.' : liveState === 'live' ? ' New messages appear as they are logged.' : ''}</> : <>Archive view, read only. {!live ? 'Live updates paused.' : liveState === 'polling' ? 'Live updates unavailable; checking for new messages every second.' : 'New messages appear as they are logged.'}</>}
 			</footer>

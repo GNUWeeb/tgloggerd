@@ -263,7 +263,7 @@ func NewHandlers(d Deps) (web, mcpSocket http.Handler) {
 	s.mcpCfg = d.MCP
 	s.mcpReads = d.MCPReads
 	s.mcpSlots = make(chan struct{}, max(d.MCP.Threads, 1))
-	s.mcp = mcp.NewTelegramServer(d.RO, s.mcpFileURL, func() int64 { return s.logger.id() })
+	s.mcp = mcp.NewTelegramServer(d.RO, s.mcpFileURL, s.mcpFetchable, func() int64 { return s.logger.id() })
 	if d.state != nil {
 		s.verifier.State = d.state
 	}

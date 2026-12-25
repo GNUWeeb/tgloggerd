@@ -8,6 +8,7 @@ package mcp
 import (
 	"context"
 	"encoding/base64"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -230,6 +231,21 @@ var msgSchema = schema{
 		"characters of text; use < to skip megaposts while scanning", ""},
 }
 
+// usersOf is the user fields a filter may name under ctx: userSchema,
+// without the phone number for a token that is not to know them. A
+// field that could be asked for would tell the number by which filters
+// find the user.
+func usersOf(ctx context.Context) schema {
+	if !phonesHidden(ctx) {
+		return userSchema
+	}
+	return slices.DeleteFunc(slices.Clone(userSchema), func(f field) bool {
+		return f.key == phoneField
+	})
+}
+
+const phoneField = "phone_number"
+
 // The user fields a filter may name.
 var userSchema = schema{
 	{"user_id", "u.id", fInt, "",
@@ -241,7 +257,7 @@ var userSchema = schema{
 	// (ownName): it matches as "".
 	{"first_name", ownName("u", "first_name"), fText, "", "", ""},
 	{"last_name", ownName("u", "last_name"), fText, "", "", ""},
-	{"phone_number", "COALESCE(e.phone_number,'')", fText, "", "only set for contacts", ""},
+	{phoneField, "COALESCE(e.phone_number,'')", fText, "", "only set for contacts", ""},
 	{"bio", "COALESCE(e.bio,'')", fText, "", "", ""},
 	{"type", "u.type", fEnum, "regular,deleted,bot,unknown", "", ""},
 	{"is_bot", "(u.type = 'bot')", fBool, "", "", ""},
@@ -250,7 +266,8 @@ var userSchema = schema{
 
 // mediaJSON is the media object of a row with a file: metadata always,
 // a URL only when the bytes are stored, since /files/<token> has to
-// fetch anything else from Telegram, which may not deliver it.
+// fetch anything else from Telegram, which may not deliver it; a
+// token's policy may ask for those links too (mediaURL).
 func (t *telegram) mediaJSON(ctx context.Context, r row, withNames bool) map[string]any {
 	fid := r.i64("file_id")
 	md := map[string]any{
@@ -268,10 +285,8 @@ func (t *telegram) mediaJSON(ctx context.Context, r row, withNames bool) map[str
 	}
 	stored := r.i64("on_disk") != 0
 	md["stored"] = stored
-	if stored {
-		if u := t.fileURL(ctx, fid); u != "" {
-			md["url"] = u
-		}
+	if u := t.mediaURL(ctx, fid, stored, r.i64("file_size")); u != "" {
+		md["url"] = u
 	}
 	return md
 }
@@ -621,10 +636,8 @@ func (t *telegram) messageRow(ctx context.Context, r row, o *rowOpts) map[string
 			}
 			stored := r.i64("lp_photo_on_disk") != 0
 			md["stored"] = stored
-			if stored {
-				if u := t.fileURL(ctx, fid); u != "" {
-					md["url"] = u
-				}
+			if u := t.mediaURL(ctx, fid, stored, r.i64("lp_photo_size")); u != "" {
+				md["url"] = u
 			}
 			lp["image"] = md
 		}

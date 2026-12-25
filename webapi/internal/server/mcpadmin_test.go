@@ -62,7 +62,7 @@ func TestMcpPages(t *testing.T) {
 	// superadmins', shown as shared, and an admin sees neither.
 	_, b = e.page("superadmin", "/mcp-admin/tokens")
 	shared := `{"id": 0, "name": "Shared", "active": true}`
-	nopolicy := `{"tools": [], "no_file_urls": false, "hide_deleted": false, "require_group_id": false}`
+	nopolicy := `{"tools": [], "no_file_urls": false, "hide_deleted": false, "require_group_id": false, "link_unstored_files": false, "hide_phone_numbers": false}`
 	if js(b["props"].(map[string]any)["tokens"]) != canon(`[
 		{"id": 2, "name": "old laptop", "owner": `+shared+`,
 		 "minted_by": {"id": 2, "name": "ops", "role": "superadmin", "active": true},

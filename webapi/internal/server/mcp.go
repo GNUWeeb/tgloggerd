@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"tgloggerd/webapi/internal/mcp"
+	"tgloggerd/webapi/internal/media"
+	"tgloggerd/webapi/internal/scope"
 	"tgloggerd/webapi/internal/webdb"
 )
 
@@ -272,4 +274,11 @@ func (s *Server) mcpFileURL(id uint64) string {
 		return ""
 	}
 	return s.mcpCfg.PublicURL + "/files/" + s.tokens.Encrypt(id)
+}
+
+// mcpFetchable is whether the link of a file of this size that is not
+// stored fetches it for whoever opens it: an MCP client has a bearer
+// token for /mcp, and no session for /files.
+func (s *Server) mcpFetchable(size uint64) bool {
+	return s.mayFetch(scope.Anonymous(), size, false, media.ViaLink) == media.Allowed
 }

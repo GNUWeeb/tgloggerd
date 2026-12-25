@@ -159,10 +159,10 @@ test('a photo opens full size in the viewer above the chat; Esc closes it', asyn
 	await expect(photo.locator('img')).toHaveJSProperty('complete', true);
 	expect(await photo.locator('img').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
 	await photo.click();
-	const viewer = page.getByRole('dialog', { name: 'Media viewer' });
-	await expect(viewer.locator('img')).toBeVisible();
+	const viewer = page.getByRole('dialog', { name: 'Photos and videos' });
+	await expect(viewer.locator('.a-carousel-stage img')).toBeVisible();
 	// Above everything: the image's centre is the topmost element there.
-	const top = await viewer.locator('img').evaluate((i) => {
+	const top = await viewer.locator('.a-carousel-stage img').evaluate((i) => {
 		const r = i.getBoundingClientRect();
 		return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === i;
 	});
@@ -194,7 +194,7 @@ test('a video shows its poster and fetches none of its bytes until it is played'
 	await expect.poll(() => asked.includes(v!.media!.poster!)).toBe(true);
 	expect(asked.filter((u) => u === v!.media!.url)).toEqual([]);
 	await box.click();
-	await expect(page.getByRole('dialog', { name: 'Media viewer' }).locator('video')).toHaveAttribute('src', v!.media!.url!);
+	await expect(page.getByRole('dialog', { name: 'Photos and videos' }).locator('.a-carousel-stage video')).toHaveAttribute('src', v!.media!.url!);
 });
 
 test('a voice note fetches nothing until it is played', async ({ page }) => {

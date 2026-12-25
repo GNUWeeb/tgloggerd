@@ -39,7 +39,10 @@ type Chat struct {
 	// Topic limits the windows to one forum topic of a group; 0 is
 	// every message.
 	Topic int64
-	sc    scope.Scope
+	// MediaOnly limits the windows to photos and videos, the messages
+	// a photo viewer steps through.
+	MediaOnly bool
+	sc        scope.Scope
 }
 
 // OpenChat is the chat a request asks for: a group the scope sees, or
@@ -387,14 +390,25 @@ func nullPtr(n sql.NullInt64) *int64 {
 	return &v
 }
 
-// topicCond is the condition, and its value, that keeps a group's
-// windows to its forum topic (Chat.Topic): the (chat_id, topic_kind,
-// topic_id) index reads only the topic's rows. "" without a topic.
-func (c Chat) topicCond(alias string) (string, []any) {
-	if c.Topic == 0 || !c.Group {
-		return "", nil
+// windowCond is the condition, and its values, that keeps the windows
+// to a group's forum topic (Chat.Topic) and to photos and videos
+// (Chat.MediaOnly); "" with neither. The (chat_id, topic_kind,
+// topic_id) index reads only a topic's rows. The media are picked out
+// while walking the chat's own rows in message order, which is short
+// where photos are common and at worst reads the chat once.
+func (c Chat) windowCond(alias string) (string, []any) {
+	var (
+		cond string
+		args []any
+	)
+	if c.Topic != 0 && c.Group {
+		cond = "AND " + alias + "topic_kind = 'forum' AND " + alias + "topic_id = ? "
+		args = append(args, c.Topic)
 	}
-	return "AND " + alias + "topic_kind = 'forum' AND " + alias + "topic_id = ? ", []any{c.Topic}
+	if c.MediaOnly {
+		cond += "AND " + alias + "content_type IN ('photo', 'video') "
+	}
+	return cond, args
 }
 
 // albumEdge is how many more rows of an album cut by a window's edge
@@ -406,7 +420,7 @@ const albumEdge = 10
 // into the same album bubble whichever window it comes in.
 func (c Chat) Window(ctx context.Context, db *sql.DB, a Anchor, limit int) (Window, error) {
 	t := tablesOf(c.Group)
-	tc, targs := c.topicCond("m.")
+	tc, targs := c.windowCond("m.")
 	sel := t.messageSelect() + "WHERE m.chat_id = ? " + tc
 	var (
 		ms  []Message
@@ -503,7 +517,7 @@ func (c Chat) Window(ctx context.Context, db *sql.DB, a Anchor, limit int) (Wind
 
 func (c Chat) exists(ctx context.Context, db *sql.DB, cond string, arg int64) (bool, error) {
 	var one int
-	tc, targs := c.topicCond("")
+	tc, targs := c.windowCond("")
 	err := db.QueryRowContext(ctx, "SELECT 1 FROM "+tablesOf(c.Group).msgs+
 		" WHERE chat_id = ? "+tc+"AND "+cond+" LIMIT 1",
 		append(append([]any{c.ID}, targs...), arg)...).Scan(&one)
@@ -519,7 +533,7 @@ func (c Chat) exists(ctx context.Context, db *sql.DB, cond string, arg int64) (b
 // sort.
 func (c Chat) DateAnchor(ctx context.Context, db *sql.DB, ts int64) (int64, bool, error) {
 	var id int64
-	tc, targs := c.topicCond("")
+	tc, targs := c.windowCond("")
 	err := db.QueryRowContext(ctx, "SELECT message_id FROM "+tablesOf(c.Group).msgs+
 		" WHERE chat_id = ? "+tc+"AND date >= ? ORDER BY date LIMIT 1",
 		append(append([]any{c.ID}, targs...), ts)...).Scan(&id)

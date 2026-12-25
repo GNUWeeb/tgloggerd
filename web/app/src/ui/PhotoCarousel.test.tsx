@@ -4,7 +4,7 @@
 // one; from a photo change in the history, at that photo; and moving
 // through the photos by key, button, thumbnail and swipe.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { callsTo, fakeApi, fixture, json, renderPage, setup } from '../test/page.tsx';
 import { groupPhotos, sampleContacts, userPhotos } from '../../standin/fixtures.ts';
 import type { UserProps } from '../routes/user.tsx';
@@ -292,11 +292,175 @@ describe('photo carousel with a video', () => {
 		expect(play).not.toHaveBeenCalled();
 	});
 
+	it('leaves a focused video its own keys, and still closes on Esc', async () => {
+		reduced(true);
+		const stage = await open();
+		const v = stage.querySelector('video')!;
+		v.focus();
+		// Its controls seek and change the volume by these.
+		for (const key of ['ArrowRight', 'ArrowLeft', 'End', 'Home']) {
+			const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+			act(() => { v.dispatchEvent(e); });
+			expect(e.defaultPrevented).toBe(false);
+			expect(count()).toContain('1 of 3');
+		}
+		fireEvent.keyDown(v, { key: 'Escape' });
+		expect(screen.queryByRole('dialog', { name: /^Photos of / })).toBeNull();
+	});
+
 	it('falls back to the still when the video cannot play', async () => {
 		reduced(false);
 		const stage = await open();
 		fireEvent.error(stage.querySelector('video')!);
 		expect(stage.querySelector('video')).toBeNull();
 		expect(stage.querySelector('img.a-carousel-img')!.getAttribute('src')).toBe('/files/still-3');
+	});
+});
+
+// The zoom (zoom.ts): a still photo zooms once shown, an animated one,
+// one loading and one failed do not; a step starts fitted; the order
+// (left is newer), Home and End stay; a drag from beside the photo or a
+// pan does not close it.
+describe('photo carousel zoom', () => {
+	const items = [
+		{ id: 4, at: '2026-11-04T10:00:00Z', url: '/files/still-4', file_id: 4, video_url: null, video_file_id: null },
+		{ id: 3, at: '2026-11-03T10:00:00Z', url: '/files/still-3', file_id: 3, video_url: '/files/video-3', video_file_id: 30 },
+		{ id: 2, at: '2026-11-02T10:00:00Z', url: '/files/still-2', file_id: 2, video_url: null, video_file_id: null },
+		{ id: 1, at: '2026-11-01T10:00:00Z', url: '/files/still-1', file_id: 1, video_url: null, video_file_id: null },
+	];
+	beforeEach(() => {
+		vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+		vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+	});
+	afterEach(() => vi.restoreAllMocks());
+	async function open() {
+		const { id } = userWithPhotos();
+		fakeApi('superadmin', { 'GET /api/users/:id/photos': () => ({ items, current_id: 4 }) });
+		const page = fixture<Extract<UserProps, { limited?: false }>>(`/users/${id}`).props;
+		renderPage(`/users/${id}`, 'superadmin', { props: { ...page, user: { ...page.user, photo: '/files/now' } } });
+		fireEvent.click(screen.getByRole('button', { name: /^Show the photos of / }));
+		await waitFor(() => expect(count()).toContain('1 of 4'));
+	}
+	const stage = () => box().querySelector('.a-carousel-stage') as HTMLElement;
+	const photo = () => stage().querySelector('img.a-carousel-img') as HTMLImageElement | null;
+	const btn = (name: string) => within(box()).getByRole('button', { name }) as HTMLButtonElement;
+	const scale = () => Number(/scale\(([\d.]+)\)/.exec(photo()!.style.transform)?.[1] ?? 1);
+	const key = (k: string, o: object = {}) => fireEvent.keyDown(window, { key: k, ...o });
+	// A press from one point to another as a browser sends it: pointer and
+	// mouse events, then the click.
+	function press(el: Element, from: [number, number], to: [number, number] = from) {
+		const at = (x: number, y: number) => ({ pointerId: 1, isPrimary: true, clientX: x, clientY: y, button: 0 });
+		fireEvent.pointerDown(el, at(...from));
+		fireEvent.mouseDown(el, at(...from));
+		fireEvent.pointerMove(el, at((from[0] + to[0]) / 2, (from[1] + to[1]) / 2));
+		fireEvent.pointerMove(el, at(...to));
+		fireEvent.pointerUp(el, at(...to));
+		fireEvent.mouseUp(el, at(...to));
+		fireEvent.click(el, at(...to));
+	}
+	// happy-dom's WheelEvent takes no modifier keys: set here.
+	function wheel(el: Element, deltaY: number, ctrlKey = false) {
+		const e = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY });
+		Object.defineProperty(e, 'ctrlKey', { value: ctrlKey });
+		let r = true;
+		act(() => { r = el.dispatchEvent(e); });
+		return r;
+	}
+
+	it('zooms a still photo once shown; one loading or failed and an animated one do not', async () => {
+		await open();
+		expect(btn('Zoom in').disabled).toBe(true);
+		expect(btn('Zoom out').disabled).toBe(true);
+		key('+');
+		expect(photo()!.style.transform).toBe('');
+		fireEvent.load(photo()!);
+		expect(btn('Zoom in').disabled).toBe(false);
+		fireEvent.click(btn('Zoom in'));
+		expect(scale()).toBe(1.25);
+		expect(stage().classList.contains('zoomed')).toBe(true);
+		// The animated one: its video, nothing to zoom.
+		key('ArrowRight');
+		expect(stage().querySelector('video')).toBeTruthy();
+		expect(btn('Zoom in').disabled).toBe(true);
+		key('+');
+		expect(stage().querySelector('video')!.getAttribute('style')).toBeNull();
+		// Nor its still, when the video cannot play.
+		fireEvent.error(stage().querySelector('video')!);
+		fireEvent.load(photo()!);
+		expect(btn('Zoom in').disabled).toBe(true);
+		// A failed one.
+		key('ArrowRight');
+		fireEvent.error(photo()!);
+		expect(btn('Zoom in').disabled).toBe(true);
+		// Back at the first, it starts fitted.
+		key('Home');
+		expect(photo()!.style.transform).toBe('');
+		fireEvent.load(photo()!);
+		expect(btn('Zoom out').disabled).toBe(true);
+	});
+
+	it('swipes only when fitted, rightwards to the newer photo; Home, End and the arrows still step and start fitted', async () => {
+		await open();
+		key('ArrowRight');
+		key('ArrowRight');
+		expect(count()).toContain('3 of');
+		fireEvent.load(photo()!);
+		key('=');
+		expect(scale()).toBe(1.25);
+		// Zoomed, a drag pans and steps nowhere; Shift+arrows pan too.
+		press(stage(), [100, 300], [400, 300]);
+		press(stage(), [400, 300], [100, 300]);
+		key('ArrowLeft', { shiftKey: true });
+		expect(count()).toContain('3 of');
+		expect(box()).toBeTruthy();
+		key('0');
+		expect(photo()!.style.transform).toBe('');
+		// Fitted: rightwards is newer, leftwards older.
+		press(stage(), [100, 300], [400, 300]);
+		expect(count()).toContain('2 of');
+		press(stage(), [400, 300], [100, 300]);
+		expect(count()).toContain('3 of');
+		fireEvent.load(photo()!);
+		key('+');
+		key('End');
+		expect(count()).toContain('4 of');
+		expect(photo()!.style.transform).toBe('');
+		fireEvent.load(photo()!);
+		key('+');
+		key('Home');
+		expect(count()).toContain('1 of');
+		expect(photo()!.style.transform).toBe('');
+		fireEvent.load(photo()!);
+		key('+');
+		key('ArrowRight');
+		expect(count()).toContain('2 of');
+	});
+
+	it('zooms by the wheel over the photo, and keeps Ctrl+wheel anywhere in it from the page', async () => {
+		await open();
+		fireEvent.load(photo()!);
+		expect(wheel(stage(), -100)).toBe(false);
+		expect(scale()).toBe(1.25);
+		const strip = within(box()).getByRole('group', { name: 'All photos' });
+		expect(wheel(strip, -4, true)).toBe(false);
+		expect(wheel(strip, 40)).toBe(true);
+	});
+
+	it('closes on a click beside the photo, not after a drag that starts there or a pan that ends there', async () => {
+		await open();
+		press(stage(), [20, 20], [20, 220]);
+		expect(screen.queryByRole('dialog', { name: /^Photos of / })).toBeTruthy();
+		press(box(), [5, 5], [5, 205]);
+		expect(screen.queryByRole('dialog', { name: /^Photos of / })).toBeTruthy();
+		fireEvent.load(photo()!);
+		key('+');
+		press(photo()!, [300, 300], [20, 20]);
+		expect(screen.queryByRole('dialog', { name: /^Photos of / })).toBeTruthy();
+		press(stage(), [20, 20], [23, 22]);
+		expect(screen.queryByRole('dialog', { name: /^Photos of / })).toBeNull();
+		fireEvent.click(screen.getByRole('button', { name: /^Show the photos of / }));
+		await waitFor(() => expect(count()).toContain('1 of 4'));
+		press(box(), [5, 5]);
+		expect(screen.queryByRole('dialog', { name: /^Photos of / })).toBeNull();
 	});
 });

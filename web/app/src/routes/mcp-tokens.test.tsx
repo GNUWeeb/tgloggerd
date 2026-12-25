@@ -677,6 +677,38 @@ describe('mcp token policy', () => {
 		expect(within(r).getByText('No file links')).toBeTruthy();
 		expect(within(r).getByText('No deleted messages')).toBeTruthy();
 		expect(within(r).getByText('One chat per call')).toBeTruthy();
+		expect(within(r).getByText('No phone numbers')).toBeTruthy();
+		// It also has link_unstored_files, which has no effect under
+		// no_file_urls (decisions/2026-12-23-mcp-unstored-links.md).
+		expect(tokenOf('research-agent').policy).toMatchObject({ no_file_urls: true, link_unstored_files: true });
+		expect(within(r).queryByText('Links to unstored files')).toBeNull();
+	});
+
+	it('shows links to unstored files in the list when file links are allowed', () => {
+		const props = fixture<McpTokensProps>('/mcp-admin/tokens').props;
+		const tokens = props.tokens.map((t) => t.name === 'laptop' ? { ...t, policy: { ...t.policy, link_unstored_files: true } } : t);
+		renderPage('/mcp-admin/tokens', 'superadmin', { props: { ...props, tokens } });
+		expect(within(rowOf('laptop')).getByText('Links to unstored files')).toBeTruthy();
+	});
+
+	it('disables links to unstored files while no file links is on, keeping its value', async () => {
+		const calls = openPolicy('research-agent', { 'PATCH /api/mcp/tokens/:id': () => undefined });
+		const unstored = () => within(policyGroup()).getByLabelText(/Link files that are not stored/) as HTMLInputElement;
+		const why = /No effect while No file links is on/;
+		expect(unstored().disabled).toBe(true);
+		expect(unstored().checked).toBe(true);
+		expect(within(policyGroup()).getByText(why)).toBeTruthy();
+		// Turning no file links off brings the earlier choice back.
+		toggle(/No file links/);
+		expect(unstored().disabled).toBe(false);
+		expect(unstored().checked).toBe(true);
+		expect(within(policyGroup()).queryByText(why)).toBeNull();
+		toggle(/No file links/);
+		expect(unstored().disabled).toBe(true);
+		// Nothing changed, so nothing is sent.
+		save();
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(callsTo(calls, 'PATCH', `/api/mcp/tokens/${tokenOf('research-agent').id}`)).toHaveLength(0);
 	});
 
 	it('mints a token limited to the tools ticked, in the order of tools/list', async () => {
@@ -687,13 +719,16 @@ describe('mcp token policy', () => {
 		expect(within(policyGroup()).getByText('None ticked: every tool.')).toBeTruthy();
 		toggle('telegram_search_messages');
 		toggle('telegram_list_groups');
+		// Before no file links, which disables it.
+		toggle(/Link files that are not stored/);
 		toggle(/No file links/);
 		toggle(/Hide deleted messages/);
 		toggle(/One chat per call/);
+		toggle(/Hide phone numbers/);
 		fireEvent.click(within(dialog()).getByRole('button', { name: 'Mint' }));
 		await waitFor(() => expect(callsTo(calls, 'POST', '/api/mcp/tokens')).toHaveLength(1));
 		expect(callsTo(calls, 'POST', '/api/mcp/tokens')[0]!.body).toEqual({ name: 'reader', policy: {
-			tools: ['telegram_list_groups', 'telegram_search_messages'], no_file_urls: true, hide_deleted: true, require_group_id: true } });
+			tools: ['telegram_list_groups', 'telegram_search_messages'], no_file_urls: true, hide_deleted: true, require_group_id: true, link_unstored_files: true, hide_phone_numbers: true } });
 	});
 
 	it('sends a changed policy as a whole, and nothing when unchanged', async () => {
@@ -702,14 +737,14 @@ describe('mcp token policy', () => {
 		toggle(/Hide deleted messages/);
 		save();
 		await waitFor(() => expect(callsTo(calls, 'PATCH', path)).toHaveLength(1));
-		expect(callsTo(calls, 'PATCH', path)[0]!.body).toEqual({ policy: { tools: [], no_file_urls: false, hide_deleted: true, require_group_id: false } });
+		expect(callsTo(calls, 'PATCH', path)[0]!.body).toEqual({ policy: { tools: [], no_file_urls: false, hide_deleted: true, require_group_id: false, link_unstored_files: false, hide_phone_numbers: false } });
 		cleanupDialog();
 		// One chat per call alone is a change too.
 		const chat = openPolicy('laptop', { 'PATCH /api/mcp/tokens/:id': () => undefined });
 		toggle(/One chat per call/);
 		save();
 		await waitFor(() => expect(callsTo(chat, 'PATCH', path)).toHaveLength(1));
-		expect(callsTo(chat, 'PATCH', path)[0]!.body).toEqual({ policy: { tools: [], no_file_urls: false, hide_deleted: false, require_group_id: true } });
+		expect(callsTo(chat, 'PATCH', path)[0]!.body).toEqual({ policy: { tools: [], no_file_urls: false, hide_deleted: false, require_group_id: true, link_unstored_files: false, hide_phone_numbers: false } });
 		cleanupDialog();
 		const again = openPolicy('research-agent');
 		save();
@@ -731,10 +766,10 @@ describe('mcp token policy', () => {
 		expect(adminApi('PATCH', `mcp/tokens/${laptop}`, { policy: { tools: ['telegram_send_message'] } }, 'superadmin')[0]).toBe(400);
 		expect(adminApi('POST', 'mcp/tokens', { name: 'x', policy: { tools: ['nope'] } }, 'superadmin')[0]).toBe(400);
 		expect(adminApi('PATCH', `mcp/tokens/${laptop}`, { policy: { tools: ['telegram_search_messages', 'telegram_get_group'], no_file_urls: true } }, 'superadmin')).toEqual([204, null]);
-		expect(tokenOf('laptop').policy).toEqual({ tools: ['telegram_get_group', 'telegram_search_messages'], no_file_urls: true, hide_deleted: false, require_group_id: false });
+		expect(tokenOf('laptop').policy).toEqual({ tools: ['telegram_get_group', 'telegram_search_messages'], no_file_urls: true, hide_deleted: false, require_group_id: false, link_unstored_files: false, hide_phone_numbers: false });
 		expect(adminApi('PATCH', `mcp/tokens/${laptop}`, { policy: { require_group_id: true } }, 'superadmin')).toEqual([204, null]);
-		expect(tokenOf('laptop').policy).toEqual({ tools: [], no_file_urls: false, hide_deleted: false, require_group_id: true });
+		expect(tokenOf('laptop').policy).toEqual({ tools: [], no_file_urls: false, hide_deleted: false, require_group_id: true, link_unstored_files: false, hide_phone_numbers: false });
 		expect(adminApi('PATCH', `mcp/tokens/${laptop}`, { policy: {} }, 'superadmin')).toEqual([204, null]);
-		expect(tokenOf('laptop').policy).toEqual({ tools: [], no_file_urls: false, hide_deleted: false, require_group_id: false });
+		expect(tokenOf('laptop').policy).toEqual({ tools: [], no_file_urls: false, hide_deleted: false, require_group_id: false, link_unstored_files: false, hide_phone_numbers: false });
 	});
 });
