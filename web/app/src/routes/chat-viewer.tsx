@@ -8,6 +8,8 @@
 // photos and videos around the item (only=media) and, ahead of either
 // end, those before and after, in the chat's topic when it shows one.
 // Esc, the close button, a click beside the media and Back close it.
+// A photo shown zooms and pans (ui/zoom.ts): while zoomed a drag pans
+// instead of swiping, and a step starts the next one fitted.
 //
 // It fetches from Telegram only what the chat itself would: the photo
 // shown, also an unstored small one, as the chat draws it, once it has
@@ -16,10 +18,11 @@
 // button. Videos wait for their play button, all but the one opened at;
 // a neighbour's picture is preloaded only when stored, and the strip
 // shows a stored photo, else a blurred preview, else an icon.
-import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
+import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeft, ChevronRight, CloudDownload, CloudOff, ExternalLink, Image as ImageIcon, ImageOff, LoaderCircle, MessageSquare, Play, Trash2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CloudDownload, CloudOff, ExternalLink, Image as ImageIcon, ImageOff, LoaderCircle, MessageSquare, Play, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { useScrollLock } from '../ui/scrollLock.ts';
+import { swipeOf, useBesideClick, usePageZoomGuard, useZoom } from '../ui/zoom.ts';
 import { FetchButton, needsFetch, useFetched } from '../ui/fetchfile.tsx';
 import { deletedTag } from '../ui/deletion.ts';
 import { RichText, type RichChat } from '../ui/richtext.tsx';
@@ -85,18 +88,30 @@ const blur = (m: Media) => (m.minithumb ? { backgroundImage: `url("${m.minithumb
 // racing past it fetches nothing.
 export const SETTLE_MS = 400;
 
+// What the stage's photo needs of the zoom: its transform, and where to
+// report its img while it is shown (null for anything else).
+type Zooming = { style: CSSProperties | undefined; onImg: (img: HTMLImageElement | null) => void };
+
 // A photo on the stage over its blurred preview: a spinner while it
-// loads, and a note if it cannot (Telegram no longer has it).
-function StagePhoto({ m, alt }: { m: Media; alt: string }) {
+// loads, and a note if it cannot (Telegram no longer has it). It zooms
+// once shown.
+function StagePhoto({ m, alt, zoom }: { m: Media; alt: string; zoom: Zooming }) {
 	const src = m.url!;
 	const { state, ref, onLoad, onError } = usePhotoState(src);
+	const report = useRef(zoom.onImg);
+	report.current = zoom.onImg;
+	useEffect(() => {
+		if (state !== 'shown') return;
+		report.current(ref.current);
+		return () => report.current(null);
+	}, [state]);
 	const box = <div className={`a-carousel-note c-mv-missing ${m.minithumb ? 'c-blurred' : ''}`} style={blur(m)} />;
 	if (state === 'failed') {
 		return <div className={`a-carousel-note c-mv-missing ${m.minithumb ? 'c-blurred' : ''}`} style={blur(m)} role="img" aria-label={NOT_AVAILABLE} title={NOT_AVAILABLE}><ImageOff size={28} aria-hidden="true" /><span>{NOT_AVAILABLE}</span></div>;
 	}
 	return (
 		<>
-			<img ref={ref} className={`a-carousel-img${state === 'loading' ? ' loading' : ''}`} src={src} alt={alt} draggable={false} onLoad={onLoad} onError={onError} style={m.w && m.h ? { aspectRatio: `${m.w} / ${m.h}` } : undefined} />
+			<img ref={ref} className={`a-carousel-img${state === 'loading' ? ' loading' : ''}`} src={src} alt={alt} draggable={false} onLoad={onLoad} onError={onError} style={{ ...(m.w && m.h ? { aspectRatio: `${m.w} / ${m.h}` } : {}), ...zoom.style }} />
 			{state === 'loading' && <div className="c-mv-wait">{box}<span className="c-mv-spin" role="status" aria-label="Loading the photo"><LoaderCircle size={24} className="a-spin" /></span></div>}
 		</>
 	);
@@ -107,7 +122,7 @@ function StagePhoto({ m, alt }: { m: Media; alt: string }) {
 // one once shown a moment (allowed: shown before), or with media loaded
 // on click once its button is clicked; a video waits for its play
 // button.
-function Stage({ item, opened, allowed, allow, clickMode }: { item: ViewerItem; opened: boolean; allowed: boolean; allow: () => void; clickMode: boolean }) {
+function Stage({ item, opened, allowed, allow, clickMode, zoom }: { item: ViewerItem; opened: boolean; allowed: boolean; allow: () => void; clickMode: boolean; zoom: Zooming }) {
 	const m = useFetched(item.m);
 	// Asked for here: "Load from Telegram", or a video's play button.
 	const [asked, setAsked] = useState(false);
@@ -139,7 +154,7 @@ function Stage({ item, opened, allowed, allow, clickMode }: { item: ViewerItem; 
 				</div>
 			);
 		}
-		return <StagePhoto m={m} alt={label} />;
+		return <StagePhoto m={m} alt={label} zoom={zoom} />;
 	}
 	// A video plays when opened at, or once its play button is clicked;
 	// before that its blurred preview only (its poster may be a cover
@@ -271,8 +286,16 @@ export function ChatMediaViewer({ scope, chatId, topic, seed, start, v, chat, hr
 	const box = useRef<HTMLDivElement>(null);
 	const closeBtn = useRef<HTMLButtonElement>(null);
 	const strip = useRef<HTMLDivElement>(null);
-	const down = useRef<number | null>(null);
+	const [stage, setStage] = useState<HTMLDivElement | null>(null);
+	// The photo on the stage, while shown: it zooms; a step starts fitted.
+	const [img, setImg] = useState<HTMLImageElement | null>(null);
+	const zoom = useZoom({ stage, img, resetKey: cur?.key });
+	const zoomKey = useRef(zoom.onKey);
+	zoomKey.current = zoom.onKey;
+	const besideStage = useBesideClick(onClose);
+	const besideBox = useBesideClick(onClose);
 	useScrollLock();
+	usePageZoomGuard(box);
 
 	// Focus goes to the close button, and back to what had it on close.
 	useEffect(() => {
@@ -286,6 +309,8 @@ export function ChatMediaViewer({ scope, chatId, topic, seed, start, v, chat, hr
 			if (e.key === 'Escape') { e.stopImmediatePropagation(); closing.current(); return; }
 			// A video's own controls keep their keys.
 			if (e.target instanceof HTMLVideoElement) return;
+			// + = - 0, and Shift+arrows while zoomed.
+			if (zoomKey.current(e)) { e.preventDefault(); return; }
 			if (e.key === 'ArrowLeft') goRef.current(iRef.current - 1);
 			else if (e.key === 'ArrowRight') goRef.current(iRef.current + 1);
 			else if (e.key === 'Tab') {
@@ -309,15 +334,27 @@ export function ChatMediaViewer({ scope, chatId, topic, seed, start, v, chat, hr
 		if (s && b) s.scrollLeft = b.offsetLeft - (s.clientWidth - b.offsetWidth) / 2;
 	}, [at, items.length]);
 
-	const onDown = (e: PointerEvent) => { down.current = e.target instanceof HTMLVideoElement ? null : e.clientX; };
+	// A swipe steps only when fitted; a click beside the photo closes,
+	// never the end of a drag or a pinch.
 	const onUp = (e: PointerEvent) => {
-		if (down.current === null) return;
-		const dx = e.clientX - down.current;
-		down.current = null;
-		if (dx > SWIPE) go(i - 1);
-		else if (dx < -SWIPE) go(i + 1);
+		const d = swipeOf(zoom.onPointerUp(e), SWIPE);
+		besideStage.onPointerUp(e);
+		if (d > 0) go(i - 1);
+		else if (d < 0) go(i + 1);
 	};
-	const beside = (e: MouseEvent) => { if (e.target === e.currentTarget) onClose(); };
+	const zooming: Zooming = { style: zoom.style, onImg: setImg };
+	// The strip as it was while only the zoom changes (a drag or a pinch
+	// renders at every move).
+	const thumbs = useMemo(() => items.length > 1 && (
+		<div ref={strip} className="a-carousel-strip c-mv-strip" role="group" aria-label="Photos and videos of the chat">
+			{items.map((x, j) => (
+				<button key={x.key} type="button" className={x.key === at ? 'on' : ''} aria-current={x.key === at ? 'true' : undefined}
+					aria-label={`${x.kind === 'photo' ? 'Photo' : 'Video'}, ${dateTime(x.msg.date, v)}`} onClick={() => goRef.current(j)}>
+					<Thumb item={x} near={Math.abs(j - i) <= NEAR} clickMode={clickMode} />
+				</button>
+			))}
+		</div>
+	), [items, at, i, clickMode, v]);
 
 	// A neighbour's picture is ready when stepped to: stored ones only,
 	// and none while media load on click.
@@ -326,14 +363,17 @@ export function ChatMediaViewer({ scope, chatId, topic, seed, start, v, chat, hr
 	// Its URL, also once a fetch from Telegram here or in the chat got it.
 	const file = useFetched(cur?.m);
 	const view = createPortal(
-		<div ref={box} className="a-carousel c-mv" role="dialog" aria-modal="true" aria-label="Photos and videos" onMouseDown={beside}>
+		<div ref={box} className="a-carousel c-mv" role="dialog" aria-modal="true" aria-label="Photos and videos" {...besideBox}>
 			<div className="a-carousel-bar">
 				<span className="a-grow" />
+				<button type="button" className="a-carousel-btn" onClick={zoom.zoomOut} disabled={!zoom.canZoomOut} aria-label="Zoom out"><ZoomOut size={18} /></button>
+				<button type="button" className="a-carousel-btn" onClick={zoom.zoomIn} disabled={!zoom.canZoomIn} aria-label="Zoom in"><ZoomIn size={18} /></button>
 				{file?.url && <a className="a-carousel-btn" href={file.url} target="_blank" rel="noopener" aria-label="Open the file"><ExternalLink size={18} /></a>}
 				<button ref={closeBtn} type="button" className="a-carousel-btn" onClick={onClose} aria-label="Close"><X size={20} /></button>
 			</div>
-			<div className="a-carousel-stage" onPointerDown={onDown} onPointerUp={onUp} onMouseDown={beside}>
-				{cur ? <Stage key={cur.key} item={cur} opened={cur.key === start && !moved} allowed={allowed.has(cur.key)} allow={() => setAllowed((s) => new Set(s).add(cur.key))} clickMode={clickMode} /> : <div className="a-carousel-note">No photo or video.</div>}
+			<div ref={setStage} className={`a-carousel-stage${zoom.fitted ? '' : ' zoomed'}`} onPointerDown={(e) => { zoom.onPointerDown(e); besideStage.onPointerDown(e); }} onPointerMove={zoom.onPointerMove} onPointerUp={onUp}
+				onPointerCancel={(e) => { zoom.onPointerCancel(e); besideStage.onPointerCancel(e); }} onClick={besideStage.onClick}>
+				{cur ? <Stage key={cur.key} item={cur} opened={cur.key === start && !moved} allowed={allowed.has(cur.key)} allow={() => setAllowed((s) => new Set(s).add(cur.key))} clickMode={clickMode} zoom={zooming} /> : <div className="a-carousel-note">No photo or video.</div>}
 				{(items.length > 1 || ends.older || ends.newer) && <button type="button" className="a-carousel-nav prev" onClick={() => go(i - 1)} disabled={i === 0 && !ends.older} aria-label="Older"><ChevronLeft size={26} /></button>}
 				{(items.length > 1 || ends.older || ends.newer) && <button type="button" className="a-carousel-nav next" onClick={() => go(i + 1)} disabled={i === items.length - 1 && !ends.newer} aria-label="Newer"><ChevronRight size={26} /></button>}
 			</div>
@@ -348,16 +388,7 @@ export function ChatMediaViewer({ scope, chatId, topic, seed, start, v, chat, hr
 					{msg.text && <div className="c-mv-caption"><RichText text={msg.text} entities={msg.entities} chat={chat} /></div>}
 				</div>
 			)}
-			{items.length > 1 && (
-				<div ref={strip} className="a-carousel-strip c-mv-strip" role="group" aria-label="Photos and videos of the chat">
-					{items.map((x, j) => (
-						<button key={x.key} type="button" className={x.key === at ? 'on' : ''} aria-current={x.key === at ? 'true' : undefined}
-							aria-label={`${x.kind === 'photo' ? 'Photo' : 'Video'}, ${dateTime(x.msg.date, v)}`} onClick={() => go(j)}>
-							<Thumb item={x} near={Math.abs(j - i) <= NEAR} clickMode={clickMode} />
-						</button>
-					))}
-				</div>
-			)}
+			{thumbs}
 			<div className="c-mv-preload" aria-hidden="true">{preload.map((x) => <img key={x.key} src={x.m.url!} alt="" />)}</div>
 		</div>,
 		document.querySelector('.app') ?? document.body,
