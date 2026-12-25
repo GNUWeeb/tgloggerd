@@ -55,6 +55,18 @@ const thumbs = () => [...strip().querySelectorAll('button')];
 const openAt = (id: number, name = 'Photo', n = 0) => fireEvent.click(within(document.getElementById(`m${id}`)!).getAllByRole('link', { name })[n]!);
 const key = (k: string) => fireEvent.keyDown(window, { key: k });
 const srcs = (el: Element) => [...el.querySelectorAll('img')].map((i) => i.getAttribute('src'));
+// A press from one point to another as a browser sends it: pointer and
+// mouse events, then the click.
+function press(el: Element, from: [number, number], to: [number, number] = from) {
+	const at = (x: number, y: number) => ({ pointerId: 1, isPrimary: true, clientX: x, clientY: y, button: 0 });
+	fireEvent.pointerDown(el, at(...from));
+	fireEvent.mouseDown(el, at(...from));
+	fireEvent.pointerMove(el, at((from[0] + to[0]) / 2, (from[1] + to[1]) / 2));
+	fireEvent.pointerMove(el, at(...to));
+	fireEvent.pointerUp(el, at(...to));
+	fireEvent.mouseUp(el, at(...to));
+	fireEvent.click(el, at(...to));
+}
 
 describe('the chat\'s photo viewer', () => {
 	it('opens at once at the clicked photo, albums flattened, and steps older to the left and newer to the right', async () => {
@@ -123,9 +135,22 @@ describe('the chat\'s photo viewer', () => {
 			expect(viewer()).toBeTruthy();
 			if (how === 'esc') key('Escape');
 			else if (how === 'button') fireEvent.click(within(viewer()!).getByRole('button', { name: 'Close' }));
-			else fireEvent.mouseDown(stage());
+			else press(stage(), [20, 20]);
 			expect(viewer()).toBeNull();
 		}
+	});
+
+	it('stays open after a drag that starts beside the photo', () => {
+		const s = sample();
+		show([s.photo(10), s.photo(20)]);
+		openAt(20);
+		press(stage(), [20, 20], [20, 220]);
+		expect(viewer()).toBeTruthy();
+		press(viewer()!, [5, 5], [5, 205]);
+		expect(viewer()).toBeTruthy();
+		// A short slip is still a click.
+		press(stage(), [20, 20], [23, 22]);
+		expect(viewer()).toBeNull();
 	});
 
 	it('keeps deleted items out when the chat hides them, all but the one clicked', () => {
@@ -320,5 +345,113 @@ describe('what opens the viewer', () => {
 		fireEvent.click(within(document.getElementById('m20')!).getByRole('link', { name: 'Video' }));
 		expect(viewer()).toBeNull();
 		expect(screen.getByRole('dialog', { name: 'Media viewer' })).toBeTruthy();
+	});
+});
+
+// happy-dom's WheelEvent takes no modifier keys or position: set here.
+function wheel(el: Element, o: { deltaY: number; ctrlKey?: boolean }) {
+	const e = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: o.deltaY });
+	Object.defineProperty(e, 'ctrlKey', { value: !!o.ctrlKey });
+	let r = true;
+	act(() => { r = el.dispatchEvent(e); });
+	return r;
+}
+
+describe('zoom', () => {
+	const btn = (name: string) => within(viewer()!).getByRole('button', { name }) as HTMLButtonElement;
+	const photo = () => stage().querySelector('img')!;
+	const scale = () => Number(/scale\(([\d.]+)\)/.exec(photo().style.transform)?.[1] ?? 1);
+	const shown = () => { fireEvent.load(photo()); };
+
+	it('zooms a photo once shown; one loading or failed and a video do not', () => {
+		const s = sample();
+		show([s.video(5), s.photo(10, {}, { stored: false, url: '/files/tg10', thumb: '/files/tg10' }), s.photo(20)]);
+		openAt(10);
+		expect(btn('Zoom in').disabled).toBe(true);
+		expect(btn('Zoom out').disabled).toBe(true);
+		key('+');
+		expect(photo().style.transform).toBe('');
+		fireEvent.error(photo());
+		expect(btn('Zoom in').disabled).toBe(true);
+		key('ArrowLeft');
+		expect(btn('Zoom in').disabled).toBe(true);
+		key('ArrowRight');
+		key('ArrowRight');
+		expect(btn('Zoom in').disabled).toBe(true);
+		shown();
+		expect(btn('Zoom in').disabled).toBe(false);
+		fireEvent.click(btn('Zoom in'));
+		expect(scale()).toBe(1.25);
+		expect(btn('Zoom out').disabled).toBe(false);
+	});
+
+	it('pans by a drag when zoomed, which neither steps nor closes, and a step starts the next photo fitted', () => {
+		const s = sample();
+		show([s.photo(10), s.photo(20), s.photo(30)]);
+		openAt(20);
+		shown();
+		key('=');
+		expect(scale()).toBe(1.25);
+		press(stage(), [400, 300], [100, 300]);
+		press(stage(), [20, 300], [300, 300]);
+		expect(viewer()).toBeTruthy();
+		expect(photo().getAttribute('src')).toBe('/files/p20');
+		key('ArrowRight');
+		expect(photo().getAttribute('src')).toBe('/files/p30');
+		expect(photo().style.transform).toBe('');
+		shown();
+		expect(btn('Zoom out').disabled).toBe(true);
+		// Fitted, a swipe steps again.
+		press(stage(), [400, 300], [100, 300]);
+		expect(photo().getAttribute('src')).toBe('/files/p30');
+		press(stage(), [100, 300], [400, 300]);
+		expect(photo().getAttribute('src')).toBe('/files/p20');
+	});
+
+	it('steps by a swipe begun while the photo loaded', () => {
+		const s = sample();
+		show([s.photo(10), s.photo(20), s.photo(30)]);
+		openAt(20);
+		fireEvent.pointerDown(stage(), { pointerId: 1, isPrimary: true, clientX: 400, clientY: 300 });
+		shown();
+		fireEvent.pointerMove(stage(), { pointerId: 1, clientX: 250, clientY: 300 });
+		fireEvent.pointerUp(stage(), { pointerId: 1, clientX: 100, clientY: 300 });
+		expect(photo().getAttribute('src')).toBe('/files/p30');
+	});
+
+	it('takes + - 0 and Shift+arrows when zoomed; plain arrows step', () => {
+		const s = sample();
+		show([s.photo(10), s.photo(20), s.photo(30)]);
+		openAt(20);
+		shown();
+		for (const [k, v] of Object.entries({ offsetWidth: 400, offsetHeight: 300 })) Object.defineProperty(photo(), k, { configurable: true, value: v });
+		fireEvent.keyDown(window, { key: '+', shiftKey: true });
+		key('+');
+		expect(scale()).toBeCloseTo(1.5625);
+		key('-');
+		expect(scale()).toBe(1.25);
+		const x = () => Number(/translate\((-?[\d.]+)px/.exec(photo().style.transform)?.[1] ?? 0);
+		const was = x();
+		fireEvent.keyDown(window, { key: 'ArrowRight', shiftKey: true });
+		expect(photo().getAttribute('src')).toBe('/files/p20');
+		expect(x()).toBe(was - 80);
+		key('0');
+		expect(photo().style.transform).toBe('');
+		// Fitted, Shift+arrows step as the arrows do.
+		fireEvent.keyDown(window, { key: 'ArrowRight', shiftKey: true });
+		expect(photo().getAttribute('src')).toBe('/files/p30');
+	});
+
+	it('zooms by the wheel over the photo, and keeps Ctrl+wheel anywhere in the viewer from the page', () => {
+		const s = sample();
+		show([s.photo(10), s.photo(20)]);
+		openAt(20);
+		shown();
+		expect(wheel(stage(), { deltaY: -100 })).toBe(false);
+		expect(scale()).toBe(1.25);
+		expect(wheel(strip(), { deltaY: -4, ctrlKey: true })).toBe(false);
+		// A plain wheel over the strip scrolls it.
+		expect(wheel(strip(), { deltaY: 40 })).toBe(true);
+		expect(scale()).toBe(1.25);
 	});
 });
