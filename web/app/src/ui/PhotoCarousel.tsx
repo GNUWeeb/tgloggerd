@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'rea
 import { track } from './busy.ts';
 import { useScrollLock } from './scrollLock.ts';
 import { swipeOf, useBesideClick, usePageZoomGuard, useZoom, type Zoom } from './zoom.ts';
+import { useStripFollow } from './strip.ts';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, CloudOff, ExternalLink, ImageOff, LoaderCircle, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { api, ApiError, ok } from '../api/client.ts';
@@ -76,6 +77,9 @@ export function PhotoCarousel({ kind, id, start, title, viewer, onClose }: { kin
 	const [at, setAt] = useState(0);
 	const close = useRef<HTMLButtonElement>(null);
 	const root = useRef<HTMLDivElement>(null);
+	// The current thumbnail in the middle of the strip.
+	const strip = useRef<HTMLDivElement>(null);
+	useStripFollow(strip, `${at}:${photos?.items.length ?? 0}`);
 	useEffect(() => {
 		let live = true;
 		const call = kind === 'users'
@@ -161,7 +165,7 @@ export function PhotoCarousel({ kind, id, start, title, viewer, onClose }: { kin
 				</div>
 			)}
 			{n > 1 && (
-				<div className="a-carousel-strip" role="group" aria-label="All photos">
+				<div ref={strip} className="a-carousel-strip" role="group" aria-label="All photos">
 					{photos!.items.map((x, i) => (
 						<button key={x.id} type="button" className={i === at ? 'on' : ''} aria-current={i === at ? 'true' : undefined} aria-label={`Photo set ${dateTime(x.at, viewer)}`} onClick={() => go(i)}>
 							{x.url ? <PhotoImg className="a-photo-fill" src={x.url} alt="" lazy iconSize={14} /> : <CloudOff size={14} />}

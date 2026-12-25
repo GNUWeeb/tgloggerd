@@ -18,11 +18,12 @@
 // button. Videos wait for their play button, all but the one opened at;
 // a neighbour's picture is preloaded only when stored, and the strip
 // shows a stored photo, else a blurred preview, else an icon.
-import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { createContext, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, CloudDownload, CloudOff, ExternalLink, Image as ImageIcon, ImageOff, LoaderCircle, MessageSquare, Play, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { useScrollLock } from '../ui/scrollLock.ts';
 import { swipeOf, useBesideClick, usePageZoomGuard, useZoom } from '../ui/zoom.ts';
+import { useStripFollow } from '../ui/strip.ts';
 import { FetchButton, needsFetch, useFetched } from '../ui/fetchfile.tsx';
 import { deletedTag } from '../ui/deletion.ts';
 import { RichText, type RichChat } from '../ui/richtext.tsx';
@@ -328,11 +329,7 @@ export function ChatMediaViewer({ scope, chatId, topic, seed, start, v, chat, hr
 		return () => removeEventListener('keydown', on, true);
 	}, []);
 	// The current thumbnail in the middle of the strip.
-	useLayoutEffect(() => {
-		const s = strip.current;
-		const b = s?.querySelector<HTMLElement>('[aria-current="true"]');
-		if (s && b) s.scrollLeft = b.offsetLeft - (s.clientWidth - b.offsetWidth) / 2;
-	}, [at, items.length]);
+	useStripFollow(strip, `${at}:${items.length}`);
 
 	// A swipe steps only when fitted; a click beside the photo closes,
 	// never the end of a drag or a pinch.

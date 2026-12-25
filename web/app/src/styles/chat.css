@@ -456,7 +456,6 @@
 .app .c-mv-caption { margin-top: 4px; max-height: 6.5em; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; opacity: .92; }
 .app .c-mv-caption a { color: #9fd0ff; }
 /* Many items: the strip scrolls, from its first one. */
-.app .c-mv-strip { justify-content: safe center; scrollbar-width: thin; }
 .app .c-mv-strip button { position: relative; }
 /* Loaded, not shown: a neighbour's picture, ready when stepped to. */
 .app .c-mv-preload { position: absolute; width: 0; height: 0; overflow: hidden; }

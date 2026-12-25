@@ -137,7 +137,9 @@
 .app .a-carousel-nav.next { right: 10px; }
 .app .a-carousel-caption { text-align: center; padding: 8px 14px 4px; font-size: 13.5px; opacity: .9; }
 .app .a-carousel-current { margin-left: 8px; padding: 1px 8px; border-radius: 8px; background: rgb(255 255 255 / .16); font-size: 12px; }
-.app .a-carousel-strip { display: flex; gap: 6px; justify-content: center; padding: 8px 14px 14px; overflow-x: auto; }
+/* Centred while it fits; once it overflows, from its start (safe), so
+   the first thumbnails stay in reach. */
+.app .a-carousel-strip { display: flex; gap: 6px; justify-content: safe center; padding: 8px 14px 14px; overflow-x: auto; scrollbar-width: thin; }
 .app .a-carousel-strip button { flex: none; width: 44px; height: 44px; border: 2px solid transparent; border-radius: 8px; padding: 0; background: rgb(255 255 255 / .08); color: #fff; display: grid; place-items: center; cursor: pointer; overflow: hidden; opacity: .6; }
 .app .a-carousel-strip button.on { border-color: #fff; opacity: 1; }
 .app .a-carousel-strip img { width: 100%; height: 100%; object-fit: cover; }
